@@ -1,0 +1,12 @@
+[package]
+name = "ui"
+description = "Base package desain Nyawit: token tema dan komponen GPUI custom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui = "0.3"
+
+[lints]
+workspace = true

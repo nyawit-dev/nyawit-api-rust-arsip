@@ -1,0 +1,4 @@
+{
+  "name": "produksi-contoh",
+  "variables": { "baseUrl": "https://httpbin.org" }
+}

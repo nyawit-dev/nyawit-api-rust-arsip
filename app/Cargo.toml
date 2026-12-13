@@ -1,0 +1,20 @@
+[package]
+name = "app"
+description = "Shell aplikasi desktop GPUI Nyawit API (composition root)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+nyawit-core = { path = "../core" }
+ui = { path = "../pkg/ui" }
+feature-collections = { path = "../pkg/feature/collections" }
+feature-editor = { path = "../pkg/feature/editor" }
+feature-response = { path = "../pkg/feature/response" }
+gpui = "0.3"
+gpui_platform = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true
