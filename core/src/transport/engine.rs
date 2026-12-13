@@ -7,6 +7,7 @@
 //! raw, form, multipart file, GraphQL) dikirim. Proxy/CA/mTLS dari
 //! Settings dibangun di `crate::tls`.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
@@ -68,10 +69,27 @@ async fn send_inner(
         }
     }
 
+    // Pengaturan per-request menimpa global (timeout di client).
+    let mut owned_settings;
+    let settings = if let Some(timeout) = effective.settings.timeout_secs {
+        owned_settings = settings.clone();
+        owned_settings.timeout_secs = timeout.max(1);
+        &owned_settings
+    } else {
+        settings
+    };
+    let follow_redirects = effective
+        .settings
+        .follow_redirects
+        .unwrap_or(settings.follow_redirects);
+    let max_redirects = effective.settings.max_redirects.unwrap_or(10);
     let host = domain::cookies::split_url(&effective.url).map(|(_, host, _)| host);
     let client = build_client(settings, host.as_deref())?;
 
     let mut current_url = join_query(&effective.url, &effective.query_params);
+    if effective.settings.url_encoding {
+        current_url = encode_url(&current_url);
+    }
     let mut current_method = effective.method;
     let mut prepared_body = prepare_body(&effective.body)?;
     let mut challenge_header: Option<Header> = None;
@@ -79,6 +97,7 @@ async fn send_inner(
     let mut ntlm_stage = 0u8;
     let mut oauth2_retried = false;
     let mut redirects = 0u32;
+    let mut strip_auth = false;
 
     let started = Instant::now();
     loop {
@@ -98,13 +117,17 @@ async fn send_inner(
             if header.name.eq_ignore_ascii_case("cookie") {
                 has_cookie = true;
             }
-            if challenge_header.is_some() && header.name.eq_ignore_ascii_case("authorization") {
+            if (challenge_header.is_some() || strip_auth)
+                && header.name.eq_ignore_ascii_case("authorization")
+            {
                 continue;
             }
             builder = builder.header(&header.name, &header.value);
         }
         for header in &applied.headers {
-            if challenge_header.is_some() && header.name.eq_ignore_ascii_case("authorization") {
+            if (challenge_header.is_some() || strip_auth)
+                && header.name.eq_ignore_ascii_case("authorization")
+            {
                 continue;
             }
             builder = builder.header(&header.name, &header.value);
@@ -285,14 +308,23 @@ async fn send_inner(
         }
 
         // Redirect manual: cookie/auth dihitung ulang per hop.
-        if settings.follow_redirects && redirects < 10 {
+        if follow_redirects && redirects < max_redirects {
             if let Some(location) = headers
                 .iter()
                 .find(|header| header.name.eq_ignore_ascii_case("location"))
                 .map(|header| header.value.clone())
             {
                 if [301, 302, 303, 307, 308].contains(&status) {
-                    current_url = resolve_url(&current_url, &location);
+                    let next_url = resolve_url(&current_url, &location);
+                    // Auth tidak diteruskan ke host lain kecuali
+                    // per-request follow_auth_redirect diaktifkan.
+                    if !effective.settings.follow_auth_redirect
+                        && domain::cookies::split_url(&next_url).map(|(_, host, _)| host)
+                            != domain::cookies::split_url(&current_url).map(|(_, host, _)| host)
+                    {
+                        strip_auth = true;
+                    }
+                    current_url = next_url;
                     if (status == 303 && current_method != Method::Head)
                         || ((status == 301 || status == 302) && current_method == Method::Post)
                     {
@@ -318,6 +350,22 @@ async fn send_inner(
             duration_ms,
         });
     }
+}
+
+/// Percent-encode karakter yang tidak aman di URL (spasi,
+/// non-ASCII, kontrol) tanpa menyentuh struktur/escape yang ada.
+fn encode_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for byte in url.bytes() {
+        match byte {
+            b' ' => out.push_str("%20"),
+            0x21..=0x7e => out.push(byte as char),
+            _ => {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
 }
 
 fn set_oauth2_access_token(auth: &mut Auth, token: String) {
@@ -427,6 +475,17 @@ fn prepare_body(body: &RequestBody) -> Result<PreparedBody, EngineError> {
         RequestBody::Soap { envelope, .. } => PreparedBody {
             bytes: Some(envelope.as_bytes().to_vec()),
             content_type: Some("text/xml; charset=utf-8".to_string()),
+        },
+        RequestBody::Sparql(text) => PreparedBody {
+            bytes: Some(text.as_bytes().to_vec()),
+            content_type: Some("application/sparql-query".to_string()),
+        },
+        RequestBody::Binary { path, content_type } => PreparedBody {
+            bytes: Some(std::fs::read(path).map_err(|source| EngineError::ReadFile {
+                path: path.clone(),
+                source,
+            })?),
+            content_type: Some(content_type.clone()),
         },
         RequestBody::Multipart(fields) => {
             let boundary = format!(
@@ -554,6 +613,14 @@ mod tests {
         assert!(text.contains("--BATAS\r\nContent-Disposition: form-data; name=\"nama\""));
         assert!(text.contains("sawit\r\n--BATAS--\r\n"));
         assert!(!text.contains("mati"));
+    }
+
+    #[test]
+    fn encode_url_aman() {
+        assert_eq!(
+            encode_url("https://a.b/x y?q=é&z=%20"),
+            "https://a.b/x%20y?q=%C3%A9&z=%20"
+        );
     }
 
     #[test]

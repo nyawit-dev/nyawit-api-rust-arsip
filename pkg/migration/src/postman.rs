@@ -14,7 +14,7 @@ use crate::postman_script::translate_postman_script;
 use domain::encoding::split_query;
 use domain::models::{
     ApiKeyPlacement, ApiRequest, Auth, Collection, Environment, Folder, FormField, Header,
-    KeyValue, Method, OAuth2Grant, RequestBody,
+    KeyValue, Method, OAuth2Grant, RequestBody, ResponseExample,
 };
 use domain::scripting::Variable;
 
@@ -37,8 +37,9 @@ pub fn import_postman(text: &str) -> Result<Collection, String> {
     }
     let auth = parse_auth(root.get("auth"));
     let (pre_request_script, tests_script) = parse_events(root.get("event"));
-    Ok(Collection {
+    let mut collection = Collection {
         name,
+        docs: description_text(root.pointer("/info/description")),
         auth,
         variables: parse_variables(root.get("variable")),
         pre_request_script,
@@ -46,7 +47,35 @@ pub fn import_postman(text: &str) -> Result<Collection, String> {
         folders,
         requests,
         ..Collection::default()
-    })
+    };
+    let paths: Vec<String> = collection
+        .folders
+        .iter()
+        .map(|folder| folder.name.clone())
+        .chain(
+            collection
+                .requests
+                .iter()
+                .filter_map(|request| request.folder.clone()),
+        )
+        .collect();
+    for path in paths {
+        collection.ensure_folder(&path);
+    }
+    Ok(collection)
+}
+
+/// Deskripsi Postman: string atau `{content, format}`.
+fn description_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(object) => object
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        None => String::new(),
+    }
 }
 
 fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>, folders: &mut Vec<Folder>) {
@@ -54,29 +83,33 @@ fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>, folders: 
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("request");
+    let folder_path = if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}/{name}")
+    };
     let full_name = if prefix.is_empty() {
         name.to_string()
     } else {
-        format!("{prefix} / {name}")
+        format!("{} / {name}", prefix.replace('/', " / "))
     };
     if let Some(children) = item.get("item").and_then(Value::as_array) {
-        // Folder Postman: script/variabelnya diwarisi request di
-        // dalamnya (request.folder = nama folder terdekat).
+        // Folder Postman bersarang -> path folder kita; auth/docs/
+        // script/variabelnya diwarisi request di dalamnya.
         let (pre_request_script, tests_script) = parse_events(item.get("event"));
-        if !pre_request_script.is_empty()
-            || !tests_script.is_empty()
-            || item.get("variable").is_some()
-        {
-            folders.push(Folder {
-                name: full_name.clone(),
-                variables: parse_variables(item.get("variable")),
-                pre_request_script,
-                tests_script,
-                ..Folder::default()
-            });
-        }
+        folders.push(Folder {
+            name: folder_path.clone(),
+            auth: item
+                .get("auth")
+                .map_or(Auth::Inherit, |auth| parse_auth(Some(auth))),
+            docs: description_text(item.get("description")),
+            variables: parse_variables(item.get("variable")),
+            pre_request_script,
+            tests_script,
+            ..Folder::default()
+        });
         for child in children {
-            collect_item(child, &full_name, out, folders);
+            collect_item(child, &folder_path, out, folders);
         }
         return;
     }
@@ -85,11 +118,60 @@ fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>, folders: 
         let (pre_request_script, tests_script) = parse_events(item.get("event"));
         api.pre_request_script = pre_request_script;
         api.tests_script = tests_script;
+        api.docs = description_text(
+            item.get("description")
+                .or_else(|| request.get("description")),
+        );
+        api.examples = parse_examples(item.get("response"));
         if !prefix.is_empty() {
             api.folder = Some(prefix.to_string());
         }
         out.push(api);
     }
+}
+
+/// Saved response Postman (`response` array) -> examples kita.
+fn parse_examples(response: Option<&Value>) -> Vec<ResponseExample> {
+    response.and_then(Value::as_array).map_or_default(|items| {
+        items
+            .iter()
+            .map(|item| ResponseExample {
+                name: item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("example")
+                    .to_string(),
+                status: item
+                    .get("code")
+                    .and_then(Value::as_u64)
+                    .and_then(|code| u16::try_from(code).ok())
+                    .unwrap_or(0),
+                headers: item
+                    .get("header")
+                    .and_then(Value::as_array)
+                    .map_or_default(|headers| {
+                        headers
+                            .iter()
+                            .filter_map(|header| {
+                                Some(Header::new(
+                                    header.get("key")?.as_str()?,
+                                    header
+                                        .get("value")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default(),
+                                ))
+                            })
+                            .collect()
+                    }),
+                body: item
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                saved_at: String::new(),
+            })
+            .collect()
+    })
 }
 
 /// Event Postman `prerequest`/`test` -> (pre-request, tests),
@@ -417,6 +499,9 @@ pub fn export_postman(collection: &Collection) -> String {
         },
         "item": items
     });
+    if !collection.docs.is_empty() {
+        root["info"]["description"] = json!(collection.docs);
+    }
     if let Some(auth) = export_auth(&collection.auth) {
         root["auth"] = auth;
     }
@@ -571,6 +656,7 @@ fn export_auth(auth: &Auth) -> Option<Value> {
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn export_request(request: &ApiRequest) -> Value {
     let headers: Vec<Value> = request
         .headers
@@ -598,7 +684,7 @@ fn export_request(request: &ApiRequest) -> Value {
                 "options": { "raw": { "language": "json" } }
             });
         }
-        RequestBody::Raw { text, .. } => {
+        RequestBody::Raw { text, .. } | RequestBody::Sparql(text) => {
             req["body"] = json!({ "mode": "raw", "raw": text });
         }
         RequestBody::FormUrlEncoded(rows) => {
@@ -640,8 +726,32 @@ fn export_request(request: &ApiRequest) -> Value {
                 "options": { "raw": { "language": "xml" } }
             });
         }
+        RequestBody::Binary { path, .. } => {
+            req["body"] = json!({ "mode": "file", "file": { "src": path } });
+        }
+    }
+    if !request.docs.is_empty() {
+        req["description"] = json!(request.docs);
     }
     let mut item = json!({ "name": request.name, "request": req });
+    if !request.examples.is_empty() {
+        item["response"] = Value::Array(
+            request
+                .examples
+                .iter()
+                .map(|example| {
+                    json!({
+                        "name": example.name,
+                        "code": example.status,
+                        "header": example.headers.iter()
+                            .map(|h| json!({ "key": h.name, "value": h.value }))
+                            .collect::<Vec<_>>(),
+                        "body": example.body
+                    })
+                })
+                .collect(),
+        );
+    }
     let events = export_events(&request.pre_request_script, &request.tests_script);
     if events.as_array().is_some_and(|items| !items.is_empty()) {
         item["event"] = events;

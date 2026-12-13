@@ -24,7 +24,8 @@ pub mod transport;
 pub use repository::storage;
 pub use service::scripting::runner::{ScriptedResult, ScriptedRunner, SyncSender};
 pub use service::scripting::RquickJsScriptEngine;
-pub use service::{logging, oauth2, scripting, tls};
+pub use service::watch::{load_dotenv, parse_dotenv, DataWatcher, WatchEvent};
+pub use service::{logging, oauth2, scripting, tls, watch};
 pub use transport::{engine, graphql, grpc, sse, websocket};
 
 pub use repository::{

@@ -43,7 +43,8 @@ nyawit-api-rust/
         ├── environments/ Fitur environment variabel
         ├── cookies/      Fitur cookie jar per domain
         ├── websocket/    Fitur panel WebSocket
-        └── grpc/         Fitur panel gRPC
+        ├── grpc/         Fitur panel gRPC
+        └── runner/       Fitur runner collection (pilih/urut/tag/data file)
 ```
 
 ## Arsitektur: pola Kotlin -> Rust
@@ -161,10 +162,31 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   reqwest. GUI: field import di sidebar menerima path file/folder
   format apa pun, tombol **Export YAML** per collection menulis
   `exports/<nama>.nyawit.yaml` di folder data
-- Response dengan **syntax highlighting JSON** custom dan
-  toggle Pretty/Raw
-- **Auth collection** di sidebar (tombol `auth: ...` per collection);
-  request ber-auth Inherit memakainya, termasuk di CLI `run`
+- **Collections pohon bersarang**: folder `a/b/c`
+  expand/collapse, CRUD + clone + copy/paste collection/folder/
+  request, geser naik/turun + pindah folder, pencarian sidebar,
+  filter tag, settings collection/folder (auth/headers/vars/
+  script/tests/docs Markdown), docs/tags/examples per request,
+  settings per-request (timeout/redirect/auth-redirect/encoding).
+  File collection yang berubah di disk auto-refresh (`notify`),
+  `.env` folder data dimuat sebagai variabel global, tab
+  di-restore dari `session.yaml` (+ reopen closed, save all,
+  recent collections)
+- **Runner** GUI + CLI: pilih/urutan request, delay, tag
+  include/exclude, folder, bail, tests-only, data file CSV/JSON
+  per iterasi, konfigurasi tersimpan, hasil live + timeline,
+  stop; CLI reporter `json|junit|html`
+- Response lengkap: header status/waktu/ukuran, mode
+  Pretty/Raw/Preview HTML-teks/Hex/Base64, cari di body, copy,
+  download, bookmark, examples, layout vertikal/horizontal,
+  timeline per tab, kartu error, batas render 2000 baris;
+  syntax highlighting JSON custom
+- Editor Params/Headers mode tabel + bulk-edit, body SPARQL +
+  Binary, prettify JSON/XML, data-type selector, tab Docs +
+  Settings per request
+- **Auth collection/folder** di sidebar (panel Settings per
+  collection/folder); request ber-auth Inherit memakainya
+  (folder terdalam menang), termasuk di CLI `run`
 - **Cookie jar**: cookie response disimpan dan dikirim otomatis per
   domain/path, CRUD di sidebar dan CLI `cookies`
 - **Settings** persisten: timeout, ikuti redirect, verifikasi TLS,
@@ -211,6 +233,9 @@ cargo run -p cli -- send POST https://a.b/upload --multipart berkas=@foto.png
 cargo run -p cli -- send POST https://a.b/graphql --graphql '{ me { id } }'
 cargo run -p cli -- run examples/collection.nyawit.yaml --env examples/environment.nyawit-env.yaml
 cargo run -p cli -- run examples/scripting-collection.json --env examples/environment.json --prompt id=42
+cargo run -p cli -- run collection.nyawit.yaml --tags smoke --exclude-tags lambat --delay 100 --bail --data data.csv --reporter junit --reporter-output laporan.xml
+cargo run -p cli -- send POST https://a.b/sparql --sparql 'SELECT * WHERE {}'
+cargo run -p cli -- send POST https://a.b/upload --binary berkas.bin --content-type application/octet-stream
 cargo run -p cli -- import postman.json --save
 cargo run -p cli -- import examples/bruno-collection --save
 cargo run -p cli -- import --curl "curl https://httpbin.org/get" --save

@@ -92,7 +92,10 @@ fn effective(request: &ApiRequest) -> Effective {
         RequestBody::Json(_) | RequestBody::GraphQl { .. } => Some("application/json"),
         RequestBody::FormUrlEncoded(_) => Some("application/x-www-form-urlencoded"),
         RequestBody::Xml(_) | RequestBody::Soap { .. } => Some("text/xml"),
-        RequestBody::Raw { content_type, .. } => Some(content_type.as_str()),
+        RequestBody::Raw { content_type, .. } | RequestBody::Binary { content_type, .. } => {
+            Some(content_type.as_str())
+        }
+        RequestBody::Sparql(_) => Some("application/sparql-query"),
         RequestBody::None | RequestBody::Multipart(_) => None,
     };
     if let Some(content_type) = content_type {
@@ -118,10 +121,14 @@ fn effective(request: &ApiRequest) -> Effective {
 /// Teks body mentah untuk target yang mengirim string.
 fn body_text(request: &ApiRequest) -> Option<String> {
     match &request.body {
-        RequestBody::None | RequestBody::FormUrlEncoded(_) | RequestBody::Multipart(_) => None,
-        RequestBody::Json(text) | RequestBody::Xml(text) | RequestBody::Raw { text, .. } => {
-            Some(text.clone())
-        }
+        RequestBody::None
+        | RequestBody::FormUrlEncoded(_)
+        | RequestBody::Multipart(_)
+        | RequestBody::Binary { .. } => None,
+        RequestBody::Json(text)
+        | RequestBody::Xml(text)
+        | RequestBody::Sparql(text)
+        | RequestBody::Raw { text, .. } => Some(text.clone()),
         RequestBody::Soap { envelope, .. } => Some(envelope.clone()),
         RequestBody::GraphQl { query, variables } => {
             let variables: serde_json::Value =

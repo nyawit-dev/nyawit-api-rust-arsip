@@ -2,6 +2,49 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.9.0] - 2026-12-14
+
+### Added
+- Collections pohon bersarang GUI: folder path `a/b/c`
+  expand/collapse, CRUD collection/folder/request
+  (create/rename/delete/clone/copy-paste), geser naik/turun +
+  menu pindah folder (pengganti drag-drop GPUI), pencarian
+  sidebar + filter tag, settings collection/folder
+  (auth/headers/vars/script/tests/assertions/docs Markdown
+  ter-render), docs + tags + response examples per request,
+  settings per-request (timeout, max redirect, follow redirect,
+  follow auth redirect, URL encoding) yang benar-benar dipakai
+  mesin HTTP. Inheritance folder bersarang penuh: variabel,
+  script, assertion, auth (folder terdalam menang), header
+  warisan collection/folder.
+- File watching (`notify`): perubahan `collections/*.yaml` di
+  disk auto-refresh sidebar/runner; `.env` folder data dimuat
+  sebagai variabel global secret + watcher-nya. Session restore
+  tab (`session.yaml`), reopen closed tab, save all, recent
+  collections.
+- Runner GUI (`pkg/feature/runner`): pilih collection/request,
+  urutan naik/turun, delay, tag include/exclude, folder, bail,
+  tests-only, data file CSV/JSON, konfigurasi tersimpan di
+  session, hasil live + timeline, stop. CLI `run`:
+  `--tags/--exclude-tags/--only/--folder/--delay/--bail/
+  --tests-only/--data file.csv|json` dan reporter
+  `--reporter json|junit|html [--reporter-output file]`.
+- Panel response: header status/waktu/ukuran, mode
+  Pretty/Raw/Preview (HTML sebagai teks)/Hex/Base64-decode,
+  cari di body, copy, download, bookmark, simpan/list examples,
+  layout vertikal/horizontal, tab Timeline per tab, kartu
+  error, catatan batas render 2000 baris.
+- Editor: tabel + bulk-edit Params/Headers (toggle/hapus/edit
+  baris), body SPARQL + Binary (file), prettify JSON/XML,
+  data-type selector raw/binary + tebak dari isi, tab Docs
+  (Markdown) + Settings (tags + per-request settings).
+- Import Bruno/Postman kini membawa docs, headers
+  collection/folder, tags, settings per-request (Bruno), dan
+  saved response Postman menjadi examples; folder bersarang
+  menjadi path pohon asli. CLI `send --sparql/--binary/--tags/
+  --docs/--max-redirects/--follow-auth-redirect/
+  --no-url-encoding`.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

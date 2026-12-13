@@ -8,5 +8,6 @@ pub mod graphql;
 pub mod grpc;
 pub mod models;
 pub mod scripting;
+pub mod session;
 pub mod sse;
 pub mod websocket;

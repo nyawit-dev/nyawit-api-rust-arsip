@@ -135,3 +135,43 @@ UI/CLI reporter + response pane lengkap, lalu batch 6-7.
 Batas batch ini: Insomnia v5 YAML, OpenCollection/ZIP/HTML docs,
 OpenAPI sync/specs viewer, docs .bru + headers collection/folder
 Bruno (lihat catatan batch 4 di PARITY.md).
+
+## Keputusan pengguna 2026-12-14 — tema = style komponen seperti launcher-tv
+Diubah: tema bukan ganti warna; tiap style punya komponen berbeda di balik
+kontrak ThemeStyle di pkg/ui (button/text field/chip/card/tab/sidebar item/
+panel-backdrop per style, registry exhaustive, switch live di Settings,
+tersimpan settings.yaml). Style minimal: Material3 obsidian/cyan, Glass,
+Brutalist/Sharp, Soft, Terminal/Retro, Minimal Light. Screenshot per style.
+22 tema warna asli -> sistem style kita (lebih sedikit tapi lebih dalam).
+Berikutnya: batch tema/style setelah batch 5 collections/runner.
+
+## Putaran 9 — Batch 5 collections/runner/response v0.9.0
+Diubah: pohon folder bersarang GUI (expand/collapse, CRUD
+collection/folder/request, clone/copy-paste, geser+pindah
+folder pengganti drag-drop), sidebar search + filter tag,
+settings collection/folder (auth/headers/vars/script/tests/
+assertions/docs Markdown ter-render), docs/tags/examples +
+settings per-request (timeout/max-redirect/follow-redirect/
+follow-auth-redirect/url-encoding dipakai mesin), inheritance
+folder bersarang penuh (variabel/script/auth/header), watcher
+notify collections + .env, session restore/reopen closed/
+save all/recent (session.yaml), runner GUI baru
+(pkg/feature/runner: pilih/urut/delay/tag/folder/bail/
+tests-only/data CSV-JSON/config tersimpan/hasil live+
+timeline/stop) + CLI run reporter json/junit/html, --tags/
+--exclude-tags/--only/--folder/--delay/--bail/--tests-only/
+--data, panel response lengkap (status/waktu/ukuran,
+pretty/raw/preview-teks/hex/base64, search, copy, download,
+bookmark, examples, layout v/h, timeline, error card, render
+cap), editor tabel+bulk-edit params/headers, body SPARQL/
+Binary, prettify JSON/XML, data-type selector, tab Docs/
+Settings; import Bruno/Postman membawa docs/headers/tags/
+settings/examples + folder bersarang asli. 115 test lulus,
+clippy pedantic bersih, smoke CLI reporter+tags+data CSV/JSON
++tests-only+SPARQL/binary vs server lokal 200.
+Berikutnya: batch 6 mock server + tema banyak + command
+palette + shortcut lengkap (session restore sudah selesai di
+batch 5), lalu batch 7 workspace/docs-lanjutan/Git/AI/
+preferences. Batas batch ini: drag-drop diganti geser+menu,
+preview HTML teks (tanpa webview), OpenCollection/presets/
+protobuf-proxy-certs per collection/Docker belum.

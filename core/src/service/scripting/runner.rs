@@ -174,25 +174,34 @@ impl ScriptedRunner {
         prompt: &PromptFn,
         depth: usize,
     ) -> ScriptedResult {
-        let folder = collection.and_then(|c| c.folder_of(request)).cloned();
-        state.scopes.folder = folder
-            .as_ref()
-            .map_or_default(|folder| folder.variables.clone());
+        // Rantai folder akar->daun: variabel digabung (daun menang
+        // karena find_var mencari dari belakang).
+        let folders: Vec<domain::models::Folder> = collection.map_or_else(Vec::new, |c| {
+            c.folder_chain(request)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        state.scopes.folder = folders
+            .iter()
+            .flat_map(|folder| folder.variables.iter().cloned())
+            .collect();
 
         let host = self.make_host(collection, settings, prompt, depth);
         let mut working = request.clone();
         let mut outcome = ScriptOutcome::default();
 
-        // Pre-request: collection -> folder -> request.
-        let pre_scripts: Vec<&str> = [
-            collection.map(|c| c.pre_request_script.as_str()),
-            folder.as_ref().map(|f| f.pre_request_script.as_str()),
-            Some(request.pre_request_script.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|script| !script.trim().is_empty())
-        .collect();
+        // Pre-request: collection -> folder akar..daun -> request.
+        let mut pre_scripts: Vec<&str> = Vec::new();
+        if let Some(collection) = collection {
+            pre_scripts.push(collection.pre_request_script.as_str());
+        }
+        pre_scripts.extend(folders.iter().map(|f| f.pre_request_script.as_str()));
+        pre_scripts.push(request.pre_request_script.as_str());
+        let pre_scripts: Vec<&str> = pre_scripts
+            .into_iter()
+            .filter(|script| !script.trim().is_empty())
+            .collect();
         for script in pre_scripts {
             let phase_outcome = self.engine.execute(
                 script,
@@ -230,10 +239,26 @@ impl ScriptedRunner {
             Rc::new(RefCell::new(BTreeMap::new()));
         let prompt_for_prepare = prompt.clone();
         let cache_for_prepare = prompt_cache.clone();
+        // Header warisan collection/folder digabung di bawah
+        // header request (request menang per nama); auth inherit
+        // dari folder terdalam/collection.
+        if let Some(collection) = collection {
+            let inherited = collection.inherited_headers(&working);
+            for header in inherited.into_iter().rev() {
+                if !working
+                    .headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case(&header.name))
+                {
+                    working.headers.insert(0, header);
+                }
+            }
+        }
+        let inherited_auth = collection.map(|c| c.inherited_auth(&working));
         let prepared = VariableService.prepare_with_scopes(
             &working,
             &state.scopes,
-            collection.map(|c| &c.auth),
+            inherited_auth.as_ref(),
             &mut move |name| {
                 if let Some(cached) = cache_for_prepare.borrow().get(name) {
                     return cached.clone();
@@ -264,17 +289,22 @@ impl ScriptedRunner {
         };
         self.reload_cookies(state);
 
-        // Post-response: request -> folder -> collection.
+        // Post-response: request -> folder daun..akar -> collection.
         let mut post_request = prepared.clone();
-        let post_scripts: Vec<&str> = [
-            Some(request.post_response_script.as_str()),
-            folder.as_ref().map(|f| f.post_response_script.as_str()),
-            collection.map(|c| c.post_response_script.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|script| !script.trim().is_empty())
-        .collect();
+        let mut post_scripts: Vec<&str> = vec![request.post_response_script.as_str()];
+        post_scripts.extend(
+            folders
+                .iter()
+                .rev()
+                .map(|f| f.post_response_script.as_str()),
+        );
+        if let Some(collection) = collection {
+            post_scripts.push(collection.post_response_script.as_str());
+        }
+        let post_scripts: Vec<&str> = post_scripts
+            .into_iter()
+            .filter(|script| !script.trim().is_empty())
+            .collect();
         for script in post_scripts {
             let phase_outcome = self.engine.execute(
                 script,
@@ -287,9 +317,9 @@ impl ScriptedRunner {
             outcome.merge(phase_outcome);
         }
 
-        // Assertion no-code: request -> folder -> collection.
+        // Assertion no-code: request -> folder daun..akar -> collection.
         let mut assertion_sets: Vec<&[domain::Assertion]> = vec![&request.assertions];
-        if let Some(folder) = &folder {
+        for folder in folders.iter().rev() {
             assertion_sets.push(&folder.assertions);
         }
         if let Some(collection) = collection {
@@ -305,16 +335,16 @@ impl ScriptedRunner {
             }
         }
 
-        // Tests script: request -> folder -> collection.
-        let test_scripts: Vec<&str> = [
-            Some(request.tests_script.as_str()),
-            folder.as_ref().map(|f| f.tests_script.as_str()),
-            collection.map(|c| c.tests_script.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|script| !script.trim().is_empty())
-        .collect();
+        // Tests script: request -> folder daun..akar -> collection.
+        let mut test_scripts: Vec<&str> = vec![request.tests_script.as_str()];
+        test_scripts.extend(folders.iter().rev().map(|f| f.tests_script.as_str()));
+        if let Some(collection) = collection {
+            test_scripts.push(collection.tests_script.as_str());
+        }
+        let test_scripts: Vec<&str> = test_scripts
+            .into_iter()
+            .filter(|script| !script.trim().is_empty())
+            .collect();
         for script in test_scripts {
             let phase_outcome = self.engine.execute(
                 script,
@@ -393,6 +423,83 @@ impl ScriptedRunner {
             all_passed = false;
         }
         all_passed
+    }
+
+    /// Jalankan rencana runner (pilihan/urutan/tag/data file dari
+    /// `domain::runner::plan_runs`) dengan delay + bail + stop
+    /// flag; callback per hasil. Mengembalikan laporan lengkap.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_plan<F>(
+        &self,
+        collection: &Collection,
+        config: &domain::RunnerConfig,
+        plan: &[domain::PlannedRun],
+        settings: &Settings,
+        state: &mut ScriptState,
+        prompt: &PromptFn,
+        stop: &std::sync::atomic::AtomicBool,
+        mut on_result: F,
+    ) -> domain::RunReport
+    where
+        F: FnMut(&ScriptedResult, &domain::PlannedRun),
+    {
+        let mut report = domain::RunReport {
+            collection: collection.name.clone(),
+            records: Vec::new(),
+        };
+        let mut index = 0usize;
+        let mut steps = 0usize;
+        let max_steps = plan.len().saturating_mul(10).max(100);
+        while index < plan.len() && steps < max_steps {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            steps += 1;
+            let planned = &plan[index];
+            for (key, value) in &planned.data {
+                state.scopes.set_runtime(key, value.clone());
+            }
+            let result =
+                self.run_single(&planned.request, Some(collection), settings, state, prompt);
+            let passed = result.skipped || result.all_passed();
+            report.records.push(domain::RunRecord {
+                name: result.request.name.clone(),
+                method: result.request.method.to_string(),
+                url: result.request.url.clone(),
+                iteration: planned.iteration,
+                status: result.response.as_ref().map(|response| response.status),
+                duration_ms: result
+                    .response
+                    .as_ref()
+                    .map_or(0, |response| response.duration_ms),
+                passed: !result.skipped && result.all_passed(),
+                skipped: result.skipped,
+                error: result.error.clone(),
+                tests: result.tests.clone(),
+            });
+            let stopped = result.stopped;
+            let next = result.next_request.clone();
+            on_result(&result, planned);
+            if stopped || (config.bail && !passed) {
+                break;
+            }
+            if config.delay_ms > 0 && index + 1 < plan.len() {
+                std::thread::sleep(std::time::Duration::from_millis(config.delay_ms));
+            }
+            if let Some(name) = next {
+                if let Some(position) = plan
+                    .iter()
+                    .position(|candidate| candidate.request.name == name)
+                {
+                    index = position;
+                } else {
+                    break;
+                }
+            } else {
+                index += 1;
+            }
+        }
+        report
     }
 
     fn make_host(

@@ -15,6 +15,9 @@ pub mod auth_service;
 pub mod encoding;
 pub mod highlight;
 pub mod ntlm;
+pub mod response_tools;
+pub mod runner;
+pub mod tree;
 pub mod variable_service;
 
 pub use assertion_service::AssertionService;

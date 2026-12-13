@@ -93,7 +93,7 @@ fn print_help() {
         "cli — penguji API local-first\n\n\
          Perintah:\n  \
          send <METHOD> <URL> [opsi]\n  \
-         run <collection.nyawit.yaml> [--env environment.nyawit-env.yaml] [opsi jaringan]\n  \
+         run <collection.nyawit.yaml> [--env env.yaml] [--tags a,b] [--exclude-tags c] [--folder path] [--only nama1,nama2] [--bail] [--delay MS] [--tests-only] [--data data.csv|data.json] [--reporter json|junit|html [--reporter-output file]] [opsi jaringan]\n  \
          import <file|folder-bruno> [--format postman|bruno|openapi|insomnia|wsdl|yaml|curl] [--save]\n  \
          import --curl 'curl https://...' [--save]\n  \
          export <collection> [--format postman|yaml|openapi] [keluaran]\n  \
@@ -112,6 +112,8 @@ fn print_help() {
          --form kunci=nilai       --multipart kunci=nilai|kunci=@file\n  \
          --graphql QUERY          --graphql-variables JSON\n  \
          --xml TEKS               --soap ENVELOPE [--soap-action ACTION]\n  \
+         --sparql QUERY           --binary path-file [--content-type T]\n  \
+         --tags a,b  --docs TEKS  --max-redirects N  --follow-auth-redirect  --no-url-encoding\n  \
          --assert-status 200      --assert 'status == 200' (no-code, bisa diulang)\n  \
          --env environment.nyawit-env.yaml   --var kunci=nilai (runtime)  --global-var kunci=nilai\n  \
          --prompt kunci=nilai     (prompt variable {{?kunci}}; tanpa ini ditanya di stdin)\n  \
@@ -364,8 +366,12 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
             }
             "--content-type" => {
                 raw_content_type = value(i)?;
-                if let RequestBody::Raw { content_type, .. } = &mut request.body {
-                    content_type.clone_from(&raw_content_type);
+                match &mut request.body {
+                    RequestBody::Raw { content_type, .. }
+                    | RequestBody::Binary { content_type, .. } => {
+                        content_type.clone_from(&raw_content_type);
+                    }
+                    _ => {}
                 }
                 i += 2;
             }
@@ -505,6 +511,38 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
                 if let Auth::ApiKey { placement, .. } = &mut request.auth {
                     *placement = ApiKeyPlacement::Query;
                 }
+                i += 1;
+            }
+            "--sparql" => {
+                request.body = RequestBody::Sparql(value(i)?);
+                i += 2;
+            }
+            "--binary" => {
+                request.body = RequestBody::Binary {
+                    path: value(i)?,
+                    content_type: raw_content_type.clone(),
+                };
+                i += 2;
+            }
+            "--tags" => {
+                request.tags = domain::tree::normalize_tags(&value(i)?);
+                i += 2;
+            }
+            "--docs" => {
+                request.docs = value(i)?;
+                i += 2;
+            }
+            "--max-redirects" => {
+                request.settings.max_redirects =
+                    Some(value(i)?.parse().map_err(|_| "max-redirects harus angka")?);
+                i += 2;
+            }
+            "--follow-auth-redirect" => {
+                request.settings.follow_auth_redirect = true;
+                i += 1;
+            }
+            "--no-url-encoding" => {
+                request.settings.url_encoding = false;
                 i += 1;
             }
             "--assert-status" => {
@@ -649,6 +687,7 @@ fn cmd_send(args: &[String]) -> Result<bool, String> {
     Ok(execute(&options))
 }
 
+#[allow(clippy::too_many_lines)]
 fn cmd_run(args: &[String]) -> Result<bool, String> {
     let path = args.first().ok_or("file collection wajib diisi")?;
     let collection = load_collection_file(path)?;
@@ -657,51 +696,133 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
     let mut settings = Settings::default();
     let mut runtime_vars: Vec<(String, String)> = Vec::new();
     let mut prompt_vars: BTreeMap<String, String> = BTreeMap::new();
+    let mut config = domain::RunnerConfig {
+        collection_name: collection.name.clone(),
+        ..domain::RunnerConfig::default()
+    };
+    let mut reporter: Option<String> = None;
+    let mut reporter_output: Option<String> = None;
+    let mut data_path: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
-        if args[i] == "--env" {
-            let env_path = args.get(i + 1).ok_or("--env butuh file")?;
-            let env_text = std::fs::read_to_string(env_path).map_err(|e| e.to_string())?;
-            env = migration::load_environment_text(&env_text, Some(env_path))?;
-            i += 2;
-        } else if args[i] == "--var" || args[i] == "--prompt" || args[i] == "--global-var" {
-            let raw = value_at(args, i, &args[i])?;
-            let (key, val) = raw
-                .split_once('=')
-                .ok_or_else(|| format!("format {}: kunci=nilai", &args[i][2..]))?;
-            match args[i].as_str() {
-                "--var" => runtime_vars.push((key.to_string(), val.to_string())),
-                "--prompt" => {
-                    prompt_vars.insert(key.to_string(), val.to_string());
+        let flag = args[i].as_str();
+        match flag {
+            "--env" => {
+                let env_path = value_at(args, i, flag)?;
+                let env_text = std::fs::read_to_string(&env_path).map_err(|e| e.to_string())?;
+                env = migration::load_environment_text(&env_text, Some(&env_path))?;
+                i += 2;
+            }
+            "--var" | "--prompt" | "--global-var" => {
+                let raw = value_at(args, i, flag)?;
+                let (key, val) = raw
+                    .split_once('=')
+                    .ok_or_else(|| format!("format {}: kunci=nilai", &flag[2..]))?;
+                match flag {
+                    "--var" => runtime_vars.push((key.to_string(), val.to_string())),
+                    "--prompt" => {
+                        prompt_vars.insert(key.to_string(), val.to_string());
+                    }
+                    _ => {
+                        let (secret, key) = match key.strip_prefix('!') {
+                            Some(stripped) => (true, stripped),
+                            None => (false, key),
+                        };
+                        settings.global_variables.push(Variable {
+                            name: key.to_string(),
+                            value: val.to_string(),
+                            secret,
+                            enabled: true,
+                        });
+                    }
                 }
-                _ => {
-                    let (secret, key) = match key.strip_prefix('!') {
-                        Some(stripped) => (true, stripped),
-                        None => (false, key),
-                    };
-                    settings.global_variables.push(Variable {
-                        name: key.to_string(),
-                        value: val.to_string(),
-                        secret,
-                        enabled: true,
-                    });
+                i += 2;
+            }
+            "--tags" => {
+                config.include_tags = domain::tree::normalize_tags(&value_at(args, i, flag)?);
+                i += 2;
+            }
+            "--exclude-tags" => {
+                config.exclude_tags = domain::tree::normalize_tags(&value_at(args, i, flag)?);
+                i += 2;
+            }
+            "--only" => {
+                config.selected = value_at(args, i, flag)?
+                    .split(',')
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect();
+                i += 2;
+            }
+            "--folder" => {
+                config.folder = value_at(args, i, flag)?;
+                i += 2;
+            }
+            "--delay" => {
+                config.delay_ms = value_at(args, i, flag)?
+                    .parse()
+                    .map_err(|_| "delay harus angka milidetik")?;
+                i += 2;
+            }
+            "--bail" => {
+                config.bail = true;
+                i += 1;
+            }
+            "--tests-only" => {
+                config.tests_only = true;
+                i += 1;
+            }
+            "--data" => {
+                data_path = Some(value_at(args, i, flag)?);
+                config
+                    .data_file
+                    .clone_from(data_path.as_ref().expect("baru diisi"));
+                i += 2;
+            }
+            "--reporter" => {
+                let kind = value_at(args, i, flag)?.to_ascii_lowercase();
+                if !matches!(kind.as_str(), "json" | "junit" | "html") {
+                    return Err("--reporter harus json, junit, atau html".to_string());
+                }
+                reporter = Some(kind);
+                i += 2;
+            }
+            "--reporter-output" => {
+                reporter_output = Some(value_at(args, i, flag)?);
+                i += 2;
+            }
+            _ => {
+                if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
+                    i += consumed;
+                } else {
+                    return Err(format!("opsi tidak dikenal: {flag}"));
                 }
             }
-            i += 2;
-        } else if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
-            i += consumed;
-        } else {
-            return Err(format!("opsi tidak dikenal: {}", args[i]));
         }
     }
 
-    println!(
-        "Collection: {} ({} request, auth collection: {}, script mode: {})",
-        collection.name,
-        collection.requests.len(),
-        collection.auth.label(),
-        settings.script_mode.label()
-    );
+    let data_rows = match &data_path {
+        Some(data_path) => {
+            let text = std::fs::read_to_string(data_path).map_err(|e| e.to_string())?;
+            let json = data_path.to_ascii_lowercase().ends_with(".json");
+            domain::parse_data_file(&text, json)?
+        }
+        None => Vec::new(),
+    };
+    let plan = domain::plan_runs(&collection, &config, &data_rows);
+    // Reporter ke stdout menggantikan cetakan detail agar output
+    // bisa dipipe ke file/CI; ringkasan tetap ke stderr.
+    let quiet = reporter.is_some() && reporter_output.is_none();
+    if !quiet {
+        println!(
+            "Collection: {} ({} langkah dari {} request, auth collection: {}, script mode: {})",
+            collection.name,
+            plan.len(),
+            collection.requests.len(),
+            collection.auth.label(),
+            settings.script_mode.label()
+        );
+    }
     // Composition root CLI (di.rs): ScriptedRunner menjalankan
     // script pre/post/tests + assertion; exit code non-nol bila
     // ada test/assertion gagal atau error script.
@@ -718,21 +839,51 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
         state.scopes.set_runtime(&key, val);
     }
     let prompt = prompt_fn(prompt_vars);
-    let passed = runner.run_collection(&collection, &settings, &mut state, &prompt, |result| {
-        println!(
-            "\n== {} {} {}",
-            result.request.name, result.request.method, result.request.url
-        );
-        print_scripted_result(result);
-        if let (Some(uc), Some(response)) = (&manage_history, &result.response) {
-            let _ = uc.execute_record(
-                nyawit_core::now_timestamp(),
-                result.request.clone(),
-                response,
-            );
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let report = runner.run_plan(
+        &collection,
+        &config,
+        &plan,
+        &settings,
+        &mut state,
+        &prompt,
+        &stop,
+        |result, planned| {
+            if !quiet {
+                println!(
+                    "\n== [iterasi {}] {} {} {}",
+                    planned.iteration + 1,
+                    result.request.name,
+                    result.request.method,
+                    result.request.url
+                );
+                print_scripted_result(result);
+            }
+            if let (Some(uc), Some(response)) = (&manage_history, &result.response) {
+                let _ = uc.execute_record(
+                    nyawit_core::now_timestamp(),
+                    result.request.clone(),
+                    response,
+                );
+            }
+        },
+    );
+    eprintln!("{}", report.summary_line());
+    if let Some(kind) = reporter {
+        let text = match kind.as_str() {
+            "json" => report.to_json(),
+            "junit" => report.to_junit(),
+            _ => report.to_html(),
+        };
+        match reporter_output {
+            Some(output) => {
+                std::fs::write(&output, text).map_err(|e| e.to_string())?;
+                eprintln!("laporan {kind} ditulis ke {output}");
+            }
+            None => println!("{text}"),
         }
-    });
-    Ok(passed)
+    }
+    Ok(report.all_passed())
 }
 
 fn cmd_cookies(args: &[String]) -> Result<bool, String> {

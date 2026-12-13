@@ -18,7 +18,10 @@ use domain::encoding::{join_query, parse_key_value_lines, split_query};
 use domain::graphql::{GqlOperation, GqlSchema};
 use domain::models::{
     ApiRequest, Auth, FormField, GrpcConfig, Header, Method, RequestBody, RequestKind,
+    RequestSettings, ResponseExample,
 };
+use domain::response_tools::{infer_data_type, markdown_blocks, prettify_xml, DATA_TYPES};
+use domain::tree::normalize_tags;
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
 };
@@ -48,6 +51,10 @@ enum Field {
     TestsScript,
     Assertions,
     GraphQlSearch,
+    Docs,
+    Tags,
+    SettingsText,
+    RowEdit,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +67,8 @@ enum RequestTab {
     Tests,
     Assertions,
     GraphQl,
+    Docs,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -168,6 +177,8 @@ enum BodyKind {
     GraphQl,
     Xml,
     Soap,
+    Sparql,
+    Binary,
 }
 
 impl BodyKind {
@@ -181,6 +192,8 @@ impl BodyKind {
             BodyKind::GraphQl => "GraphQL (pisahkan variables dengan ---variables---)",
             BodyKind::Xml => "XML",
             BodyKind::Soap => "SOAP (baris SOAPAction: ... lalu ---envelope---)",
+            BodyKind::Sparql => "SPARQL",
+            BodyKind::Binary => "Binary (path file)",
         }
     }
 
@@ -193,9 +206,49 @@ impl BodyKind {
             BodyKind::Multipart => BodyKind::GraphQl,
             BodyKind::GraphQl => BodyKind::Xml,
             BodyKind::Xml => BodyKind::Soap,
-            BodyKind::Soap => BodyKind::None,
+            BodyKind::Soap => BodyKind::Sparql,
+            BodyKind::Sparql => BodyKind::Binary,
+            BodyKind::Binary => BodyKind::None,
         }
     }
+}
+
+fn settings_to_text(settings: &RequestSettings) -> String {
+    format!(
+        "timeout={}\nmax_redirects={}\nfollow_redirects={}\nfollow_auth_redirect={}\nurl_encoding={}",
+        settings
+            .timeout_secs
+            .map_or_default(|value| value.to_string()),
+        settings
+            .max_redirects
+            .map_or_default(|value| value.to_string()),
+        settings
+            .follow_redirects
+            .map_or_default(|value| value.to_string()),
+        settings.follow_auth_redirect,
+        settings.url_encoding
+    )
+}
+
+fn settings_from_text(text: &str) -> RequestSettings {
+    let mut settings = RequestSettings::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "timeout" => settings.timeout_secs = value.parse().ok(),
+            "max_redirects" => settings.max_redirects = value.parse().ok(),
+            "follow_redirects" => settings.follow_redirects = value.parse().ok(),
+            "follow_auth_redirect" => {
+                settings.follow_auth_redirect = value.parse().unwrap_or(false);
+            }
+            "url_encoding" => settings.url_encoding = value.parse().unwrap_or(true),
+            _ => {}
+        }
+    }
+    settings
 }
 
 pub struct EditorView {
@@ -217,6 +270,14 @@ pub struct EditorView {
     post_script_text: String,
     tests_script_text: String,
     assertions_text: String,
+    docs_text: String,
+    tags_text: String,
+    settings_text: String,
+    examples: Vec<ResponseExample>,
+    raw_content_type: String,
+    table_mode: bool,
+    row_edit_text: String,
+    row_edit_target: Option<(bool, usize)>,
     folder: Option<String>,
     gql_schema: Option<GqlSchema>,
     gql_status: String,
@@ -250,6 +311,14 @@ impl EditorView {
             post_script_text: String::new(),
             tests_script_text: String::new(),
             assertions_text: String::new(),
+            docs_text: String::new(),
+            tags_text: String::new(),
+            settings_text: settings_to_text(&RequestSettings::default()),
+            examples: Vec::new(),
+            raw_content_type: "text/plain".to_string(),
+            table_mode: true,
+            row_edit_text: String::new(),
+            row_edit_target: None,
             folder: None,
             gql_schema: None,
             gql_status: "tekan Introspection untuk memuat skema".to_string(),
@@ -317,6 +386,25 @@ impl EditorView {
         cx.notify();
     }
 
+    pub fn examples(&self) -> Vec<ResponseExample> {
+        self.examples.clone()
+    }
+
+    /// Tambah/ganti example (dari panel response Bookmark/Simpan).
+    pub fn add_example(&mut self, example: ResponseExample, cx: &mut Context<Self>) {
+        if let Some(existing) = self
+            .examples
+            .iter_mut()
+            .find(|candidate| candidate.name == example.name)
+        {
+            *existing = example;
+        } else {
+            self.examples.push(example);
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
     /// Muat request dari collection/history ke editor.
     pub fn load_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         self.name.clone_from(&request.name);
@@ -358,6 +446,14 @@ impl EditorView {
             RequestBody::GraphQl { .. } => BodyKind::GraphQl,
             RequestBody::Xml(_) => BodyKind::Xml,
             RequestBody::Soap { .. } => BodyKind::Soap,
+            RequestBody::Sparql(_) => BodyKind::Sparql,
+            RequestBody::Binary { .. } => BodyKind::Binary,
+        };
+        self.raw_content_type = match &request.body {
+            RequestBody::Raw { content_type, .. } | RequestBody::Binary { content_type, .. } => {
+                content_type.clone()
+            }
+            _ => "text/plain".to_string(),
         };
         self.body_text = request.body.editor_text();
         self.pre_script_text.clone_from(&request.pre_request_script);
@@ -366,6 +462,11 @@ impl EditorView {
         self.tests_script_text.clone_from(&request.tests_script);
         self.assertions_text = domain::assertions_to_lines(&request.assertions);
         self.folder.clone_from(&request.folder);
+        self.docs_text.clone_from(&request.docs);
+        self.tags_text = request.tags.join(", ");
+        self.settings_text = settings_to_text(&request.settings);
+        self.examples.clone_from(&request.examples);
+        self.row_edit_target = None;
         self.dirty = false;
         cx.notify();
     }
@@ -382,6 +483,10 @@ impl EditorView {
             Field::TestsScript => &mut self.tests_script_text,
             Field::Assertions => &mut self.assertions_text,
             Field::GraphQlSearch => &mut self.gql_search,
+            Field::Docs => &mut self.docs_text,
+            Field::Tags => &mut self.tags_text,
+            Field::SettingsText => &mut self.settings_text,
+            Field::RowEdit => &mut self.row_edit_text,
         }
     }
 
@@ -422,10 +527,13 @@ impl EditorView {
                     Field::PostScript => Field::TestsScript,
                     Field::TestsScript => Field::Assertions,
                     Field::Assertions => Field::GraphQlSearch,
-                    Field::GraphQlSearch => Field::Url,
+                    Field::GraphQlSearch => Field::Docs,
+                    Field::Docs => Field::Tags,
+                    Field::Tags => Field::SettingsText,
+                    Field::SettingsText | Field::RowEdit => Field::Url,
                 };
                 self.tab = match self.active {
-                    Field::Params | Field::Url => RequestTab::Params,
+                    Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
                     Field::Headers => RequestTab::Headers,
                     Field::Auth => RequestTab::Auth,
                     Field::Body => RequestTab::Body,
@@ -433,6 +541,8 @@ impl EditorView {
                     Field::TestsScript => RequestTab::Tests,
                     Field::Assertions => RequestTab::Assertions,
                     Field::GraphQlSearch => RequestTab::GraphQl,
+                    Field::Docs => RequestTab::Docs,
+                    Field::Tags | Field::SettingsText => RequestTab::Settings,
                 };
             }
             _ => {
@@ -470,6 +580,10 @@ impl EditorView {
         request.tests_script.clone_from(&self.tests_script_text);
         request.assertions = domain::assertions_from_lines(&self.assertions_text);
         request.folder.clone_from(&self.folder);
+        request.docs.clone_from(&self.docs_text);
+        request.tags = normalize_tags(&self.tags_text);
+        request.settings = settings_from_text(&self.settings_text);
+        request.examples.clone_from(&self.examples);
         request.kind = self.kind;
         request.grpc.clone_from(&self.grpc);
         request
@@ -490,7 +604,7 @@ impl EditorView {
                 }
             }
             BodyKind::Raw => RequestBody::Raw {
-                content_type: "text/plain".to_string(),
+                content_type: self.raw_content_type.clone(),
                 text: self.body_text.clone(),
             },
             BodyKind::Form => RequestBody::FormUrlEncoded(parse_key_value_lines(&self.body_text)),
@@ -532,6 +646,11 @@ impl EditorView {
                 };
                 RequestBody::Soap { action, envelope }
             }
+            BodyKind::Sparql => RequestBody::Sparql(self.body_text.clone()),
+            BodyKind::Binary => RequestBody::Binary {
+                path: self.body_text.trim().to_string(),
+                content_type: self.raw_content_type.clone(),
+            },
         }
     }
 
@@ -616,6 +735,13 @@ impl EditorView {
                 RequestTab::GraphQl,
                 Field::GraphQlSearch,
             ),
+            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
+            (
+                "tab-settings",
+                "Settings",
+                RequestTab::Settings,
+                Field::SettingsText,
+            ),
         ] {
             row = row.child(
                 ui::editor_tab(&theme, id, label, tab == candidate).on_mouse_down(
@@ -635,20 +761,8 @@ impl EditorView {
     fn render_tab_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         match self.tab {
-            RequestTab::Params => self.text_area(
-                cx,
-                "params-field",
-                "Query params (satu per baris kunci=nilai, # untuk nonaktif; tersinkron ke URL)",
-                &self.params_text.clone(),
-                Field::Params,
-            ),
-            RequestTab::Headers => self.text_area(
-                cx,
-                "headers-field",
-                "Headers (satu per baris: Nama: nilai)",
-                &self.headers_text.clone(),
-                Field::Headers,
-            ),
+            RequestTab::Params => self.render_kv_tab(cx, true),
+            RequestTab::Headers => self.render_kv_tab(cx, false),
             RequestTab::Auth => div()
                 .flex()
                 .flex_col()
@@ -704,10 +818,89 @@ impl EditorView {
                             }),
                         ),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "body-data-type",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Layers),
+                                    format!("Data type: {} (klik ganti)", self.raw_content_type),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        let index = DATA_TYPES
+                                            .iter()
+                                            .position(|candidate| {
+                                                *candidate == this.raw_content_type
+                                            })
+                                            .unwrap_or(0);
+                                        this.raw_content_type =
+                                            DATA_TYPES[(index + 1) % DATA_TYPES.len()].to_string();
+                                        this.dirty = true;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "body-infer-type",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Search),
+                                    "Tebak dari isi",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.raw_content_type =
+                                            infer_data_type(&this.body_text).to_string();
+                                        this.dirty = true;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "body-prettify",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Code),
+                                    "Prettify JSON/XML",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.body_text = match this.body_kind {
+                                            BodyKind::Json => {
+                                                serde_json::from_str::<serde_json::Value>(
+                                                    &this.body_text,
+                                                )
+                                                .and_then(|value| {
+                                                    serde_json::to_string_pretty(&value)
+                                                })
+                                                .unwrap_or_else(|_| this.body_text.clone())
+                                            }
+                                            BodyKind::Xml | BodyKind::Soap => {
+                                                prettify_xml(&this.body_text)
+                                            }
+                                            _ => this.body_text.clone(),
+                                        };
+                                        this.dirty = true;
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
                     .child(self.text_area(
                         cx,
                         "body-field",
-                        "Isi body",
+                        "Isi body (Binary: path file)",
                         &self.body_text.clone(),
                         Field::Body,
                     ));
@@ -780,7 +973,297 @@ impl EditorView {
                     &self.assertions_text.clone(),
                     Field::Assertions,
                 )),
+            RequestTab::Docs => {
+                let mut column = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(self.text_area(
+                        cx,
+                        "docs-field",
+                        "Docs Markdown request",
+                        &self.docs_text.clone(),
+                        Field::Docs,
+                    ));
+                for block in markdown_blocks(&self.docs_text) {
+                    column = column.child(feature_collections_docs_block(&theme, &block));
+                }
+                if !self.examples.is_empty() {
+                    column = column.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "{} response example tersimpan (tab Examples di panel response)",
+                                self.examples.len()
+                            )),
+                    );
+                }
+                column
+            }
+            RequestTab::Settings => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.text_area(
+                    cx,
+                    "tags-field",
+                    "Tags (koma: smoke, reg)",
+                    &self.tags_text.clone(),
+                    Field::Tags,
+                ))
+                .child(self.text_area(
+                    cx,
+                    "request-settings-field",
+                    "Settings per-request: timeout=detik, max_redirects=n, follow_redirects=true/false, follow_auth_redirect=false, url_encoding=true (kosong = ikut global)",
+                    &self.settings_text.clone(),
+                    Field::SettingsText,
+                )),
             RequestTab::GraphQl => self.render_graphql_tab(cx),
+        }
+    }
+
+    /// Tab Params/Headers: mode tabel (baris + toggle/hapus/klik
+    /// edit) atau bulk-edit teks; keduanya menyunting teks yang
+    /// sama (`#` = nonaktif).
+    #[allow(clippy::too_many_lines)]
+    fn render_kv_tab(&self, cx: &mut Context<Self>, params: bool) -> gpui::Div {
+        let theme = self.theme;
+        let text = if params {
+            self.params_text.clone()
+        } else {
+            self.headers_text.clone()
+        };
+        let mut column = div().flex().flex_col().gap_2().child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    components::filter_chip(&theme, "kv-table-mode", "Tabel", self.table_mode)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.table_mode = true;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    components::filter_chip(&theme, "kv-bulk-mode", "Bulk edit", !self.table_mode)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.table_mode = false;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "kv-add-row",
+                        ButtonVariant::Text,
+                        Some(Icon::Plus),
+                        "Baris",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let target = if params {
+                                &mut this.params_text
+                            } else {
+                                &mut this.headers_text
+                            };
+                            if !target.is_empty() && !target.ends_with('\n') {
+                                target.push('\n');
+                            }
+                            target.push_str(if params {
+                                "kunci=nilai"
+                            } else {
+                                "X-Header: nilai"
+                            });
+                            this.dirty = true;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        );
+        if !self.table_mode {
+            return column.child(self.text_area(
+                cx,
+                if params {
+                    "params-field"
+                } else {
+                    "headers-field"
+                },
+                if params {
+                    "Bulk edit params (kunci=nilai per baris, # nonaktif)"
+                } else {
+                    "Bulk edit headers (Nama: nilai per baris, # nonaktif)"
+                },
+                &text,
+                if params {
+                    Field::Params
+                } else {
+                    Field::Headers
+                },
+            ));
+        }
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        if lines.is_empty() {
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("(kosong — tambah baris atau bulk edit)"),
+            );
+        }
+        for (index, line) in lines.iter().enumerate() {
+            let enabled = !line.trim_start().starts_with('#');
+            let line_clone = line.clone();
+            column = column.child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        components::checkbox(&theme, format!("kv-check-{params}-{index}"), enabled)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.toggle_kv_line(params, index);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_color(if enabled {
+                                theme.text
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(gpui::SharedString::from(line.clone()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.row_edit_text = line_clone
+                                        .trim_start()
+                                        .trim_start_matches('#')
+                                        .trim()
+                                        .to_string();
+                                    this.row_edit_target = Some((params, index));
+                                    this.active = Field::RowEdit;
+                                    window.focus(&this.focus, cx);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        components::icon_button(
+                            &theme,
+                            format!("kv-delete-{params}-{index}"),
+                            Icon::Trash,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.delete_kv_line(params, index);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            );
+        }
+        if self.row_edit_target.is_some_and(|(kind, _)| kind == params) {
+            column = column
+                .child(self.text_area(
+                    cx,
+                    "kv-row-edit",
+                    if params {
+                        "Edit baris (kunci=nilai)"
+                    } else {
+                        "Edit baris (Nama: nilai)"
+                    },
+                    &self.row_edit_text.clone(),
+                    Field::RowEdit,
+                ))
+                .child(
+                    components::button(
+                        &theme,
+                        "kv-row-save",
+                        ButtonVariant::Filled,
+                        Some(Icon::Save),
+                        "Simpan baris",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.apply_row_edit();
+                            cx.notify();
+                        }),
+                    ),
+                );
+        }
+        column
+    }
+
+    fn kv_lines_mut(&mut self, params: bool) -> Vec<String> {
+        let text = if params {
+            &self.params_text
+        } else {
+            &self.headers_text
+        };
+        text.lines().map(str::to_string).collect()
+    }
+
+    fn set_kv_lines(&mut self, params: bool, lines: &[String]) {
+        let joined = lines.join("\n");
+        if params {
+            self.params_text = joined;
+        } else {
+            self.headers_text = joined;
+        }
+        self.dirty = true;
+    }
+
+    fn toggle_kv_line(&mut self, params: bool, index: usize) {
+        let mut lines = self.kv_lines_mut(params);
+        if let Some(line) = lines.get_mut(index) {
+            if let Some(rest) = line.trim_start().strip_prefix('#') {
+                *line = rest.trim().to_string();
+            } else {
+                *line = format!("# {line}");
+            }
+            self.set_kv_lines(params, &lines);
+        }
+    }
+
+    fn delete_kv_line(&mut self, params: bool, index: usize) {
+        let mut lines = self.kv_lines_mut(params);
+        if index < lines.len() {
+            lines.remove(index);
+            self.row_edit_target = None;
+            self.set_kv_lines(params, &lines);
+        }
+    }
+
+    fn apply_row_edit(&mut self) {
+        if let Some((params, index)) = self.row_edit_target {
+            let mut lines = self.kv_lines_mut(params);
+            if let Some(line) = lines.get_mut(index) {
+                let disabled = line.trim_start().starts_with('#');
+                *line = if disabled {
+                    format!("# {}", self.row_edit_text.trim())
+                } else {
+                    self.row_edit_text.trim().to_string()
+                };
+                self.set_kv_lines(params, &lines);
+            }
+            self.row_edit_target = None;
         }
     }
 
@@ -1011,6 +1494,32 @@ impl EditorView {
                 }),
             ),
         )
+    }
+}
+
+fn feature_collections_docs_block(
+    theme: &Theme,
+    block: &domain::response_tools::MdBlock,
+) -> gpui::Div {
+    use domain::response_tools::MdBlock;
+    match block {
+        MdBlock::Heading(_, text) => div()
+            .text_color(theme.primary)
+            .font_weight(gpui::FontWeight::BOLD)
+            .child(gpui::SharedString::from(text.clone())),
+        MdBlock::Paragraph(text) | MdBlock::Quote(text) => div()
+            .text_sm()
+            .text_color(theme.text)
+            .child(gpui::SharedString::from(text.clone())),
+        MdBlock::ListItem(text) => div()
+            .text_sm()
+            .text_color(theme.text)
+            .child(gpui::SharedString::from(format!("• {text}"))),
+        MdBlock::Code(text) => components::panel(theme)
+            .font_family(::ui::theme::font::MONO)
+            .text_sm()
+            .text_color(theme.success)
+            .child(gpui::SharedString::from(text.clone())),
     }
 }
 

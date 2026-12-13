@@ -37,8 +37,8 @@ pub mod usecase;
 
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use contract as ports;
-pub use model::{cookies, graphql, grpc, models, scripting, sse, websocket};
-pub use service::{assertions, auth, encoding, highlight, ntlm};
+pub use model::{cookies, graphql, grpc, models, scripting, session, sse, websocket};
+pub use service::{assertions, auth, encoding, highlight, ntlm, response_tools, runner, tree};
 pub use usecase as usecases;
 
 pub use assertions::{
@@ -55,18 +55,21 @@ pub use graphql::{parse_introspection, GqlOperation, GqlSchema, INTROSPECTION_QU
 pub use grpc::{parse_proto, ProtoFile};
 pub use highlight::{highlight_json, validate_json, Token, TokenKind};
 pub use models::{
-    prompt_variables_in, soap_action_header, soap_envelope, substitute_with, ApiKeyPlacement,
-    ApiRequest, ApiResponse, Auth, ClientCert, Collection, Environment, Folder, FormField,
-    FormValue, GrpcConfig, Header, HistoryEntry, KeyValue, Method, OAuth2Grant, ProxyMode,
-    RequestBody, RequestKind, Settings,
+    folder_leaf, folder_parent, prompt_variables_in, soap_action_header, soap_envelope,
+    substitute_with, ApiKeyPlacement, ApiRequest, ApiResponse, Auth, ClientCert, Collection,
+    Environment, Folder, FormField, FormValue, GrpcConfig, Header, HistoryEntry, KeyValue, Method,
+    OAuth2Grant, ProxyMode, RequestBody, RequestKind, RequestSettings, ResponseExample, Settings,
 };
+pub use runner::{parse_data_file, plan_runs, PlannedRun, RunRecord, RunReport, RunnerConfig};
 pub use scripting::{
     PromptFn, RunRequestFn, RunRequestOutcome, ScriptHost, ScriptMode, ScriptOutcome, ScriptPhase,
     ScriptState, SendRequestFn, TestResult, Variable, VariableScopes,
 };
 pub use service::variable_service::dynamic_variable;
 pub use service::{AssertionService, AuthService, VariableService};
+pub use session::SessionState;
 pub use sse::{parse_sse, SseEvent, SseParser};
+pub use tree::TreeClipboard;
 pub use usecase::{
     CookieCommand, CookieOutcome, ExecuteScriptUseCase, ManageCollectionsUseCase,
     ManageCookiesUseCase, ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase,

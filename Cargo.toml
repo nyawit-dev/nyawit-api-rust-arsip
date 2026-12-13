@@ -15,12 +15,13 @@ members = [
     "pkg/feature/cookies",
     "pkg/feature/websocket",
     "pkg/feature/grpc",
+    "pkg/feature/runner",
 ]
 
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.8.0"
+version = "0.9.0"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

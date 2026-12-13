@@ -1,24 +1,39 @@
-//! feature-response: panel response dengan syntax highlighting JSON
-//! custom, toggle pretty/raw, tab Tests (hasil test/assertion +
-//! log script), tab Preview (`bru.visualize` HTML), dan log
-//! streaming SSE (mulai/berhenti memakai URL + headers + auth
-//! request aktif).
+//! feature-response: panel response lengkap.
+//!
+//! Header status/waktu/ukuran, mode Pretty/Raw/Preview (HTML
+//! sebagai teks)/Hex/Base64-decode, pencarian di body, copy,
+//! download/save, bookmark, layout vertikal/horizontal, tab
+//! Tests/Preview(visualize)/Examples/Timeline, kartu error, log
+//! streaming SSE, dan catatan batas render.
 
 use std::fmt::Write as _;
 
-use ::ui::components::{self, ButtonVariant};
+use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
 use ::ui::Theme;
 use domain::highlight::{highlight_json, TokenKind};
-use domain::models::ApiResponse;
+use domain::models::{ApiResponse, ResponseExample};
+use domain::response_tools::{
+    base64_preview, count_occurrences, hex_dump, html_to_text, search_body, TimelineEntry,
+    RENDER_LINE_CAP,
+};
 use domain::scripting::TestResult;
-use gpui::{div, prelude::*, Context, EventEmitter, MouseButton, SharedString, Window};
+use gpui::{
+    div, prelude::*, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
+    SharedString, Window,
+};
 
 mod ui;
 
 pub enum ResponseEvent {
     StartSse,
     StopSse,
+    /// Simpan response sekarang sebagai example bernama ini.
+    SaveExample(String),
+    /// Download body response (shell menulis file).
+    Download,
+    /// Bookmark response (shell menyimpan sebagai example).
+    Bookmark,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -26,37 +41,84 @@ enum ResponseTab {
     Body,
     Tests,
     Preview,
+    Examples,
+    Timeline,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum BodyMode {
+    Pretty,
+    Raw,
+    Preview,
+    Hex,
+    Base64,
+}
+
+impl BodyMode {
+    fn label(self) -> &'static str {
+        match self {
+            BodyMode::Pretty => "Pretty",
+            BodyMode::Raw => "Raw",
+            BodyMode::Preview => "Preview",
+            BodyMode::Hex => "Hex",
+            BodyMode::Base64 => "Base64",
+        }
+    }
+}
+
+#[allow(clippy::struct_excessive_bools)] // state UI panel
 pub struct ResponseView {
     theme: Theme,
     response: Option<ApiResponse>,
-    pretty: bool,
+    mode: BodyMode,
     tab: ResponseTab,
     tests: Vec<TestResult>,
     script_logs: Vec<String>,
     visualize_html: Option<String>,
     stream_log: Vec<String>,
     streaming: bool,
+    search: String,
+    search_active: bool,
+    horizontal: bool,
+    bookmarked: bool,
+    error: Option<String>,
+    examples: Vec<ResponseExample>,
+    timeline: Vec<TimelineEntry>,
+    focus: FocusHandle,
 }
 
 impl ResponseView {
-    pub fn new(theme: Theme) -> Self {
+    pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             theme,
             response: None,
-            pretty: true,
+            mode: BodyMode::Pretty,
             tab: ResponseTab::Body,
             tests: Vec::new(),
             script_logs: Vec::new(),
             visualize_html: None,
             stream_log: Vec::new(),
             streaming: false,
+            search: String::new(),
+            search_active: false,
+            horizontal: false,
+            bookmarked: false,
+            error: None,
+            examples: Vec::new(),
+            timeline: Vec::new(),
+            focus: cx.focus_handle(),
         }
     }
 
     pub fn set_response(&mut self, response: &ApiResponse, cx: &mut Context<Self>) {
         self.response = Some(response.clone());
+        self.error = None;
+        self.bookmarked = false;
+        cx.notify();
+    }
+
+    pub fn set_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.error = Some(error);
         cx.notify();
     }
 
@@ -65,10 +127,10 @@ impl ResponseView {
         self.tests.clear();
         self.script_logs.clear();
         self.visualize_html = None;
+        self.error = None;
         cx.notify();
     }
 
-    /// Hasil test/assertion + log script + visualize dari runner.
     pub fn set_script_results(
         &mut self,
         tests: Vec<TestResult>,
@@ -82,7 +144,20 @@ impl ResponseView {
         cx.notify();
     }
 
-    /// Tambah baris log streaming SSE (dibatasi 200 baris).
+    pub fn set_examples(&mut self, examples: Vec<ResponseExample>, cx: &mut Context<Self>) {
+        self.examples = examples;
+        cx.notify();
+    }
+
+    pub fn append_timeline(&mut self, entry: TimelineEntry, cx: &mut Context<Self>) {
+        self.timeline.push(entry);
+        if self.timeline.len() > 200 {
+            let excess = self.timeline.len() - 200;
+            self.timeline.drain(..excess);
+        }
+        cx.notify();
+    }
+
     pub fn append_stream_line(&mut self, line: String, cx: &mut Context<Self>) {
         self.stream_log.push(line);
         if self.stream_log.len() > 200 {
@@ -102,21 +177,28 @@ impl ResponseView {
         cx.notify();
     }
 
+    fn body_text(&self) -> String {
+        let Some(response) = &self.response else {
+            return String::new();
+        };
+        match self.mode {
+            BodyMode::Pretty => response.pretty_body(),
+            BodyMode::Raw => response.body.clone(),
+            BodyMode::Preview => html_to_text(&response.body),
+            BodyMode::Hex => hex_dump(response.body.as_bytes(), 65_536),
+            BodyMode::Base64 => base64_preview(&response.body),
+        }
+    }
+
     fn body_lines(&self) -> Vec<Vec<(String, TokenKind)>> {
         let Some(response) = &self.response else {
             return Vec::new();
         };
-        let text = if self.pretty {
-            response.pretty_body()
-        } else {
-            response.body.clone()
-        };
-        if response.is_json() {
+        let text = self.body_text();
+        if self.mode == BodyMode::Pretty && response.is_json() {
             highlight_json(&text)
                 .into_iter()
                 .flat_map(|token| {
-                    // Token bisa mengandung newline (spasi antar token):
-                    // pecah per baris agar render per baris rapi.
                     let mut parts = Vec::new();
                     let mut first = true;
                     for piece in token.text.split('\n') {
@@ -144,6 +226,26 @@ impl ResponseView {
                 .collect()
         }
     }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_active {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.search.pop();
+            }
+            "escape" | "enter" => self.search_active = false,
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.search.push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
 }
 
 impl ResponseView {
@@ -168,224 +270,481 @@ impl ResponseView {
         }
         log_panel
     }
+
+    fn body_panel(&self, theme: &Theme) -> gpui::Div {
+        let Some(response) = &self.response else {
+            return ui::response_viewer(
+                theme,
+                SharedString::from("(belum ada response — tekan Kirim)"),
+            );
+        };
+        let mut headers = String::new();
+        for header in &response.headers {
+            let _ = writeln!(headers, "{}: {}", header.name, header.value);
+        }
+        let headers_panel =
+            ui::response_viewer(theme, SharedString::from(headers.trim_end().to_string()));
+        let lines = self.body_lines();
+        let total_lines = lines.len();
+        let mut body = components::panel(theme).flex_1().flex().flex_col();
+        for line in lines.into_iter().take(RENDER_LINE_CAP) {
+            let mut row = div().flex().flex_row();
+            if line.is_empty() {
+                row = row.child(SharedString::from(" "));
+            }
+            for (text, kind) in line {
+                row = row.child(ui::token_span(theme, text, kind));
+            }
+            body = body.child(row);
+        }
+        if total_lines > RENDER_LINE_CAP {
+            body = body.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.error)
+                    .child(SharedString::from(format!(
+                        "render dibatasi {RENDER_LINE_CAP} dari {total_lines} baris — download untuk isi penuh"
+                    ))),
+            );
+        }
+        // Hasil pencarian di body.
+        if !self.search.trim().is_empty() {
+            let matches = search_body(&self.body_text(), &self.search);
+            let occurrences = count_occurrences(&self.body_text(), &self.search);
+            let mut search_panel = components::panel(theme).flex().flex_col().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(format!(
+                        "{occurrences} kemunculan di {} baris",
+                        matches.len()
+                    ))),
+            );
+            for (line_number, line) in matches.into_iter().take(20) {
+                search_panel = search_panel.child(
+                    div()
+                        .text_sm()
+                        .font_family(::ui::theme::font::MONO)
+                        .text_color(theme.success)
+                        .child(SharedString::from(format!("{line_number}: {line}"))),
+                );
+            }
+            body = body.child(search_panel);
+        }
+        if self.horizontal {
+            div()
+                .flex()
+                .flex_row()
+                .gap_3()
+                .flex_1()
+                .child(div().flex_1().child(headers_panel))
+                .child(div().flex_1().child(body))
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .flex_1()
+                .child(headers_panel)
+                .child(body)
+        }
+    }
 }
 
 impl Render for ResponseView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let pretty = self.pretty;
-        let mut column = div().flex().flex_col().gap_3().flex_1().child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .child(ui::section_title(&theme, "Response"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            components::button(
-                                &theme,
-                                "sse-toggle",
-                                ButtonVariant::Tonal,
-                                Some(if self.streaming {
-                                    Icon::Stop
-                                } else {
-                                    Icon::Play
-                                }),
-                                if self.streaming {
-                                    "SSE: Berhenti"
-                                } else {
-                                    "SSE: Mulai stream"
-                                },
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    if this.streaming {
-                                        cx.emit(ResponseEvent::StopSse);
-                                    } else {
-                                        cx.emit(ResponseEvent::StartSse);
-                                    }
-                                }),
-                            ),
-                        )
-                        .child(
-                            components::button(
-                                &theme,
-                                "sse-clear",
-                                ButtonVariant::Text,
-                                Some(Icon::Trash),
-                                "Bersihkan log",
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.stream_log.clear();
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
+        let mode = self.mode;
+        let mut toolbar = div().flex().flex_wrap().gap_2();
+        for candidate in [
+            BodyMode::Pretty,
+            BodyMode::Raw,
+            BodyMode::Preview,
+            BodyMode::Hex,
+            BodyMode::Base64,
+        ] {
+            toolbar = toolbar.child(
+                components::filter_chip(
+                    &theme,
+                    format!("body-mode-{}", candidate.label()),
+                    candidate.label(),
+                    mode == candidate,
                 )
-                .child(
-                    components::filter_chip(
-                        &theme,
-                        "pretty-toggle",
-                        if pretty { "Pretty" } else { "Raw" },
-                        pretty,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.pretty = !this.pretty;
-                            cx.notify();
-                        }),
-                    ),
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mode = candidate;
+                        this.tab = ResponseTab::Body;
+                        cx.notify();
+                    }),
                 ),
+            );
+        }
+        toolbar = toolbar
+            .child(
+                components::button(
+                    &theme,
+                    "response-copy",
+                    ButtonVariant::Text,
+                    Some(Icon::Copy),
+                    "Copy",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(this.body_text()));
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "response-download",
+                    ButtonVariant::Text,
+                    Some(Icon::Download),
+                    "Download",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_this, _, _, cx| {
+                        cx.emit(ResponseEvent::Download);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "response-bookmark",
+                    ButtonVariant::Text,
+                    Some(Icon::Bookmark),
+                    if self.bookmarked {
+                        "Bookmarked"
+                    } else {
+                        "Bookmark"
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.bookmarked = !this.bookmarked;
+                        if this.bookmarked {
+                            cx.emit(ResponseEvent::Bookmark);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "response-save-example",
+                    ButtonVariant::Text,
+                    Some(Icon::Save),
+                    "Simpan example",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        let name = this.response.as_ref().map_or_else(
+                            || "example".to_string(),
+                            |response| format!("example {}", response.status),
+                        );
+                        cx.emit(ResponseEvent::SaveExample(name));
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "response-layout",
+                    ButtonVariant::Text,
+                    Some(Icon::Layers),
+                    if self.horizontal {
+                        "Layout vertikal"
+                    } else {
+                        "Layout horizontal"
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.horizontal = !this.horizontal;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "sse-toggle",
+                    ButtonVariant::Tonal,
+                    Some(if self.streaming {
+                        Icon::Stop
+                    } else {
+                        Icon::Play
+                    }),
+                    if self.streaming {
+                        "SSE: Berhenti"
+                    } else {
+                        "SSE: Mulai stream"
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if this.streaming {
+                            cx.emit(ResponseEvent::StopSse);
+                        } else {
+                            cx.emit(ResponseEvent::StartSse);
+                        }
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "sse-clear",
+                    ButtonVariant::Text,
+                    Some(Icon::Trash),
+                    "Bersihkan log",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.stream_log.clear();
+                        cx.notify();
+                    }),
+                ),
+            );
+
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(ui::section_title(&theme, "Response"));
+        // Header status/waktu/ukuran.
+        if let Some(response) = &self.response {
+            column = column.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(components::badge(
+                        &theme,
+                        format!("status {}", response.status),
+                    ))
+                    .child(components::badge(
+                        &theme,
+                        format!("{} ms", response.duration_ms),
+                    ))
+                    .child(components::badge(
+                        &theme,
+                        format!("{} byte", response.size_bytes),
+                    ))
+                    .child(components::badge(
+                        &theme,
+                        if response.is_success() {
+                            "sukses"
+                        } else {
+                            "bukan 2xx"
+                        },
+                    )),
+            );
+        }
+        if let Some(error) = &self.error {
+            column = column.child(
+                components::card(&theme, components::CardVariant::Outlined)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_color(theme.error)
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Request gagal"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text)
+                            .child(SharedString::from(error.clone())),
+                    ),
+            );
+        }
+        column = column.child(toolbar).child(
+            components::filled_text_field(&theme, "response-search", &{
+                let mut spec = TextField::new("Cari di body", &self.search, self.search_active);
+                spec.leading = Some(Icon::Search);
+                spec
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.search_active = true;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
         );
 
         let passed = self.tests.iter().filter(|test| test.passed).count();
         let tab = self.tab;
-        column = column.child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    components::filter_chip(
-                        &theme,
-                        "response-tab-body",
-                        "Body",
-                        tab == ResponseTab::Body,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.tab = ResponseTab::Body;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    components::filter_chip(
-                        &theme,
-                        "response-tab-tests",
-                        format!("Tests {passed}/{}", self.tests.len()),
-                        tab == ResponseTab::Tests,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.tab = ResponseTab::Tests;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    components::filter_chip(
-                        &theme,
-                        "response-tab-preview",
-                        "Preview",
-                        tab == ResponseTab::Preview,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.tab = ResponseTab::Preview;
-                            cx.notify();
-                        }),
-                    ),
+        let mut tab_row = div().flex().flex_wrap().gap_2();
+        for (id, label, candidate) in [
+            ("response-tab-body", "Body".to_string(), ResponseTab::Body),
+            (
+                "response-tab-tests",
+                format!("Tests {passed}/{}", self.tests.len()),
+                ResponseTab::Tests,
+            ),
+            (
+                "response-tab-preview",
+                "Preview".to_string(),
+                ResponseTab::Preview,
+            ),
+            (
+                "response-tab-examples",
+                format!("Examples {}", self.examples.len()),
+                ResponseTab::Examples,
+            ),
+            (
+                "response-tab-timeline",
+                format!("Timeline {}", self.timeline.len()),
+                ResponseTab::Timeline,
+            ),
+        ] {
+            tab_row = tab_row.child(
+                components::filter_chip(&theme, id, label, tab == candidate).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.tab = candidate;
+                        cx.notify();
+                    }),
                 ),
-        );
-        if tab == ResponseTab::Tests {
-            let mut panel = components::panel(&theme).flex().flex_col().gap_1();
-            if self.tests.is_empty() && self.script_logs.is_empty() {
-                panel = panel.child(ui::response_viewer(
-                    &theme,
-                    SharedString::from("(belum ada test — isi tab Tests/Assertions lalu Kirim)"),
-                ));
-            }
-            for test in &self.tests {
-                let line = if test.detail.is_empty() {
-                    format!(
-                        "[{}] {}",
-                        if test.passed { "LULUS" } else { "GAGAL" },
-                        test.name
-                    )
-                } else {
-                    format!(
-                        "[{}] {} ({})",
-                        if test.passed { "LULUS" } else { "GAGAL" },
-                        test.name,
-                        test.detail
-                    )
-                };
-                panel = panel.child(
-                    div()
-                        .text_sm()
-                        .font_family(::ui::theme::font::MONO)
-                        .text_color(if test.passed {
-                            theme.success
-                        } else {
-                            theme.error
-                        })
-                        .child(SharedString::from(line)),
-                );
-            }
-            for line in &self.script_logs {
-                panel = panel.child(
-                    div()
-                        .text_sm()
-                        .font_family(::ui::theme::font::MONO)
-                        .text_color(theme.text_muted)
-                        .child(SharedString::from(format!("[script] {line}"))),
-                );
-            }
-            column = column.child(panel);
-        } else if tab == ResponseTab::Preview {
-            // GPUI tanpa webview: HTML visualize ditampilkan sebagai
-            // teks (render HTML penuh menyusul batch response pane).
-            column = column.child(ui::response_viewer(
-                &theme,
-                SharedString::from(
-                    self.visualize_html
-                        .clone()
-                        .unwrap_or_else(|| "(belum ada bru.visualize(html))".to_string()),
-                ),
-            ));
-        } else {
-            match &self.response {
-                None => {
-                    column = column.child(ui::response_viewer(
-                        &theme,
-                        SharedString::from("(belum ada response — tekan Kirim)"),
-                    ));
-                }
-                Some(response) => {
-                    let mut headers = String::new();
-                    for header in &response.headers {
-                        let _ = writeln!(headers, "{}: {}", header.name, header.value);
-                    }
-                    column = column.child(ui::response_viewer(
-                        &theme,
-                        SharedString::from(headers.trim_end().to_string()),
-                    ));
-                    let mut body = components::panel(&theme).flex_1().flex().flex_col();
-                    for line in self.body_lines() {
-                        let mut row = div().flex().flex_row();
-                        if line.is_empty() {
-                            row = row.child(SharedString::from(" "));
-                        }
-                        for (text, kind) in line {
-                            row = row.child(ui::token_span(&theme, text, kind));
-                        }
-                        body = body.child(row);
-                    }
-                    column = column.child(body);
-                }
-            }
+            );
         }
+        column = column.child(tab_row);
+        column = match tab {
+            ResponseTab::Tests => {
+                let mut panel = components::panel(&theme).flex().flex_col().gap_1();
+                if self.tests.is_empty() && self.script_logs.is_empty() {
+                    panel = panel.child(ui::response_viewer(
+                        &theme,
+                        SharedString::from(
+                            "(belum ada test — isi tab Tests/Assertions lalu Kirim)",
+                        ),
+                    ));
+                }
+                for test in &self.tests {
+                    let line = if test.detail.is_empty() {
+                        format!(
+                            "[{}] {}",
+                            if test.passed { "LULUS" } else { "GAGAL" },
+                            test.name
+                        )
+                    } else {
+                        format!(
+                            "[{}] {} ({})",
+                            if test.passed { "LULUS" } else { "GAGAL" },
+                            test.name,
+                            test.detail
+                        )
+                    };
+                    panel = panel.child(
+                        div()
+                            .text_sm()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_color(if test.passed {
+                                theme.success
+                            } else {
+                                theme.error
+                            })
+                            .child(SharedString::from(line)),
+                    );
+                }
+                for line in &self.script_logs {
+                    panel = panel.child(
+                        div()
+                            .text_sm()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_color(theme.text_muted)
+                            .child(SharedString::from(format!("[script] {line}"))),
+                    );
+                }
+                column.child(panel)
+            }
+            ResponseTab::Preview => column.child(ui::response_viewer(
+                &theme,
+                SharedString::from(match &self.visualize_html {
+                    Some(html) => html_to_text(html),
+                    None => "(belum ada bru.visualize(html))".to_string(),
+                }),
+            )),
+            ResponseTab::Examples => {
+                let mut panel = components::panel(&theme).flex().flex_col().gap_2();
+                if self.examples.is_empty() {
+                    panel = panel.child(ui::response_viewer(
+                        &theme,
+                        SharedString::from(
+                            "(belum ada example — Kirim lalu Simpan example/Bookmark)",
+                        ),
+                    ));
+                }
+                for (index, example) in self.examples.iter().enumerate() {
+                    let example = example.clone();
+                    panel = panel.child(
+                        components::button(
+                            &theme,
+                            format!("example-{index}"),
+                            ButtonVariant::Outlined,
+                            Some(Icon::Bookmark),
+                            format!(
+                                "{} · status {} · {}",
+                                example.name, example.status, example.saved_at
+                            ),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.response = Some(example.to_response());
+                                this.tab = ResponseTab::Body;
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                }
+                column.child(panel)
+            }
+            ResponseTab::Timeline => {
+                let mut panel = components::panel(&theme).flex().flex_col().gap_1();
+                if self.timeline.is_empty() {
+                    panel = panel.child(ui::response_viewer(
+                        &theme,
+                        SharedString::from("(timeline kosong — Kirim request)"),
+                    ));
+                }
+                for entry in &self.timeline {
+                    panel = panel.child(
+                        div()
+                            .text_sm()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_color(theme.text_muted)
+                            .child(SharedString::from(format!(
+                                "+{} ms {} {}",
+                                entry.at_ms, entry.label, entry.detail
+                            ))),
+                    );
+                }
+                column.child(panel)
+            }
+            ResponseTab::Body => column.child(self.body_panel(&theme)),
+        };
         if self.streaming || !self.stream_log.is_empty() {
             column = column.child(self.stream_panel(&theme));
         }

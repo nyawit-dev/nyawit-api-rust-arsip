@@ -13,7 +13,8 @@
 //! aturan yang sama dipakai parser Bruno sendiri secara praktis.
 //!
 //! Yang tidak punya padanan model kita dan dilewati (tercatat di
-//! PARITY): `docs` markdown, headers tingkat collection/folder,
+//! `docs` markdown + headers collection/folder/request + tags +
+//! settings per-request kini terbawa (batch 5). Batas (lihat
 //! `vars:post-response` diterjemahkan jadi script post-response
 //! `bru.setVar(...)` agar perilakunya tetap jalan.
 
@@ -325,6 +326,36 @@ fn post_response_vars_script(blocks: &[BruBlock]) -> String {
         .join("\n")
 }
 
+/// Blok `settings { timeout: ms, maxRedirects: n,
+/// followRedirects: bool, followAuthRedirect: bool,
+/// encodeUrl: bool }` Bruno -> pengaturan per-request kita.
+fn parse_request_settings(blocks: &[BruBlock]) -> domain::RequestSettings {
+    let mut settings = domain::RequestSettings::default();
+    let Some(block) = block(blocks, "settings") else {
+        return settings;
+    };
+    for (key, value, enabled) in parse_dictionary(&block.content) {
+        if !enabled {
+            continue;
+        }
+        match key.as_str() {
+            "timeout" => {
+                if let Ok(ms) = value.parse::<u64>() {
+                    settings.timeout_secs = Some((ms / 1000).max(1));
+                }
+            }
+            "maxRedirects" => settings.max_redirects = value.parse().ok(),
+            "followRedirects" => settings.follow_redirects = value.parse().ok(),
+            "followAuthRedirect" => {
+                settings.follow_auth_redirect = value.parse().unwrap_or(false);
+            }
+            "encodeUrl" => settings.url_encoding = value.parse().unwrap_or(true),
+            _ => {}
+        }
+    }
+    settings
+}
+
 const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
 
 /// Satu file `.bru` request -> `ApiRequest`.
@@ -410,6 +441,10 @@ pub fn parse_bru_request(text: &str, fallback_name: &str) -> Result<ApiRequest, 
         post_response_script: post_script,
         tests_script: block(&blocks, "tests").map_or_else(String::new, |b| b.content.clone()),
         folder: None,
+        tags: dict_get(&meta, "tags").map_or_else(Vec::new, domain::tree::normalize_tags),
+        docs: block(&blocks, "docs").map_or_else(String::new, |b| b.content.clone()),
+        examples: Vec::new(),
+        settings: parse_request_settings(&blocks),
         kind: match request_type.as_str() {
             "graphql" => RequestKind::GraphQl,
             "grpc" => RequestKind::Grpc,
@@ -482,6 +517,8 @@ pub fn is_bru_environment(text: &str) -> bool {
 /// tingkat collection atau folder.
 struct BruScope {
     auth: Auth,
+    headers: Vec<Header>,
+    docs: String,
     variables: Vec<Variable>,
     pre_request_script: String,
     post_response_script: String,
@@ -504,6 +541,14 @@ fn parse_bru_scope(text: &str) -> BruScope {
         });
     BruScope {
         auth: parse_auth(&blocks, declared.as_deref()),
+        headers: block(&blocks, "headers").map_or_default(|b| {
+            parse_dictionary(&b.content)
+                .into_iter()
+                .filter(|(_, _, enabled)| *enabled)
+                .map(|(name, value, _)| Header::new(name, value))
+                .collect()
+        }),
+        docs: block(&blocks, "docs").map_or_else(String::new, |b| b.content.clone()),
         variables: block(&blocks, "vars:pre-request")
             .map_or_else(Vec::new, |b| variables_from(&parse_dictionary(&b.content))),
         pre_request_script: block(&blocks, "script:pre-request")
@@ -561,6 +606,8 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
     if let Ok(text) = std::fs::read_to_string(dir.join("collection.bru")) {
         let scope = parse_bru_scope(&text);
         collection.auth = scope.auth;
+        collection.headers = scope.headers;
+        collection.docs = scope.docs;
         collection.variables = scope.variables;
         collection.pre_request_script = scope.pre_request_script;
         collection.post_response_script = scope.post_response_script;
@@ -593,7 +640,7 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
             continue;
         }
         let folder_name = if parts.len() > 1 {
-            parts[..parts.len() - 1].join(" / ")
+            parts[..parts.len() - 1].join("/")
         } else {
             String::new()
         };
@@ -604,6 +651,9 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
                     folder_name.clone(),
                     Folder {
                         name: folder_name,
+                        auth: scope.auth,
+                        headers: scope.headers,
+                        docs: scope.docs,
                         variables: scope.variables,
                         pre_request_script: scope.pre_request_script,
                         post_response_script: scope.post_response_script,
@@ -642,6 +692,22 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
         .map(|(_, _, _, request)| request)
         .collect();
     collection.folders = folders.into_values().collect();
+    // Leluhur folder bersarang yang tidak punya folder.bru tetap
+    // dibuat agar pohon GUI utuh.
+    let paths: Vec<String> = collection
+        .folders
+        .iter()
+        .map(|folder| folder.name.clone())
+        .chain(
+            collection
+                .requests
+                .iter()
+                .filter_map(|request| request.folder.clone()),
+        )
+        .collect();
+    for path in paths {
+        collection.ensure_folder(&path);
+    }
     Ok(ImportedCollection {
         collection,
         environments,

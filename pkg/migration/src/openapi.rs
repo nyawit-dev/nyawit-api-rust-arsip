@@ -586,6 +586,17 @@ fn export_body(body: &RequestBody) -> Option<Value> {
             object.insert(content_type.clone(), json!({ "example": text }));
             Value::Object(object)
         }
+        RequestBody::Sparql(text) => {
+            json!({ "application/sparql-query": { "example": text } })
+        }
+        RequestBody::Binary { content_type, .. } => {
+            let mut object = Map::new();
+            object.insert(
+                content_type.clone(),
+                json!({ "schema": { "type": "string", "format": "binary" } }),
+            );
+            Value::Object(object)
+        }
     };
     Some(json!({ "content": content }))
 }

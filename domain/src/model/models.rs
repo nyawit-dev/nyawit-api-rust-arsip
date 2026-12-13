@@ -514,6 +514,13 @@ pub enum RequestBody {
         action: String,
         envelope: String,
     },
+    /// Query SPARQL (content-type `application/sparql-query`).
+    Sparql(String),
+    /// File biner dari disk (content-type bisa dipilih).
+    Binary {
+        path: String,
+        content_type: String,
+    },
 }
 
 impl RequestBody {
@@ -527,6 +534,8 @@ impl RequestBody {
             RequestBody::GraphQl { .. } => "GraphQL",
             RequestBody::Xml(_) => "XML",
             RequestBody::Soap { .. } => "SOAP",
+            RequestBody::Sparql(_) => "SPARQL",
+            RequestBody::Binary { .. } => "Binary (file)",
         }
     }
 
@@ -538,9 +547,11 @@ impl RequestBody {
     pub fn editor_text(&self) -> String {
         match self {
             RequestBody::None => String::new(),
-            RequestBody::Json(text) | RequestBody::Raw { text, .. } | RequestBody::Xml(text) => {
-                text.clone()
-            }
+            RequestBody::Json(text)
+            | RequestBody::Raw { text, .. }
+            | RequestBody::Xml(text)
+            | RequestBody::Sparql(text) => text.clone(),
+            RequestBody::Binary { path, .. } => path.clone(),
             RequestBody::FormUrlEncoded(rows) => rows
                 .iter()
                 .map(|r| format!("{}={}", r.key, r.value))
@@ -612,6 +623,11 @@ impl RequestBody {
                 action: substitute_with(action, resolver),
                 envelope: substitute_with(envelope, resolver),
             },
+            RequestBody::Sparql(text) => RequestBody::Sparql(substitute_with(text, resolver)),
+            RequestBody::Binary { path, content_type } => RequestBody::Binary {
+                path: substitute_with(path, resolver),
+                content_type: content_type.clone(),
+            },
         }
     }
 }
@@ -664,6 +680,19 @@ impl Serialize for RequestBody {
                 map.serialize_entry("type", "soap")?;
                 map.serialize_entry("action", action)?;
                 map.serialize_entry("envelope", envelope)?;
+                map.end()
+            }
+            RequestBody::Sparql(text) => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("type", "sparql")?;
+                map.serialize_entry("text", text)?;
+                map.end()
+            }
+            RequestBody::Binary { path, content_type } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("type", "binary")?;
+                map.serialize_entry("path", path)?;
+                map.serialize_entry("content_type", content_type)?;
                 map.end()
             }
         }
@@ -727,6 +756,18 @@ fn parse_body_object(map: &serde_json::Map<String, serde_json::Value>) -> Reques
             action: text("action"),
             envelope: text("envelope"),
         },
+        Some("sparql") => RequestBody::Sparql(text("text")),
+        Some("binary") => RequestBody::Binary {
+            path: text("path"),
+            content_type: {
+                let ct = text("content_type");
+                if ct.is_empty() {
+                    "application/octet-stream".to_string()
+                } else {
+                    ct
+                }
+            },
+        },
         _ => RequestBody::None,
     }
 }
@@ -750,6 +791,95 @@ pub fn soap_envelope(body_xml: &str) -> String {
          <soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">\n\
          \x20 <soap:Body>\n{body_xml}\n  </soap:Body>\n</soap:Envelope>"
     )
+}
+
+/// Pengaturan per-request (menimpa Settings global bila diisi).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestSettings {
+    /// Timeout detik; `None` = ikut global.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    /// Maks redirect diikuti; `None` = 10 (atau 0 bila global mati).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_redirects: Option<u32>,
+    /// Ikuti redirect; `None` = ikut global.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_redirects: Option<bool>,
+    /// Teruskan header auth ke host lain saat redirect (default
+    /// false = auth dibuang pada redirect lintas host, aman).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follow_auth_redirect: bool,
+    /// Percent-encode URL (spasi, non-ASCII) sebelum kirim.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub url_encoding: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // tanda tangan serde skip_serializing_if
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl RequestSettings {
+    pub fn is_default(&self) -> bool {
+        *self == RequestSettings::default()
+    }
+}
+
+impl Default for RequestSettings {
+    fn default() -> Self {
+        Self {
+            timeout_secs: None,
+            max_redirects: None,
+            follow_redirects: None,
+            follow_auth_redirect: false,
+            url_encoding: true,
+        }
+    }
+}
+
+/// Contoh response tersimpan pada request (examples Bruno/Postman).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResponseExample {
+    pub name: String,
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<Header>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved_at: String,
+}
+
+impl ResponseExample {
+    pub fn from_response(
+        name: impl Into<String>,
+        response: &ApiResponse,
+        saved_at: String,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            status: response.status,
+            headers: response.headers.clone(),
+            body: response.body.clone(),
+            saved_at,
+        }
+    }
+
+    pub fn to_response(&self) -> ApiResponse {
+        ApiResponse {
+            status: self.status,
+            headers: self.headers.clone(),
+            size_bytes: self.body.len(),
+            body: self.body.clone(),
+            duration_ms: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -783,6 +913,18 @@ pub struct ApiRequest {
     pub kind: RequestKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grpc: Option<GrpcConfig>,
+    /// Tag request (filter sidebar + runner include/exclude).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Dokumentasi Markdown request.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    /// Contoh response tersimpan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<ResponseExample>,
+    /// Pengaturan per-request (timeout/redirect/encoding).
+    #[serde(default, skip_serializing_if = "RequestSettings::is_default")]
+    pub settings: RequestSettings,
 }
 
 impl ApiRequest {
@@ -802,6 +944,10 @@ impl ApiRequest {
             folder: None,
             kind: RequestKind::Http,
             grpc: None,
+            tags: Vec::new(),
+            docs: String::new(),
+            examples: Vec::new(),
+            settings: RequestSettings::default(),
         }
     }
 
@@ -853,6 +999,10 @@ impl ApiRequest {
                 method: grpc.method.clone(),
                 use_reflection: grpc.use_reflection,
             }),
+            tags: self.tags.clone(),
+            docs: self.docs.clone(),
+            examples: self.examples.clone(),
+            settings: self.settings.clone(),
         }
     }
 }
@@ -944,7 +1094,23 @@ impl ApiResponse {
 /// post-response/tests/assertions: request -> folder -> collection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Folder {
+    /// Path folder bersarang, mis. `Produk/Detail` (nama daun =
+    /// segmen terakhir). Request menunjuk path ini di `folder`.
     pub name: String,
+    /// Auth folder; `Inherit` (default) = ikut folder induk/
+    /// collection, nilai lain menimpa untuk request di dalamnya.
+    #[serde(
+        default = "default_inherit_auth",
+        skip_serializing_if = "is_inherit_auth"
+    )]
+    pub auth: Auth,
+    /// Header yang diwarisi request di folder ini (request menang
+    /// bila nama sama).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<Header>,
+    /// Dokumentasi Markdown folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -957,9 +1123,24 @@ pub struct Folder {
     pub assertions: Vec<crate::assertions::Assertion>,
 }
 
+fn default_inherit_auth() -> Auth {
+    Auth::Inherit
+}
+
+fn is_inherit_auth(auth: &Auth) -> bool {
+    matches!(auth, Auth::Inherit)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Collection {
     pub name: String,
+    /// Header tingkat collection, diwarisi semua request
+    /// (folder/request menang bila nama sama).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<Header>,
+    /// Dokumentasi Markdown collection.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
     /// Auth tingkat collection; request `Auth::Inherit` memakainya.
     #[serde(default)]
     pub auth: Auth,
@@ -987,6 +1168,84 @@ impl Collection {
         let name = request.folder.as_deref()?;
         self.folders.iter().find(|folder| folder.name == name)
     }
+
+    /// Rantai folder request dari akar ke daun (`a`, `a/b`, ...)
+    /// untuk inheritance variabel/script/auth/header bersarang.
+    pub fn folder_chain(&self, request: &ApiRequest) -> Vec<&Folder> {
+        let Some(path) = request.folder.as_deref() else {
+            return Vec::new();
+        };
+        let mut chain = Vec::new();
+        let mut prefix = String::new();
+        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            if let Some(folder) = self.folders.iter().find(|folder| folder.name == prefix) {
+                chain.push(folder);
+            }
+        }
+        chain
+    }
+
+    /// Auth efektif untuk `Auth::Inherit`: folder terdalam yang
+    /// auth-nya bukan Inherit, selain itu auth collection.
+    pub fn inherited_auth(&self, request: &ApiRequest) -> Auth {
+        for folder in self.folder_chain(request).into_iter().rev() {
+            if !matches!(folder.auth, Auth::Inherit) {
+                return folder.auth.clone();
+            }
+        }
+        self.auth.clone()
+    }
+
+    /// Header warisan collection -> folder akar..daun (yang lebih
+    /// dalam menang per nama, urutan kemunculan pertama dipertahan).
+    pub fn inherited_headers(&self, request: &ApiRequest) -> Vec<Header> {
+        let mut out: Vec<Header> = Vec::new();
+        let mut push = |headers: &[Header]| {
+            for header in headers {
+                if let Some(existing) = out
+                    .iter_mut()
+                    .find(|h| h.name.eq_ignore_ascii_case(&header.name))
+                {
+                    existing.value.clone_from(&header.value);
+                } else {
+                    out.push(header.clone());
+                }
+            }
+        };
+        push(&self.headers);
+        for folder in self.folder_chain(request) {
+            push(&folder.headers);
+        }
+        out
+    }
+
+    /// Semua tag unik di collection (urut abjad).
+    pub fn all_tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = Vec::new();
+        for request in &self.requests {
+            for tag in &request.tags {
+                if !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+        tags.sort_by_key(|tag| tag.to_ascii_lowercase());
+        tags
+    }
+}
+
+/// Nama daun path folder (`a/b` -> `b`).
+pub fn folder_leaf(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Path induk folder (`a/b` -> `a`, `a` -> None).
+pub fn folder_parent(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

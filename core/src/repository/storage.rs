@@ -30,6 +30,7 @@ use domain::contract::{
 };
 use domain::cookies::CookieJar;
 use domain::models::{Collection, Environment, HistoryEntry, Settings};
+use domain::SessionState;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -102,6 +103,38 @@ impl Storage {
             self.collection_path(&collection.name)
         })?;
         Ok(loaded)
+    }
+
+    pub fn delete_collection(&self, name: &str) -> Result<(), StorageError> {
+        for path in [
+            self.collection_path(name),
+            self.root
+                .join("collections")
+                .join(format!("{}.json", slug(name))),
+        ] {
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sesi GUI (tab/recent/runner config) di `session.yaml`.
+    pub fn save_session(&self, session: &SessionState) -> Result<(), StorageError> {
+        write_yaml(&self.root.join("session.yaml"), session)
+    }
+
+    pub fn load_session(&self) -> Result<SessionState, StorageError> {
+        self.load_app_file("session.yaml", "session.json", SessionState::default())
+    }
+
+    /// Path file `.env` di folder data (dotenv watcher).
+    pub fn dotenv_path(&self) -> PathBuf {
+        self.root.join(".env")
+    }
+
+    pub fn collections_dir(&self) -> PathBuf {
+        self.root.join("collections")
     }
 
     pub fn save_environment(&self, env: &Environment) -> Result<(), StorageError> {
