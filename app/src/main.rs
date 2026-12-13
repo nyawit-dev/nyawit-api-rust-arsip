@@ -5,6 +5,9 @@
 //! dan menjalankan mesin `nyawit-core`. Layout mengikuti
 //! DESIGN.md: Sidebar -> Tabs -> Editor -> Response + status bar.
 
+// Di Windows aplikasi GUI tidak membuka jendela konsol.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use ::ui::Theme;
 use domain::models::ApiRequest;
 use domain::ports::{CollectionRepository, HttpTransport};

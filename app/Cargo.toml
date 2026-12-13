@@ -13,8 +13,17 @@ feature-collections = { path = "../pkg/feature/collections" }
 feature-editor = { path = "../pkg/feature/editor" }
 feature-response = { path = "../pkg/feature/response" }
 gpui = "0.3"
-gpui_platform = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[[bin]]
+name = "nyawit-api"
+path = "src/main.rs"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies]
+gpui_platform = "0.3"
 
 [lints]
 workspace = true

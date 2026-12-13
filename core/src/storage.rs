@@ -33,7 +33,9 @@ impl Storage {
         let root = if let Ok(dir) = std::env::var("NYAWIT_API_HOME") {
             PathBuf::from(dir)
         } else {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            let home = std::env::var("HOME")
+                .or_else(|_| std::env::var("USERPROFILE"))
+                .unwrap_or_else(|_| ".".to_string());
             PathBuf::from(home).join(".nyawit-api")
         };
         Self::open(root)

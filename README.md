@@ -5,6 +5,13 @@ Antarmuka desktop memakai **GPUI**, framework UI-nya editor Zed.
 Proyek ini sekaligus kendaraan belajar Rust: komentar di titik-titik
 penting ditulis dalam Bahasa Indonesia.
 
+![Jendela utama Nyawit API](docs/screenshots/main-window.png)
+
+![Editor POST dengan body JSON](docs/screenshots/editor-post.png)
+
+*Pratinjau tampilan (mockup dari token desain; tangkapan layar asli
+menyusul dari desktop).*
+
 ## Struktur modul
 
 ```
@@ -85,9 +92,103 @@ field (URL → Headers → Body), Enter di field URL atau tombol Kirim
 untuk mengirim. Headers ditulis satu per baris `Nama: nilai`.
 Klik request di sidebar untuk memuatnya ke editor.
 
-Catatan Linux: GPUI butuh library sistem grafis (Wayland/X11, Vulkan,
-fontconfig). Di mesin desktop biasa umumnya sudah ada; di server
-headless aplikasi tidak bisa dibuka.
+## Dukungan platform
+
+Aplikasi GPUI dan CLI dibangun untuk tiga platform desktop, dan CI
+mem-build release binary di ketiganya pada setiap push:
+
+| Platform | Binary | Renderer GPUI | Prasyarat build |
+|---|---|---|---|
+| Linux x86_64 | `nyawit-api`, `nyawit-api-cli` | Wayland + X11 (wgpu/Vulkan) | Library sistem di bawah |
+| macOS (Apple Silicon) | `nyawit-api`, `nyawit-api-cli` | Metal | Xcode Command Line Tools |
+| Windows x86_64 | `nyawit-api.exe`, `nyawit-api-cli.exe` | DirectX (wgpu) | MSVC + Windows SDK (Visual Studio Build Tools) |
+| FreeBSD x86_64 | `nyawit-api`, `nyawit-api-cli` | Wayland + X11 (wgpu/Vulkan) | Library sistem seperti Linux, via `pkg` |
+| Android (aarch64) | mesin `domain` + `core` saja | — | Android NDK + cargo-ndk |
+
+Catatan jujur per platform:
+
+- **FreeBSD**: lapisan platform GPUI 0.3 resmi mendukung FreeBSD
+  (memakai backend yang sama dengan Linux), jadi aplikasi seharusnya
+  ter-build dari sumber dengan dependensi `pkg` yang setara. Belum
+  diuji di CI karena GitHub Actions tidak menyediakan runner FreeBSD,
+  dan binary rilis belum diterbitkan untuk FreeBSD.
+- **Android**: GPUI saat ini desktop-only (tidak ada backend
+  Android), jadi antarmuka GPUI belum bisa jalan di Android. Yang
+  sudah terbukti: mesinnya — `domain` + `core` di-cross-compile ke
+  `aarch64-linux-android` di CI pada setiap push. Arsitektur modul
+  memang disiapkan untuk ini: shell Android di masa depan cukup
+  memakai ulang `domain` + `core` yang sama, tanpa mengubah mesin.
+
+Binary siap pakai untuk ketiganya diterbitkan di GitHub Releases
+pada setiap tag `v*` (tar.gz untuk Linux/macOS, zip untuk Windows,
+lengkap dengan checksum SHA-256).
+
+### Build dari sumber
+
+Semua platform butuh Rust stable (rustup). Lalu:
+
+```bash
+cargo build -p app -p cli --release
+```
+
+Prasyarat per sistem operasi:
+
+- **Linux** (Debian/Ubuntu): library pengembangan grafis GPUI —
+
+  ```bash
+  sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+      libvulkan-dev libfontconfig1-dev libx11-dev libxcb1-dev
+  ```
+
+  Di mesin desktop biasa sebagian sudah ada; di server headless
+  aplikasi tidak bisa dibuka (tidak ada layar), tapi build tetap jalan.
+- **macOS**: `xcode-select --install` (Xcode Command Line Tools
+  menyediakan Metal SDK). Tidak ada dependensi tambahan.
+- **Windows**: Visual Studio Build Tools dengan workload
+  "Desktop development with C++" (MSVC + Windows SDK), target Rust
+  `x86_64-pc-windows-msvc` (default rustup di Windows).
+
+Data lokal disimpan di `~/.nyawit-api/` (Linux/macOS) atau
+`%USERPROFILE%\.nyawit-api\` (Windows), bisa diubah lewat env
+`NYAWIT_API_HOME`.
+
+## Cara menjalankan
+
+### Dari binary rilis (tanpa Rust)
+
+Unduh paket platform Anda dari GitHub Releases, ekstrak, lalu:
+
+```bash
+./nyawit-api            # aplikasi desktop (Linux/macOS)
+nyawit-api.exe          # aplikasi desktop (Windows)
+./nyawit-api-cli send GET https://httpbin.org/get --assert-status 200
+```
+
+### Dari sumber
+
+Prasyarat: Rust stable dari [rustup](https://rustup.rs), plus
+prasyarat per OS di tabel platform di atas (library grafis Linux,
+Xcode Command Line Tools di macOS, MSVC + Windows SDK di Windows).
+
+```bash
+git clone https://github.com/nyawit-dev/nyawit-api-rust.git
+cd nyawit-api-rust
+cargo run -p app                                   # aplikasi GPUI
+cargo run -p cli -- send GET https://httpbin.org/get --assert-status 200
+cargo run -p cli -- run examples/collection.json --env examples/environment.json
+cargo run -p cli -- history
+```
+
+Build release untuk dipakai harian: `cargo build -p app -p cli --release`,
+binary-nya di `target/release/nyawit-api` dan `nyawit-api-cli`
+(`.exe` di Windows).
+
+### Android
+
+Belum ada aplikasi Android (GPUI desktop-only, lihat catatan
+platform). Yang bisa dipakai ulang sekarang adalah mesinnya:
+`cargo ndk -t arm64-v8a check -p domain -p nyawit-core` membuktikan
+`domain` + `core` ter-compile untuk Android.
 
 ## Tes
 
@@ -111,7 +212,8 @@ cargo clippy --workspace --all-targets -- -D warnings
   jendelanya butuh desktop grafis, jadi tampilan belum diverifikasi
   visual di mesin headless ini.
 - Standar proyek: rustfmt + clippy pedantic bersih, CI GitHub Actions
-  (fmt/clippy/test + check GPUI), CONTRIBUTING, CHANGELOG semver,
+  (fmt/clippy/test + build release app/cli di Linux, macOS, Windows;
+  rilis binary per platform pada tag `v*`), CONTRIBUTING, CHANGELOG semver,
   error `thiserror`, logging `tracing` (`RUST_LOG=debug`),
   feature flag `socks` di core.
 

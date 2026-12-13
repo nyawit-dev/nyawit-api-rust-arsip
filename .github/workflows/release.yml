@@ -1,0 +1,70 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    name: Rilis (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            archive: tar.gz
+          - os: macos-latest
+            target: macos-arm64
+            archive: tar.gz
+          - os: windows-latest
+            target: windows-x86_64
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependensi sistem GPUI (Linux saja)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev libfontconfig1-dev libx11-dev libxcb1-dev
+      - name: Build app + cli (release)
+        run: cargo build -p app -p cli --release
+      - name: Kemas binary + checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME}"
+          pkg="nyawit-api-${version}-${{ matrix.target }}"
+          mkdir -p "dist/${pkg}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp target/release/nyawit-api.exe target/release/nyawit-api-cli.exe "dist/${pkg}/"
+          else
+            cp target/release/nyawit-api target/release/nyawit-api-cli "dist/${pkg}/"
+          fi
+          cp README.md LICENSE "dist/${pkg}/" 2>/dev/null || cp README.md "dist/${pkg}/"
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a "${pkg}.zip" "${pkg}" >/dev/null
+          else
+            tar -czf "${pkg}.tar.gz" "${pkg}"
+          fi
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${pkg}.${{ matrix.archive }}" > "${pkg}.${{ matrix.archive }}.sha256"
+          else
+            shasum -a 256 "${pkg}.${{ matrix.archive }}" > "${pkg}.${{ matrix.archive }}.sha256"
+          fi
+          ls -lh
+      - name: Unggah ke GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" --title "Nyawit API ${GITHUB_REF_NAME}" --generate-notes
+          gh release upload "${GITHUB_REF_NAME}" \
+            dist/nyawit-api-*.${{ matrix.archive }} \
+            dist/nyawit-api-*.${{ matrix.archive }}.sha256 \
+            --clobber
