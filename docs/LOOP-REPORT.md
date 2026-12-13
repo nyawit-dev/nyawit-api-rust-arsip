@@ -233,3 +233,37 @@ monitor proses penuh hanya Linux (/proc), terminal bukan
 PTY penuh, AI masih placeholder preferences, Docker image
 belum di-build (tidak ada docker di VM), OpenAPI
 sync/specs viewer + Collection Apps belum.
+
+## Perintah pengguna 2026-12-14 — lanjutkan sampai sempurna
+Diubah: setelah batch 7, putaran poles tambahan wajib: UI perfection
+(spacing/alignment, empty/loading/error states, fokus/keyboard, panel
+resize, tooltip), review ulang PARITY sampai bersih, sanity performa
+(startup, collection besar), docs lengkap (screenshot per style, panduan
+pengguna). Selesai hanya bila paritas bersih + poles tuntas.
+
+## Putaran 12 — Batch 7 workspace/Git/AI/OpenAPI/apps v0.12.0
+Diubah: multi-workspace (registry workspaces.yaml, folder per
+workspace, switcher + home overview + variabel workspace +
+pindah collection, env global/workspace, CLI --workspace +
+subperintah workspace), collection settings Lanjutan
+(presets, protobuf, proxy/certs/CA per collection efektif
+saat kirim/run, sumber OpenAPI, Collection App HTML/JS
+preview+browser sistem), OpenAPI sync (sumber+snapshot,
+cek diff, sinkron pertahankan settings) + API specs viewer
+GUI/CLI, Git Studio via git CLI (pkg/feature/git + CLI git:
+status/stage/commit/branch/pull/push token env/stash/log/
+diff/konflik/clone/init), asisten AI OpenAI-compatible
+(preferences endpoint/model/key masked/autocomplete/tes,
+chat/generate/inline explain-fix/terapkan kode, CLI ai),
+dialog About/Golden-support, devtools console + panel
+performa (frame/kirim/monitor), aksi palette baru. 145 test
+lulus (domain 77, migration 29, core 32, ui 7), clippy
+pedantic bersih, cargo check app, smoke CLI workspace/
+OpenAPI sync/git/AI mock nyata.
+Berikutnya: putaran poles sesuai perintah pengguna
+(lanjutkan sampai sempurna): UI perfection, review PARITY
+ulang, sanity performa, docs/screenshot.
+Batas batch ini: Collection Apps tanpa webview tertanam
+(browser sistem), Git tanpa merge interaktif/konflik 3-arah
++ pull ff-only, AI butuh penyedia OpenAI-compatible
+pengguna sendiri, .env editor khusus belum.

@@ -2,6 +2,8 @@
 //! pengambilan token `OAuth2`, pembangunan client TLS (proxy/CA/
 //! mTLS), dan logging.
 
+pub mod ai;
+pub mod git;
 pub mod logging;
 pub mod mock_server;
 pub mod oauth2;

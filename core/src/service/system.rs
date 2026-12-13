@@ -189,6 +189,51 @@ pub async fn check_latest_release(repo: &str, current_version: &str) -> Result<U
     })
 }
 
+/// Buka URL/file di browser sistem (Collection Apps +
+/// `bru.visualize` lanjutan; GPUI tidak punya webview).
+pub fn open_in_browser(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("gagal membuka browser sistem: {error}"))
+}
+
+/// Tulis HTML ke file sementara lalu buka di browser sistem;
+/// mengembalikan path file sementara itu.
+pub fn open_html_in_browser(html: &str, title: &str) -> Result<String, String> {
+    let slug: String = title
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let path = std::env::temp_dir().join(format!(
+        "nyawit-app-{}-{}.html",
+        if slug.is_empty() { "collection" } else { &slug },
+        std::process::id()
+    ));
+    std::fs::write(&path, html).map_err(|error| error.to_string())?;
+    open_in_browser(&path.display().to_string())?;
+    Ok(path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

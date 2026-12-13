@@ -39,7 +39,10 @@ pub use codegen::{generate_code, CodegenTarget};
 pub use curl::parse_curl;
 pub use html_docs::generate_html_docs;
 pub use insomnia::import_insomnia;
-pub use openapi::{export_openapi, import_openapi, mock_from_openapi};
+pub use openapi::{
+    export_openapi, import_openapi, mock_from_openapi, spec_endpoints, spec_info,
+    sync_collection_from_openapi,
+};
 pub use opencollection::{export_opencollection, import_opencollection};
 pub use postman::{
     export_postman, export_postman_environment, import_postman, import_postman_environment,
@@ -165,6 +168,21 @@ impl ExportFormat {
 
 /// Export collection ke format tujuan.
 pub fn export_collection(collection: &Collection, format: ExportFormat) -> Result<String, String> {
+    // Passphrase sertifikat collection tidak ikut export.
+    let mut redacted;
+    let collection = if collection
+        .client_certs
+        .iter()
+        .any(|cert| !cert.passphrase.is_empty())
+    {
+        redacted = collection.clone();
+        for cert in &mut redacted.client_certs {
+            cert.passphrase.clear();
+        }
+        &redacted
+    } else {
+        collection
+    };
     match format {
         ExportFormat::Postman => Ok(export_postman(collection)),
         ExportFormat::Yaml => collection_to_yaml(collection),

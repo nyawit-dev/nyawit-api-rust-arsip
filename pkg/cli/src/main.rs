@@ -68,6 +68,24 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: &[String]) -> Result<bool, String> {
+    // `--workspace <nama>` boleh di mana saja; diteruskan ke
+    // composition root lewat env proses ini.
+    let mut filtered: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--workspace" {
+            let name = value_at(args, i, "--workspace")?;
+            std::env::set_var("NYAWIT_WORKSPACE", name);
+            i += 2;
+        } else if let Some(name) = args[i].strip_prefix("--workspace=") {
+            std::env::set_var("NYAWIT_WORKSPACE", name);
+            i += 1;
+        } else {
+            filtered.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let args = &filtered[..];
     match args.first().map(String::as_str) {
         Some("send") => cmd_send(&args[1..]),
         Some("run") => cmd_run(&args[1..]),
@@ -83,6 +101,10 @@ async fn run(args: &[String]) -> Result<bool, String> {
         Some("grpc") => cmd_grpc(&args[1..]).await,
         Some("mock") => cmd_mock(&args[1..]),
         Some("docs") => cmd_docs(&args[1..]),
+        Some("workspace") => cmd_workspace(&args[1..]),
+        Some("git") => cmd_git(&args[1..]),
+        Some("ai") => cmd_ai(&args[1..]),
+        Some("openapi") => cmd_openapi(&args[1..]),
         _ => {
             print_help();
             Ok(false)
@@ -109,7 +131,12 @@ fn print_help() {
          sse <URL> [--max-events N] [--header 'Nama: nilai']\n  \
          graphql <URL> [--introspect] [--search TEKS] [--query QUERY] [--variables JSON]\n  \
          grpc [--proto file.proto | --reflection] [--method pkg.Service/Method] [--data JSON]... [--metadata kunci=nilai] [--list] <URL>\n  \
-         history\n\n\
+         history\n  \
+         workspace list|create <nama>|switch <nama>|overview [nama]|docs [nama] -- <md>|move-collection <collection> <dari> <ke>|remove <nama>\n  \
+         git status|stage [file...]|unstage|commit <pesan>|branch|switch <b>|create-branch <b>|pull|push|stash [pop|list]|log [n]|diff [--staged] [file]|conflicts|clone <url> [folder]|init [--dir folder]\n  \
+         ai test|chat <tanya>|generate-script <prompt>|explain <script|@file>|fix <script|@file>|models [awalan] [--endpoint URL] [--model M] [--api-key K]\n  \
+         openapi spec <file|url> | openapi check <collection> [--source S] | openapi sync <collection> [--source S] [--out file]\n\n\
+         Opsi global: --workspace <nama> (collection/environment workspace itu; bawaan workspace aktif)\n\n\
          Opsi send:\n  \
          --header 'Nama: nilai'   --query kunci=nilai\n  \
          --body JSON              --raw TEKS [--content-type T]\n  \
@@ -838,7 +865,21 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
     let cwd = std::path::Path::new(path)
         .parent()
         .map_or_default(|parent| parent.display().to_string());
-    let mut state = runner.initial_state(&settings, &env, Some(&collection), &cwd);
+    // Proxy/certs/CA khusus collection + variabel workspace.
+    let settings = collection.effective_settings(&settings);
+    let workspace_vars = container
+        .as_ref()
+        .and_then(|c| c.storage.load_registry().ok())
+        .map_or_else(Vec::new, |registry| {
+            registry.active_workspace().variables.clone()
+        });
+    let mut state = runner.initial_state_with_workspace(
+        &settings,
+        &env,
+        Some(&collection),
+        &cwd,
+        &workspace_vars,
+    );
     for (key, val) in runtime_vars {
         state.scopes.set_runtime(&key, val);
     }
@@ -1069,7 +1110,7 @@ fn cmd_import(args: &[String]) -> Result<bool, String> {
             }
         }
     }
-    let imported = match (&curl_text, &path) {
+    let mut imported = match (&curl_text, &path) {
         (Some(text), _) => migration::import_text_as(text, ImportFormat::Curl, "curl")?,
         (None, Some(path)) => {
             let path_ref = std::path::Path::new(path);
@@ -1090,6 +1131,12 @@ fn cmd_import(args: &[String]) -> Result<bool, String> {
             )
         }
     };
+    if imported.format == ImportFormat::OpenApi {
+        if let (Some(path), Some(sync)) = (&path, &mut imported.collection.openapi) {
+            sync.source.clone_from(path);
+            sync.last_synced = nyawit_core::now_timestamp();
+        }
+    }
     if save {
         let container = AppContainer::new().map_err(|e| e.to_string())?;
         container.import_collection.execute_save(&imported)?;
@@ -1799,5 +1846,452 @@ fn print_scripted_result(result: &ScriptedResult) {
     }
     if let Some(error) = &result.error {
         eprintln!("  error: {error}");
+    }
+}
+
+// -------------------------------------------------------------
+// Batch 7: workspace / Git Studio / AI / OpenAPI sync
+// -------------------------------------------------------------
+
+fn data_storage() -> Result<nyawit_core::Storage, String> {
+    nyawit_core::Storage::open_default().map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_lines)]
+fn cmd_workspace(args: &[String]) -> Result<bool, String> {
+    let storage = data_storage()?;
+    let mut registry = storage.load_registry().map_err(|e| e.to_string())?;
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            for workspace in &registry.workspaces {
+                println!(
+                    "{}{} — {} collection, {} environment{}",
+                    if workspace.name == registry.active { "* " } else { "  " },
+                    workspace.name,
+                    workspace.collections.len(),
+                    workspace.environments.len(),
+                    if workspace.dir.is_empty() {
+                        " (folder data)".to_string()
+                    } else {
+                        format!(" ({})", workspace.dir)
+                    }
+                );
+                if !workspace.docs.trim().is_empty() {
+                    println!("    {}", workspace.docs.lines().next().unwrap_or_default());
+                }
+            }
+            Ok(true)
+        }
+        Some("create") => {
+            let name = args[1..].join(" ");
+            let created = registry.create(&name)?;
+            storage.save_registry(&registry).map_err(|e| e.to_string())?;
+            // Buat foldernya sekarang agar terlihat di disk.
+            let _ = storage.workspace_storage(&created);
+            println!("workspace {created} dibuat (workspaces.yaml)");
+            Ok(true)
+        }
+        Some("switch") => {
+            let name = args[1..].join(" ");
+            let active = registry.switch(&name)?;
+            storage.save_registry(&registry).map_err(|e| e.to_string())?;
+            println!("workspace aktif: {active}");
+            Ok(true)
+        }
+        Some("overview") => {
+            let name = if args.len() > 1 {
+                args[1..].join(" ")
+            } else {
+                registry.active.clone()
+            };
+            let workspace = registry
+                .get(&name)
+                .ok_or_else(|| format!("workspace {name} tidak ditemukan"))?;
+            println!("# {}", workspace.name);
+            if !workspace.docs.trim().is_empty() {
+                println!("\n{}", workspace.docs);
+            }
+            println!("\nCollection: {}", workspace.collections.join(", "));
+            println!("Environment workspace: {}", workspace.environments.join(", "));
+            let (_, ws_storage) = storage
+                .workspace_storage(&workspace.name)
+                .map_err(|e| e.to_string())?;
+            let globals: Vec<String> = ws_storage
+                .load_environments()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|env| env.scope == domain::EnvScope::Global)
+                .map(|env| env.name)
+                .collect();
+            println!("Environment global: {}", globals.join(", "));
+            Ok(true)
+        }
+        Some("docs") => {
+            // workspace docs <nama...> -- <markdown>
+            let split = args.iter().position(|arg| arg == "--");
+            let (name, docs) = match split {
+                Some(index) => (args[1..index].join(" "), args[index + 1..].join(" ")),
+                None => (registry.active.clone(), args[1..].join(" ")),
+            };
+            let workspace = registry
+                .get_mut(&name)
+                .ok_or_else(|| format!("workspace {name} tidak ditemukan"))?;
+            workspace.docs = docs;
+            storage.save_registry(&registry).map_err(|e| e.to_string())?;
+            println!("overview workspace {name} tersimpan");
+            Ok(true)
+        }
+        Some("move-collection") => {
+            // workspace move-collection <collection> <dari> <ke>
+            let collection = args.get(1).ok_or("nama collection wajib")?;
+            let from = args.get(2).ok_or("workspace asal wajib")?;
+            let to = args.get(3).ok_or("workspace tujuan wajib")?;
+            let (_, from_storage) = storage
+                .workspace_storage(from)
+                .map_err(|e| e.to_string())?;
+            let (_, to_storage) = storage.workspace_storage(to).map_err(|e| e.to_string())?;
+            let moved = from_storage
+                .move_collection_to(collection, &to_storage)
+                .map_err(|e| e.to_string())?;
+            registry.move_collection(&moved.name, from, to)?;
+            storage.save_registry(&registry).map_err(|e| e.to_string())?;
+            println!("collection {} pindah {from} -> {to}", moved.name);
+            Ok(true)
+        }
+        Some("remove") => {
+            let name = args[1..].join(" ");
+            let removed = registry.remove(&name)?;
+            storage.save_registry(&registry).map_err(|e| e.to_string())?;
+            println!(
+                "workspace {} dihapus dari registry (folder {} tidak dihapus)",
+                removed.name, removed.dir
+            );
+            Ok(true)
+        }
+        Some(other) => Err(format!(
+            "subperintah workspace tidak dikenal: {other} (list|create|switch|overview|docs|move-collection|remove)"
+        )),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn cmd_git(args: &[String]) -> Result<bool, String> {
+    let mut dir = ".".to_string();
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--dir" {
+            dir = value_at(args, i, "--dir")?;
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let repo = nyawit_core::GitRepo::new(&dir);
+    let print_status = |repo: &nyawit_core::GitRepo| -> Result<(), String> {
+        let status = repo.status()?;
+        println!("{}", status.summary());
+        for file in &status.files {
+            println!("  {}", file.label());
+        }
+        Ok(())
+    };
+    match rest.first().map(String::as_str) {
+        Some("status") | None => {
+            print_status(&repo)?;
+            Ok(true)
+        }
+        Some("init") => {
+            println!("{}", repo.init()?);
+            Ok(true)
+        }
+        Some("clone") => {
+            let url = rest.get(1).ok_or("URL clone wajib")?;
+            let target = rest.get(2).map_or_else(|| dir.clone(), Clone::clone);
+            println!(
+                "{}",
+                nyawit_core::GitRepo::clone(url, std::path::Path::new(&target))?
+            );
+            Ok(true)
+        }
+        Some("stage") => {
+            repo.stage(&rest[1..])?;
+            print_status(&repo)?;
+            Ok(true)
+        }
+        Some("unstage") => {
+            repo.unstage(&rest[1..])?;
+            print_status(&repo)?;
+            Ok(true)
+        }
+        Some("commit") => {
+            let message = rest[1..].join(" ");
+            println!("{}", repo.commit(&message)?);
+            Ok(true)
+        }
+        Some("branch") => {
+            for branch in repo.branches()? {
+                println!("{} {}", if branch.current { "*" } else { " " }, branch.name);
+            }
+            Ok(true)
+        }
+        Some("switch") => {
+            let name = rest.get(1).ok_or("nama branch wajib")?;
+            println!("{}", repo.switch_branch(name)?);
+            print_status(&repo)?;
+            Ok(true)
+        }
+        Some("create-branch") => {
+            let name = rest.get(1).ok_or("nama branch wajib")?;
+            println!("{}", repo.create_branch(name)?);
+            Ok(true)
+        }
+        Some("pull") => {
+            println!("{}", repo.pull()?);
+            print_status(&repo)?;
+            Ok(true)
+        }
+        Some("push") => {
+            println!("{}", repo.push()?);
+            Ok(true)
+        }
+        Some("stash") => match rest.get(1).map(String::as_str) {
+            Some("pop") => {
+                println!("{}", repo.stash_pop()?);
+                Ok(true)
+            }
+            Some("list") => {
+                print!("{}", repo.stash_list()?);
+                Ok(true)
+            }
+            _ => {
+                println!("{}", repo.stash(&rest[1..].join(" "))?);
+                Ok(true)
+            }
+        },
+        Some("log") => {
+            let limit: usize = rest.get(1).and_then(|v| v.parse().ok()).unwrap_or(20);
+            for commit in repo.log(limit)? {
+                println!("{}", commit.label());
+            }
+            Ok(true)
+        }
+        Some("diff") => {
+            let staged = rest.iter().any(|arg| arg == "--staged");
+            let path = rest[1..].iter().find(|arg| !arg.starts_with("--"));
+            print!("{}", repo.diff(path.map(String::as_str), staged)?);
+            Ok(true)
+        }
+        Some("conflicts") => {
+            let conflicts = repo.conflicts()?;
+            if conflicts.is_empty() {
+                println!("tidak ada konflik");
+            } else {
+                for path in &conflicts {
+                    println!("KONFLIK {path}");
+                }
+            }
+            Ok(conflicts.is_empty())
+        }
+        Some(other) => Err(format!(
+            "subperintah git tidak dikenal: {other} (status|init|clone|stage|unstage|commit|branch|switch|create-branch|pull|push|stash|log|diff|conflicts) [--dir folder]"
+        )),
+    }
+}
+
+fn ai_provider_from_args(args: &[String]) -> Result<(domain::AiProvider, Vec<String>), String> {
+    let container = AppContainer::new().ok();
+    let settings = container
+        .as_ref()
+        .and_then(|c| c.manage_settings.execute_load().ok())
+        .unwrap_or_default();
+    let mut provider = settings.ai_provider();
+    if provider.endpoint.is_empty() {
+        provider.endpoint = std::env::var("NYAWIT_AI_ENDPOINT").unwrap_or_default();
+    }
+    if provider.model.is_empty() {
+        provider.model = std::env::var("NYAWIT_AI_MODEL").unwrap_or_default();
+    }
+    if provider.api_key.is_empty() {
+        provider.api_key = std::env::var("NYAWIT_AI_API_KEY").unwrap_or_default();
+    }
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--endpoint" => {
+                provider.endpoint = value_at(args, i, "--endpoint")?;
+                i += 2;
+            }
+            "--model" => {
+                provider.model = value_at(args, i, "--model")?;
+                i += 2;
+            }
+            "--api-key" => {
+                provider.api_key = value_at(args, i, "--api-key")?;
+                i += 2;
+            }
+            other => {
+                rest.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    Ok((provider, rest))
+}
+
+fn cmd_ai(args: &[String]) -> Result<bool, String> {
+    let (provider, rest) = ai_provider_from_args(args)?;
+    match rest.first().map(String::as_str) {
+        Some("test") => {
+            let count = nyawit_core::test_connection_blocking(&provider)?;
+            println!(
+                "koneksi AI ok: {} model={} key={} ({count} model dilaporkan)",
+                provider.endpoint,
+                provider.model,
+                provider.masked_key()
+            );
+            Ok(true)
+        }
+        Some("chat") => {
+            let question = rest[1..].join(" ");
+            if question.trim().is_empty() {
+                return Err("pertanyaan wajib: ai chat <pertanyaan>".to_string());
+            }
+            let reply = nyawit_core::chat_completion_blocking(
+                &provider,
+                &domain::chat_messages(&[], &question),
+            )?;
+            println!("{reply}");
+            Ok(true)
+        }
+        Some("generate-script") => {
+            let prompt = rest[1..].join(" ");
+            if prompt.trim().is_empty() {
+                return Err("prompt wajib: ai generate-script <prompt>".to_string());
+            }
+            let reply = nyawit_core::chat_completion_blocking(
+                &provider,
+                &domain::generate_script_messages(&prompt, "(CLI tanpa request aktif)"),
+            )?;
+            println!("{}", domain::extract_code_block(&reply));
+            Ok(true)
+        }
+        Some("explain" | "fix") => {
+            let script = rest[1..].join(" ");
+            if script.trim().is_empty() {
+                return Err("script wajib: ai explain|fix <script|@file>".to_string());
+            }
+            let script = match script.strip_prefix('@') {
+                Some(path) => std::fs::read_to_string(path).map_err(|e| e.to_string())?,
+                None => script,
+            };
+            let messages = if rest[0] == "explain" {
+                domain::explain_script_messages(&script)
+            } else {
+                domain::fix_script_messages(&script, "perbaiki agar jalan")
+            };
+            let reply = nyawit_core::chat_completion_blocking(&provider, &messages)?;
+            if rest[0] == "fix" {
+                println!("{}", domain::extract_code_block(&reply));
+            } else {
+                println!("{reply}");
+            }
+            Ok(true)
+        }
+        Some("models") => {
+            let prefix = rest.get(1).map_or("", String::as_str);
+            for model in domain::model_suggestions(prefix) {
+                println!("{model}");
+            }
+            Ok(true)
+        }
+        _ => Err(
+            "subperintah ai: test|chat|generate-script|explain|fix|models [--endpoint URL] [--model M] [--api-key K]"
+                .to_string(),
+        ),
+    }
+}
+
+fn read_spec_source(source: &str) -> Result<String, String> {
+    if source.starts_with("http://") || source.starts_with("https://") {
+        nyawit_core::fetch_text_blocking(source)
+    } else {
+        std::fs::read_to_string(source).map_err(|e| format!("baca spec {source}: {e}"))
+    }
+}
+
+fn cmd_openapi(args: &[String]) -> Result<bool, String> {
+    match args.first().map(String::as_str) {
+        Some("spec") => {
+            let source = args.get(1).ok_or("file/URL spec wajib")?;
+            let text = read_spec_source(source)?;
+            let (title, version) = migration::spec_info(&text)?;
+            let endpoints = migration::spec_endpoints(&text)?;
+            println!("{title} {version} — {} endpoint", endpoints.len());
+            for endpoint in &endpoints {
+                println!("  {}", endpoint.label());
+            }
+            Ok(true)
+        }
+        Some("check" | "sync") => {
+            let sync = args[0] == "sync";
+            let path = args.get(1).ok_or("file collection wajib")?;
+            let mut source_override: Option<String> = None;
+            let mut out: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--source" => {
+                        source_override = Some(value_at(args, i, "--source")?);
+                        i += 2;
+                    }
+                    "--out" => {
+                        out = Some(value_at(args, i, "--out")?);
+                        i += 2;
+                    }
+                    other => return Err(format!("opsi tidak dikenal: {other}")),
+                }
+            }
+            let mut collection = load_collection_file(path)?;
+            let source = source_override
+                .or_else(|| {
+                    collection
+                        .openapi
+                        .as_ref()
+                        .map(|sync| sync.source.clone())
+                        .filter(|source| !source.trim().is_empty())
+                })
+                .ok_or("sumber spec kosong; pakai --source <url|file>")?;
+            let text = read_spec_source(&source)?;
+            if sync {
+                let diff = migration::sync_collection_from_openapi(
+                    &mut collection,
+                    &text,
+                    &source,
+                    &nyawit_core::now_timestamp(),
+                )?;
+                for line in diff.lines() {
+                    println!("{line}");
+                }
+                let out = out.unwrap_or_else(|| path.clone());
+                let yaml = migration::collection_to_yaml(&collection)?;
+                std::fs::write(&out, yaml).map_err(|e| e.to_string())?;
+                println!("collection tersinkron ditulis ke {out}");
+            } else {
+                let endpoints = migration::spec_endpoints(&text)?;
+                let old = collection
+                    .openapi
+                    .as_ref()
+                    .map_or_else(Vec::new, |sync| sync.endpoints.clone());
+                let diff = domain::diff_endpoints(&old, &endpoints);
+                for line in diff.lines() {
+                    println!("{line}");
+                }
+            }
+            Ok(true)
+        }
+        _ => Err("subperintah openapi: spec <file|url> | check <collection> [--source S] | sync <collection> [--source S] [--out file]".to_string()),
     }
 }

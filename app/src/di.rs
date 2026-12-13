@@ -72,7 +72,11 @@ impl AppContainer {
     /// Wiring contract -> implementasi -> use case (setara modul
     /// Hilt `@Module` / modul Koin `module { single { ... } }`).
     pub fn new() -> Self {
-        let storage = Storage::open_default().ok();
+        // Storage workspace aktif (registry workspaces.yaml);
+        // settings/history/cookies tetap di folder data akar.
+        let storage = Storage::open_default()
+            .and_then(|data| data.active_workspace_storage().map(|(_, storage)| storage))
+            .ok();
         Self::with_storage(storage)
     }
 

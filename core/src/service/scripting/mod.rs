@@ -301,6 +301,17 @@ fn handle_host(inner: &Rc<RefCell<Inner>>, op: &str, arg: &str) -> String {
                     .set_folder(&arg_str(&args, "name"), arg_str(&args, "value"));
                 json!({})
             }
+            "getWorkspaceVar" => found(state.scopes.get_workspace(&arg_str(&args, "name"))),
+            "setWorkspaceVar" => {
+                state
+                    .scopes
+                    .set_workspace(&arg_str(&args, "name"), arg_str(&args, "value"));
+                json!({})
+            }
+            "deleteWorkspaceVar" => {
+                state.scopes.delete_workspace(&arg_str(&args, "name"));
+                json!({})
+            }
             "getGlobalVar" => found(state.scopes.get_global(&arg_str(&args, "name"))),
             "setGlobalVar" => {
                 state

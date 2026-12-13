@@ -30,7 +30,8 @@ use domain::contract::{
 };
 use domain::cookies::CookieJar;
 use domain::mock::MockServerConfig;
-use domain::models::{Collection, Environment, HistoryEntry, Settings};
+use domain::models::{Collection, EnvScope, Environment, HistoryEntry, Settings};
+use domain::workspace::{Workspace, WorkspaceRegistry};
 use domain::SessionState;
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +50,12 @@ impl From<String> for StorageError {
 
 #[derive(Debug, Clone)]
 pub struct Storage {
+    /// Folder workspace aktif (collections/environments/session).
     root: PathBuf,
+    /// Folder data akar (settings/history/cookies/
+    /// `workspaces.yaml` + environment global); sama dengan
+    /// `root` untuk workspace bawaan.
+    data_root: PathBuf,
 }
 
 impl Storage {
@@ -68,11 +74,141 @@ impl Storage {
     pub fn open(root: PathBuf) -> Result<Self, StorageError> {
         fs::create_dir_all(root.join("collections"))?;
         fs::create_dir_all(root.join("environments"))?;
-        Ok(Self { root })
+        Ok(Self {
+            data_root: root.clone(),
+            root,
+        })
+    }
+
+    /// Storage untuk satu workspace di bawah folder data akar.
+    pub fn open_workspace(data_root: PathBuf, workspace: &Workspace) -> Result<Self, StorageError> {
+        let root = if workspace.dir.is_empty() {
+            data_root.clone()
+        } else {
+            data_root.join(&workspace.dir)
+        };
+        fs::create_dir_all(root.join("collections"))?;
+        fs::create_dir_all(root.join("environments"))?;
+        Ok(Self { root, data_root })
     }
 
     pub fn root(&self) -> &PathBuf {
         &self.root
+    }
+
+    pub fn data_root(&self) -> &PathBuf {
+        &self.data_root
+    }
+
+    fn data_storage(&self) -> Result<Storage, StorageError> {
+        Storage::open(self.data_root.clone())
+    }
+
+    /// Muat registry workspace (`workspaces.yaml` di folder
+    /// data); workspace bawaan dibuat dari data lama bila belum
+    /// ada, cache daftar collection/environment disinkronkan.
+    pub fn load_registry(&self) -> Result<WorkspaceRegistry, StorageError> {
+        let data = self.data_storage()?;
+        let mut registry: WorkspaceRegistry = data.load_app_file(
+            "workspaces.yaml",
+            "workspaces.json",
+            WorkspaceRegistry::default(),
+        )?;
+        let collections: Vec<String> = data
+            .load_collections()?
+            .into_iter()
+            .map(|collection| collection.name)
+            .collect();
+        let environments: Vec<String> = data
+            .load_environments_local()?
+            .into_iter()
+            .filter(|env| env.scope == EnvScope::Workspace)
+            .map(|env| env.name)
+            .collect();
+        registry.ensure_default(&collections, &environments);
+        let names: Vec<String> = registry
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.name.clone())
+            .collect();
+        for name in names {
+            let workspace = registry.get(&name).expect("nama dari registry").clone();
+            if let Ok(storage) = Storage::open_workspace(self.data_root.clone(), &workspace) {
+                let collections: Vec<String> = storage
+                    .load_collections()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|collection| collection.name)
+                    .collect();
+                let environments: Vec<String> = storage
+                    .load_environments_local()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|env| env.scope == EnvScope::Workspace)
+                    .map(|env| env.name)
+                    .collect();
+                registry.sync_lists(&name, &collections, &environments);
+            }
+        }
+        data.save_registry(&registry)?;
+        Ok(registry)
+    }
+
+    pub fn save_registry(&self, registry: &WorkspaceRegistry) -> Result<(), StorageError> {
+        write_yaml(&self.data_root.join("workspaces.yaml"), registry)
+    }
+
+    /// Storage workspace bernama; error bila tidak ada.
+    pub fn workspace_storage(
+        &self,
+        name: &str,
+    ) -> Result<(WorkspaceRegistry, Storage), StorageError> {
+        let registry = self.load_registry()?;
+        let workspace = registry
+            .get(name)
+            .cloned()
+            .ok_or_else(|| StorageError::Yaml(format!("workspace {name} tidak ditemukan")))?;
+        let storage = Storage::open_workspace(self.data_root.clone(), &workspace)?;
+        Ok((registry, storage))
+    }
+
+    /// Storage workspace aktif menurut registry.
+    pub fn active_workspace_storage(&self) -> Result<(WorkspaceRegistry, Storage), StorageError> {
+        let registry = self.load_registry()?;
+        let workspace = registry.active_workspace().clone();
+        let storage = Storage::open_workspace(self.data_root.clone(), &workspace)?;
+        Ok((registry, storage))
+    }
+
+    /// Pindahkan collection dari workspace ini ke workspace
+    /// tujuan (file dipindah, registry diperbarui pemanggil).
+    pub fn move_collection_to(
+        &self,
+        name: &str,
+        target: &Storage,
+    ) -> Result<Collection, StorageError> {
+        let collection = self
+            .load_collections()?
+            .into_iter()
+            .find(|collection| collection.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| {
+                StorageError::Yaml(format!(
+                    "collection {name} tidak ditemukan di workspace ini"
+                ))
+            })?;
+        if target
+            .load_collections()?
+            .iter()
+            .any(|existing| existing.name.eq_ignore_ascii_case(&collection.name))
+        {
+            return Err(StorageError::Yaml(format!(
+                "collection {} sudah ada di workspace tujuan",
+                collection.name
+            )));
+        }
+        target.save_collection(&collection)?;
+        self.delete_collection(&collection.name)?;
+        Ok(collection)
     }
 
     fn collection_path(&self, name: &str) -> PathBuf {
@@ -139,6 +275,11 @@ impl Storage {
     }
 
     pub fn save_environment(&self, env: &Environment) -> Result<(), StorageError> {
+        // Environment global tinggal di folder data akar agar
+        // tersedia di semua workspace.
+        if env.scope == EnvScope::Global && self.root != self.data_root {
+            return self.data_storage()?.save_environment(env);
+        }
         write_yaml(&self.environment_path(&env.name), env)?;
         remove_legacy(
             &self
@@ -149,14 +290,34 @@ impl Storage {
         Ok(())
     }
 
-    pub fn load_environments(&self) -> Result<Vec<Environment>, StorageError> {
+    fn load_environments_local(&self) -> Result<Vec<Environment>, StorageError> {
         let dir = self.root.join("environments");
         read_dir_migrating::<Environment>(&dir, ".nyawit-env.yaml", |env| {
             self.environment_path(&env.name)
         })
     }
 
+    /// Environment workspace ini + environment global folder
+    /// data (workspace menang bila nama sama).
+    pub fn load_environments(&self) -> Result<Vec<Environment>, StorageError> {
+        let mut envs = self.load_environments_local()?;
+        if self.root != self.data_root {
+            for env in self.data_storage()?.load_environments_local()? {
+                if env.scope == EnvScope::Global
+                    && !envs.iter().any(|existing| existing.name == env.name)
+                {
+                    envs.push(env);
+                }
+            }
+        }
+        Ok(envs)
+    }
+
     pub fn delete_environment(&self, name: &str) -> Result<(), StorageError> {
+        // Hapus juga salinan global di folder data bila ada.
+        if self.root != self.data_root {
+            let _ = self.data_storage()?.delete_environment(name);
+        }
         for path in [
             self.environment_path(name),
             self.root
@@ -173,48 +334,51 @@ impl Storage {
     pub fn append_history(&self, entry: HistoryEntry) -> Result<(), StorageError> {
         let mut history = self.load_history()?;
         history.push(entry);
-        write_yaml(&self.root.join("history.yaml"), &history)?;
-        remove_legacy(&self.root.join("history.json"));
+        write_yaml(&self.data_root.join("history.yaml"), &history)?;
+        remove_legacy(&self.data_root.join("history.json"));
         Ok(())
     }
 
     pub fn load_history(&self) -> Result<Vec<HistoryEntry>, StorageError> {
-        self.load_app_file("history.yaml", "history.json", Vec::new())
+        self.load_data_file("history.yaml", "history.json", Vec::new())
     }
 
     pub fn clear_history(&self) -> Result<(), StorageError> {
-        write_yaml(&self.root.join("history.yaml"), &Vec::<HistoryEntry>::new())?;
-        remove_legacy(&self.root.join("history.json"));
+        write_yaml(
+            &self.data_root.join("history.yaml"),
+            &Vec::<HistoryEntry>::new(),
+        )?;
+        remove_legacy(&self.data_root.join("history.json"));
         Ok(())
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        write_yaml(&self.root.join("settings.yaml"), settings)?;
-        remove_legacy(&self.root.join("settings.json"));
+        write_yaml(&self.data_root.join("settings.yaml"), settings)?;
+        remove_legacy(&self.data_root.join("settings.json"));
         Ok(())
     }
 
     pub fn load_settings(&self) -> Result<Settings, StorageError> {
-        self.load_app_file("settings.yaml", "settings.json", Settings::default())
+        self.load_data_file("settings.yaml", "settings.json", Settings::default())
     }
 
     pub fn load_cookies(&self) -> Result<CookieJar, StorageError> {
-        self.load_app_file("cookies.yaml", "cookies.json", CookieJar::default())
+        self.load_data_file("cookies.yaml", "cookies.json", CookieJar::default())
     }
 
     pub fn save_cookies(&self, jar: &CookieJar) -> Result<(), StorageError> {
-        write_yaml(&self.root.join("cookies.yaml"), jar)?;
-        remove_legacy(&self.root.join("cookies.json"));
+        write_yaml(&self.data_root.join("cookies.yaml"), jar)?;
+        remove_legacy(&self.data_root.join("cookies.json"));
         Ok(())
     }
 
     pub fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, StorageError> {
-        self.load_app_file("oauth2-tokens.yaml", "oauth2-tokens.json", Vec::new())
+        self.load_data_file("oauth2-tokens.yaml", "oauth2-tokens.json", Vec::new())
     }
 
     pub fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), StorageError> {
-        write_yaml(&self.root.join("oauth2-tokens.yaml"), &records)?;
-        remove_legacy(&self.root.join("oauth2-tokens.json"));
+        write_yaml(&self.data_root.join("oauth2-tokens.yaml"), &records)?;
+        remove_legacy(&self.data_root.join("oauth2-tokens.json"));
         Ok(())
     }
 
@@ -238,7 +402,7 @@ impl Storage {
     /// Folder cache/exports yang boleh dibersihkan dari
     /// Preferences > Cache (bukan collection/settings).
     pub fn cache_dirs(&self) -> Vec<PathBuf> {
-        vec![self.root.join("cache"), self.root.join("exports")]
+        vec![self.data_root.join("cache"), self.root.join("exports")]
     }
 
     /// Ukuran total cache+exports dalam byte.
@@ -261,6 +425,18 @@ impl Storage {
     /// Muat file data aplikasi: YAML bila ada; JSON lama bila
     /// hanya itu yang ada (lalu migrasi ke YAML + hapus JSON);
     /// nilai default bila keduanya tidak ada.
+    fn load_data_file<T>(
+        &self,
+        yaml_name: &str,
+        json_name: &str,
+        default: T,
+    ) -> Result<T, StorageError>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        Self::load_app_file_at(&self.data_root.clone(), yaml_name, json_name, default)
+    }
+
     fn load_app_file<T>(
         &self,
         yaml_name: &str,
@@ -270,11 +446,23 @@ impl Storage {
     where
         T: Serialize + DeserializeOwned,
     {
-        let yaml_path = self.root.join(yaml_name);
+        Self::load_app_file_at(&self.root.clone(), yaml_name, json_name, default)
+    }
+
+    fn load_app_file_at<T>(
+        base: &Path,
+        yaml_name: &str,
+        json_name: &str,
+        default: T,
+    ) -> Result<T, StorageError>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        let yaml_path = base.join(yaml_name);
         if yaml_path.exists() {
             return read_yaml(&yaml_path);
         }
-        let json_path = self.root.join(json_name);
+        let json_path = base.join(json_name);
         if json_path.exists() {
             let value: T = read_yaml(&json_path)?;
             // Migrasi saat muat; gagal tulis tidak menggagalkan baca.
@@ -527,6 +715,50 @@ mod tests {
         storage.load_settings().expect("settings");
         assert!(dir.join("settings.yaml").exists());
         assert!(!dir.join("settings.json").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn workspace_registry_env_global_dan_pindah_collection() {
+        let (storage, dir) = temp_storage("workspace");
+        let collection = Collection {
+            name: "API Pindah".to_string(),
+            ..Collection::default()
+        };
+        storage.save_collection(&collection).expect("simpan");
+        let mut global_env = Environment::new("global-env");
+        global_env.scope = EnvScope::Global;
+        storage.save_environment(&global_env).expect("env global");
+
+        let mut registry = storage.load_registry().expect("registry");
+        assert!(dir.join("workspaces.yaml").exists());
+        assert_eq!(registry.active, domain::DEFAULT_WORKSPACE);
+        registry.create("Tim B").expect("buat workspace");
+        storage.save_registry(&registry).expect("simpan registry");
+
+        let (_, tim_b) = storage.workspace_storage("Tim B").expect("storage Tim B");
+        assert!(dir.join("workspaces/tim-b/collections").is_dir());
+        // Env global terlihat dari workspace lain, collection belum.
+        assert!(tim_b
+            .load_environments()
+            .expect("env gabungan")
+            .iter()
+            .any(|env| env.name == "global-env"));
+        assert_eq!(tim_b.load_collections().expect("kosong").len(), 0);
+
+        let moved = storage
+            .move_collection_to("API Pindah", &tim_b)
+            .expect("pindah collection");
+        assert_eq!(moved.name, "API Pindah");
+        assert_eq!(storage.load_collections().expect("asal kosong").len(), 0);
+        assert_eq!(tim_b.load_collections().expect("tujuan").len(), 1);
+        assert!(dir
+            .join("workspaces/tim-b/collections/api-pindah.nyawit.yaml")
+            .exists());
+
+        // Settings dari workspace mana pun tetap di folder data.
+        tim_b.save_settings(&Settings::default()).expect("settings");
+        assert!(dir.join("settings.yaml").exists());
         let _ = fs::remove_dir_all(dir);
     }
 

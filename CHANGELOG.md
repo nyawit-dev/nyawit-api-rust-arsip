@@ -2,6 +2,42 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.12.0] - 2026-12-14
+
+### Added
+- Multi-workspace: registry `workspaces.yaml`, folder per
+  workspace `workspaces/<slug>/` (bawaan "Utama" di folder
+  data lama), switcher GUI + home overview Markdown + variabel
+  scope workspace (`bru.getWorkspaceVar`), pindah collection
+  antar workspace, environment scope global vs workspace,
+  CLI `--workspace <nama>` + `workspace
+  list/create/switch/overview/docs/move-collection/remove`.
+- Collection settings tab Lanjutan: presets request,
+  protobuf proto paths (fallback gRPC), proxy per collection,
+  certs mTLS + CA per collection (menimpa global saat
+  kirim/run), sumber OpenAPI, Collection App HTML/JS
+  (preview teks + buka browser sistem; GPUI tanpa webview).
+- OpenAPI sync + API specs viewer: sumber URL/file +
+  snapshot endpoint tersimpan di collection, cek diff
+  (+/−/~), sinkron mempertahankan settings collection;
+  rail Specs GUI + CLI `openapi spec|check|sync`.
+- Git Studio dasar via git CLI (`pkg/feature/git` + CLI
+  `git`): status, stage/unstage, commit, branch
+  list/switch/create, pull/push (token env
+  `NYAWIT_GIT_TOKEN` via credential helper), stash/pop/list,
+  log, diff, daftar konflik, clone/init.
+- Asisten AI OpenAI-compatible: Preferences > AI
+  (endpoint/model/autocomplete/API key masked/tes koneksi),
+  panel chat + generate script + inline explain/fix script
+  tab + terapkan kode, CLI `ai
+  test/chat/generate-script/explain/fix/models`. API key
+  hanya di settings.yaml lokal, diredaksi dari log/error,
+  tidak ikut export.
+- Dialog About/Golden-support (semua fitur terbuka, tanpa
+  kunci lisensi), devtools console log aplikasi + panel
+  performa (frame render, waktu kirim, monitor proses),
+  aksi palette home/Git/specs/AI/devtools/about.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

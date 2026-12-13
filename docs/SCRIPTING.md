@@ -50,6 +50,7 @@ bru.getVar/setVar/deleteVar            // runtime, presedensi tertinggi
 bru.getEnvVar/setEnvVar/deleteEnvVar   // environment aktif
 bru.getCollectionVar/setCollectionVar/deleteCollectionVar
 bru.getFolderVar/setFolderVar          // folder request ini
+bru.getWorkspaceVar/setWorkspaceVar/deleteWorkspaceVar // workspace aktif
 bru.getGlobalVar/setGlobalVar/deleteGlobalVar
 ```
 

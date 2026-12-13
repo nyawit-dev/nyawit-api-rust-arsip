@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
 use ::ui::Theme;
-use domain::models::Environment;
+use domain::models::{EnvScope, Environment};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
 };
@@ -70,7 +70,7 @@ impl EnvironmentsView {
         self.editing = true;
         self.edit_text = match env {
             Some(env) => {
-                let mut text = format!("nama: {}\n", env.name);
+                let mut text = format!("nama: {}\nscope: {}\n", env.name, env.scope.label());
                 for (key, value) in &env.variables {
                     // Awalan `!` menandai variabel secret (dimask
                     // di log/UI); nilai asli hanya tampil di editor
@@ -84,18 +84,21 @@ impl EnvironmentsView {
                 }
                 text.trim_end().to_string()
             }
-            None => "nama: baru\nbaseUrl=https://".to_string(),
+            None => "nama: baru\nscope: workspace\nbaseUrl=https://".to_string(),
         };
     }
 
     fn parse_edit(&self) -> Option<Environment> {
         let mut name = String::new();
+        let mut scope = EnvScope::Workspace;
         let mut variables = BTreeMap::new();
         let mut secrets = Vec::new();
         for line in self.edit_text.lines() {
             let line = line.trim();
             if let Some(rest) = line.strip_prefix("nama:") {
                 name = rest.trim().to_string();
+            } else if let Some(rest) = line.strip_prefix("scope:") {
+                scope = EnvScope::from_label(rest);
             } else if let Some((key, value)) = line.split_once('=') {
                 let (secret, key) = match key.trim().strip_prefix('!') {
                     Some(stripped) => (true, stripped.trim()),
@@ -116,6 +119,7 @@ impl EnvironmentsView {
                 name,
                 variables,
                 secrets,
+                scope,
             })
         }
     }
@@ -201,7 +205,7 @@ impl Render for EnvironmentsView {
                 ui::environment_row(
                     &theme,
                     ("env", index),
-                    name.clone(),
+                    format!("{} ({})", name, env.scope.label()),
                     self.active.as_deref() == Some(name.as_str()),
                 )
                 .on_mouse_down(
@@ -239,7 +243,7 @@ impl EnvironmentsView {
                 let mut spec = TextField::new("Edit environment", &self.edit_text, true);
                 spec.leading = Some(Icon::Globe);
                 spec.supporting = Some(
-                    "nama: x, lalu kunci=nilai (!kunci=nilai = secret, dimask di log); Esc batal",
+                    "nama: x, scope: workspace|global, lalu kunci=nilai (!kunci = secret); Esc batal",
                 );
                 spec
             }))

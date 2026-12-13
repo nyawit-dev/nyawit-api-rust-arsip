@@ -151,6 +151,9 @@ fn delete_var(vars: &mut Vec<Variable>, name: &str) {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VariableScopes {
     pub global: Vec<Variable>,
+    /// Variabel scope workspace (batch 7): di bawah environment,
+    /// di atas global.
+    pub workspace: Vec<Variable>,
     pub environment: Vec<Variable>,
     pub collection: Vec<Variable>,
     pub folder: Vec<Variable>,
@@ -179,7 +182,8 @@ impl VariableScopes {
     }
 
     /// Resolusi presedensi runtime > folder > collection >
-    /// environment > global. Dynamic var ditangani substitusi.
+    /// environment > workspace > global. Dynamic var ditangani
+    /// substitusi.
     pub fn get(&self, name: &str) -> Option<String> {
         if let Some(value) = self.runtime.get(name) {
             return Some(value.clone());
@@ -188,6 +192,7 @@ impl VariableScopes {
             &self.folder,
             &self.collection,
             &self.environment,
+            &self.workspace,
             &self.global,
         ] {
             if let Some(var) = find_var(scope, name) {
@@ -211,6 +216,18 @@ impl VariableScopes {
 
     pub fn get_folder(&self, name: &str) -> Option<String> {
         find_var(&self.folder, name).map(|var| var.value.clone())
+    }
+
+    pub fn get_workspace(&self, name: &str) -> Option<String> {
+        find_var(&self.workspace, name).map(|var| var.value.clone())
+    }
+
+    pub fn set_workspace(&mut self, name: &str, value: String) {
+        set_var(&mut self.workspace, name, value);
+    }
+
+    pub fn delete_workspace(&mut self, name: &str) {
+        delete_var(&mut self.workspace, name);
     }
 
     pub fn get_global(&self, name: &str) -> Option<String> {
@@ -258,6 +275,7 @@ impl VariableScopes {
         let mut values = Vec::new();
         for scope in [
             &self.global,
+            &self.workspace,
             &self.environment,
             &self.collection,
             &self.folder,
@@ -419,6 +437,7 @@ mod tests {
     fn presedensi_scope_runtime_tertinggi() {
         let mut scopes = VariableScopes {
             global: vec![Variable::new("x", "global")],
+            workspace: vec![Variable::new("x", "workspace")],
             environment: vec![Variable::new("x", "env")],
             collection: vec![Variable::new("x", "collection")],
             folder: vec![Variable::new("x", "folder")],
@@ -430,6 +449,8 @@ mod tests {
         scopes.collection.clear();
         assert_eq!(scopes.get("x").as_deref(), Some("env"));
         scopes.environment.clear();
+        assert_eq!(scopes.get("x").as_deref(), Some("workspace"));
+        scopes.workspace.clear();
         assert_eq!(scopes.get("x").as_deref(), Some("global"));
         scopes.set_runtime("x", "runtime".to_string());
         assert_eq!(scopes.get("x").as_deref(), Some("runtime"));

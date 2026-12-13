@@ -44,6 +44,12 @@ pub enum AppAction {
     ExportDocs,
     ExportZip,
     ExportOpenCollection,
+    WorkspaceHome,
+    GitStudio,
+    ApiSpecs,
+    AiAssistant,
+    Devtools,
+    About,
     Quit,
 }
 
@@ -111,6 +117,12 @@ impl AppAction {
             AppAction::ExportDocs => "Export dokumentasi HTML".to_string(),
             AppAction::ExportZip => "Export collection ZIP".to_string(),
             AppAction::ExportOpenCollection => "Export OpenCollection".to_string(),
+            AppAction::WorkspaceHome => "Buka home workspace".to_string(),
+            AppAction::GitStudio => "Buka Git Studio".to_string(),
+            AppAction::ApiSpecs => "Buka API specs".to_string(),
+            AppAction::AiAssistant => "Buka asisten AI".to_string(),
+            AppAction::Devtools => "Buka devtools (log + performa)".to_string(),
+            AppAction::About => "Tentang / dukungan (Golden)".to_string(),
             AppAction::Quit => "Keluar".to_string(),
         }
     }
@@ -149,6 +161,12 @@ impl AppAction {
             AppAction::ExportDocs,
             AppAction::ExportZip,
             AppAction::ExportOpenCollection,
+            AppAction::WorkspaceHome,
+            AppAction::GitStudio,
+            AppAction::ApiSpecs,
+            AppAction::AiAssistant,
+            AppAction::Devtools,
+            AppAction::About,
             AppAction::Quit,
         ];
         for index in 1..=9 {

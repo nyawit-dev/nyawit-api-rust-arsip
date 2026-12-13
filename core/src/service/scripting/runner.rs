@@ -103,7 +103,20 @@ impl ScriptedRunner {
         collection: Option<&Collection>,
         cwd: &str,
     ) -> ScriptState {
+        self.initial_state_with_workspace(settings, env, collection, cwd, &[])
+    }
+
+    /// Seperti `initial_state` + variabel scope workspace.
+    pub fn initial_state_with_workspace(
+        &self,
+        settings: &Settings,
+        env: &Environment,
+        collection: Option<&Collection>,
+        cwd: &str,
+        workspace_variables: &[domain::scripting::Variable],
+    ) -> ScriptState {
         let mut scopes = VariableScopes::from_environment(env, settings.global_variables.clone());
+        scopes.workspace = workspace_variables.to_vec();
         if let Some(collection) = collection {
             scopes.collection.clone_from(&collection.variables);
         }

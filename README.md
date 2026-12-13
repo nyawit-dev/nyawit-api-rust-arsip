@@ -49,7 +49,8 @@ nyawit-api-rust/
         ├── websocket/    Fitur panel WebSocket
         ├── grpc/         Fitur panel gRPC
         ├── runner/       Fitur runner collection (pilih/urut/tag/data file)
-        └── mock/         Fitur mock server (dashboard/editor route/log)
+        ├── mock/         Fitur mock server (dashboard/editor route/log)
+        └── git/          Fitur Git Studio (status/stage/commit/branch/stash/diff)
 ```
 
 ## Arsitektur: pola Kotlin -> Rust
@@ -205,20 +206,35 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   collection atau operasi OpenAPI, matcher
   method/path/header/query/body, delay, dashboard + editor
   route + log di rail Mock, CLI `mock serve`
+- **Multi-workspace**: registry `workspaces.yaml`, folder per
+  workspace, switcher + home overview Markdown + variabel
+  workspace, pindah collection antar workspace, environment
+  global vs workspace, CLI `--workspace`
+- **Collection settings Lanjutan**: presets request, protobuf
+  proto paths, proxy/certs/CA per collection, sumber OpenAPI,
+  Collection App HTML/JS (preview + browser sistem)
+- **OpenAPI sync + API specs**: cek diff endpoint, sinkron
+  dari URL/file, viewer endpoint (rail Specs, CLI `openapi`)
+- **Git Studio** via git CLI: status/stage/commit/branch/
+  pull/push (token env)/stash/log/diff/konflik/clone
+  (rail Git, CLI `git`)
+- **Asisten AI** OpenAI-compatible: chat, generate script,
+  inline explain/fix, autocomplete model, API key masked
+  (rail AI, Preferences > AI, CLI `ai`)
 - **Preferences** per seksi General/Display/Keybindings/Proxy/
-  Certs/AI/Beta/Cache: timeout, redirect, TLS, proxy, CA/mTLS,
-  cookie, auto-save + delay, font/zoom, keybinding kustom,
-  toggle beta, bersihkan cache; onboarding pertama,
-  notifikasi, changelog viewer, terminal terintegrasi,
-  monitor CPU/RAM proses, cek pembaruan GitHub (notifikasi
-  saja, tidak memasang diam-diam)
+  Certs/AI/Beta/Cache/About-Golden: timeout, redirect, TLS,
+  proxy, CA/mTLS, cookie, auto-save + delay, font/zoom,
+  keybinding kustom, toggle beta, bersihkan cache; onboarding
+  pertama, notifikasi, changelog viewer, terminal
+  terintegrasi, monitor CPU/RAM proses, devtools console +
+  panel performa, cek pembaruan GitHub (notifikasi saja)
 - Collection tersimpan sebagai YAML local-first (`*.nyawit.yaml`), assertion
   status/body/JSON path, waktu respons dan ukuran
 - **Scripting `bru.*`** (QuickJS, sandbox safe/developer):
   pre-request/post-response/tests script per request dengan
   warisan collection/folder, `test`/`expect` subset chai,
   assertion no-code, scope variabel runtime>folder>collection>
-  environment>global>dynamic (`{{$randomUUID}}` dst), prompt
+  environment>workspace>global>dynamic (`{{$randomUUID}}` dst), prompt
   variable `{{?nama}}`, secret dimask, `bru.sendRequest`/
   `runRequest`/`setNextRequest`/`skipRequest`/`visualize`,
   cookie jar + token OAuth2 dari script, translasi `pm.*`
@@ -233,6 +249,7 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
 | Collection | `collections/<nama>.nyawit.yaml` | `collections/<nama>.json` lama -> dimigrasi ke YAML |
 | Environment | `environments/<nama>.nyawit-env.yaml` | `environments/<nama>.json` lama -> dimigrasi |
 | Settings/history/cookies/token OAuth2 | `settings.yaml`, `history.yaml`, `cookies.yaml`, `oauth2-tokens.yaml` | `*.json` lama -> dimigrasi |
+| Workspace | `workspaces.yaml` + `workspaces/<slug>/{collections,environments}/` (bawaan di folder data) | data lama = workspace Utama |
 
 Import (auto-detect dari isi file/folder, GUI + CLI `import`):
 Postman collection/environment, folder Bruno (`bruno.json`,
@@ -282,6 +299,18 @@ cargo run -p cli -- grpc --proto examples/echo.proto --list
 cargo run -p cli -- grpc --proto examples/echo.proto --method nyawit.echo.v1.EchoService/Echo --data '{"message":"halo","count":1}' http://localhost:50051
 cargo run -p cli -- grpc --reflection --list http://localhost:50051
 cargo run -p cli -- send POST https://a.b/soap --soap '<soap:Envelope>...</soap:Envelope>' --soap-action urn:Echo
+cargo run -p cli -- workspace list
+cargo run -p cli -- workspace create "Tim B"
+cargo run -p cli -- --workspace "Tim B" import openapi.yaml --save
+cargo run -p cli -- workspace move-collection "API Saya" Utama "Tim B"
+cargo run -p cli -- openapi spec openapi.yaml
+cargo run -p cli -- openapi check collection.nyawit.yaml
+cargo run -p cli -- openapi sync collection.nyawit.yaml
+cargo run -p cli -- git status --dir .
+cargo run -p cli -- git stage --dir . && cargo run -p cli -- git commit "ubah collection" --dir .
+NYAWIT_GIT_TOKEN=... cargo run -p cli -- git push --dir .
+cargo run -p cli -- ai test --endpoint https://api.openai.com/v1 --model gpt-4o-mini --api-key sk-...
+cargo run -p cli -- ai generate-script "simpan token dari response" --endpoint https://api.openai.com/v1 --model gpt-4o-mini
 ```
 
 Exit code 0 kalau semua assertion lulus, 1 kalau ada yang gagal —
@@ -414,6 +443,18 @@ cargo run -p cli -- grpc --proto examples/echo.proto --list
 cargo run -p cli -- grpc --proto examples/echo.proto --method nyawit.echo.v1.EchoService/Echo --data '{"message":"halo","count":1}' http://localhost:50051
 cargo run -p cli -- grpc --reflection --list http://localhost:50051
 cargo run -p cli -- send POST https://a.b/soap --soap '<soap:Envelope>...</soap:Envelope>' --soap-action urn:Echo
+cargo run -p cli -- workspace list
+cargo run -p cli -- workspace create "Tim B"
+cargo run -p cli -- --workspace "Tim B" import openapi.yaml --save
+cargo run -p cli -- workspace move-collection "API Saya" Utama "Tim B"
+cargo run -p cli -- openapi spec openapi.yaml
+cargo run -p cli -- openapi check collection.nyawit.yaml
+cargo run -p cli -- openapi sync collection.nyawit.yaml
+cargo run -p cli -- git status --dir .
+cargo run -p cli -- git stage --dir . && cargo run -p cli -- git commit "ubah collection" --dir .
+NYAWIT_GIT_TOKEN=... cargo run -p cli -- git push --dir .
+cargo run -p cli -- ai test --endpoint https://api.openai.com/v1 --model gpt-4o-mini --api-key sk-...
+cargo run -p cli -- ai generate-script "simpan token dari response" --endpoint https://api.openai.com/v1 --model gpt-4o-mini
 ```
 
 Build release untuk dipakai harian: `cargo build -p app -p cli --release`,

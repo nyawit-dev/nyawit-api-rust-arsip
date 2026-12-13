@@ -17,12 +17,13 @@ members = [
     "pkg/feature/grpc",
     "pkg/feature/runner",
     "pkg/feature/mock",
+    "pkg/feature/git",
 ]
 
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.11.0"
+version = "0.12.0"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

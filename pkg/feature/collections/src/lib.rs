@@ -14,8 +14,13 @@ use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
 use ::ui::Theme;
 use domain::auth::{auth_from_lines, auth_to_lines};
-use domain::models::{folder_leaf, ApiRequest, Collection};
-use domain::response_tools::{headers_from_bulk, headers_to_bulk, markdown_blocks, MdBlock};
+use domain::models::{
+    folder_leaf, ApiRequest, Auth, ClientCert, Collection, CollectionProxy, Header, Method,
+    ProtobufSettings, ProxyMode, RequestPreset,
+};
+use domain::response_tools::{
+    headers_from_bulk, headers_to_bulk, html_to_text, markdown_blocks, MdBlock,
+};
 use domain::scripting::Variable;
 use domain::tree::{self, request_matches, TreeClipboard};
 use gpui::{
@@ -37,6 +42,12 @@ pub enum CollectionsEvent {
         previous_name: Option<String>,
     },
     DeletedCollection(String),
+    /// Buka Collection App HTML di browser sistem (judul, HTML).
+    OpenCollectionApp(String, String),
+    /// Periksa pembaruan spec `OpenAPI` collection ini (diff saja).
+    OpenApiCheck(String),
+    /// Sinkronkan collection ini dari sumber `OpenAPI`-nya.
+    OpenApiSync(String),
 }
 
 #[derive(Clone, PartialEq)]
@@ -60,6 +71,9 @@ enum ActiveField {
     SettingsTests,
     SettingsAssertions,
     SettingsDocs,
+    SettingsPresets,
+    SettingsAdvanced,
+    SettingsApp,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -70,6 +84,7 @@ enum SettingsTab {
     Script,
     Tests,
     Docs,
+    Advanced,
 }
 
 struct SettingsState {
@@ -84,6 +99,9 @@ struct SettingsState {
     tests_text: String,
     assertions_text: String,
     docs_text: String,
+    presets_text: String,
+    advanced_text: String,
+    app_text: String,
 }
 
 pub struct CollectionsView {
@@ -179,6 +197,9 @@ impl CollectionsView {
                 self.settings.as_mut().map(|s| &mut s.assertions_text)
             }
             ActiveField::SettingsDocs => self.settings.as_mut().map(|s| &mut s.docs_text),
+            ActiveField::SettingsPresets => self.settings.as_mut().map(|s| &mut s.presets_text),
+            ActiveField::SettingsAdvanced => self.settings.as_mut().map(|s| &mut s.advanced_text),
+            ActiveField::SettingsApp => self.settings.as_mut().map(|s| &mut s.app_text),
             ActiveField::None => None,
         }
     }
@@ -304,6 +325,9 @@ impl CollectionsView {
                 tests_text: collection.tests_script.clone(),
                 assertions_text: domain::assertions_to_lines(&collection.assertions),
                 docs_text: collection.docs.clone(),
+                presets_text: presets_to_text(&collection.presets),
+                advanced_text: advanced_to_text(collection),
+                app_text: collection.app_html.clone(),
             },
             Some(path) => {
                 let Some(folder) = collection.folders.iter().find(|f| f.name == path) else {
@@ -325,6 +349,9 @@ impl CollectionsView {
                     tests_text: folder.tests_script.clone(),
                     assertions_text: domain::assertions_to_lines(&folder.assertions),
                     docs_text: folder.docs.clone(),
+                    presets_text: String::new(),
+                    advanced_text: String::new(),
+                    app_text: String::new(),
                 }
             }
         };
@@ -354,6 +381,9 @@ impl CollectionsView {
         let tests = state.tests_text.clone();
         let assertions = domain::assertions_from_lines(&state.assertions_text);
         let docs = state.docs_text.clone();
+        let presets = presets_from_text(&state.presets_text);
+        let advanced = state.advanced_text.clone();
+        let app_html = state.app_text.clone();
         if let Some(collection) = self.collections.get_mut(index) {
             match &folder_path {
                 None => {
@@ -365,6 +395,9 @@ impl CollectionsView {
                     collection.tests_script = tests;
                     collection.assertions = assertions;
                     collection.docs = docs;
+                    collection.presets = presets;
+                    apply_advanced_text(collection, &advanced);
+                    collection.app_html = app_html;
                 }
                 Some(path) => {
                     if let Some(folder) = collection.folders.iter_mut().find(|f| &f.name == path) {
@@ -385,8 +418,202 @@ impl CollectionsView {
         cx.notify();
     }
 
+    fn use_first_preset(&mut self, cx: &mut Context<Self>) {
+        // Preset dari teks yang sedang diedit (belum tentu tersimpan).
+        let Some(state) = &self.settings else {
+            return;
+        };
+        let presets = presets_from_text(&state.presets_text);
+        let Some(preset) = presets.first() else {
+            self.status = "belum ada preset; tulis satu baris preset dulu".to_string();
+            cx.notify();
+            return;
+        };
+        let request = preset.to_request();
+        if let Some(collection) = self.collections.get(state.collection).cloned() {
+            cx.emit(CollectionsEvent::Selected(
+                Box::new(request),
+                Box::new(collection),
+            ));
+        }
+        cx.notify();
+    }
+
     fn filtering(&self) -> bool {
         !self.search.trim().is_empty() || self.tag_filter.is_some()
+    }
+}
+
+fn presets_to_text(presets: &[RequestPreset]) -> String {
+    presets
+        .iter()
+        .map(|preset| {
+            let headers = preset
+                .headers
+                .iter()
+                .map(|header| format!("{}: {}", header.name, header.value))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!(
+                "{} | {} | {} | {}",
+                preset.name,
+                preset
+                    .method
+                    .map_or_else(|| "GET".to_string(), |m| m.to_string()),
+                preset.url,
+                headers
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn presets_from_text(text: &str) -> Vec<RequestPreset> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let mut parts = line.splitn(4, '|');
+            let name = parts.next()?.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let method = parts
+                .next()
+                .and_then(|part| part.trim().parse::<Method>().ok());
+            let url = parts.next().map_or_default(|part| part.trim().to_string());
+            let headers = parts.next().map_or_default(|part| {
+                part.split(';')
+                    .filter_map(|header| {
+                        let (name, value) = header.split_once(':')?;
+                        if name.trim().is_empty() {
+                            None
+                        } else {
+                            Some(Header::new(name.trim(), value.trim()))
+                        }
+                    })
+                    .collect()
+            });
+            Some(RequestPreset {
+                name,
+                method,
+                url,
+                headers,
+                auth: Auth::Inherit,
+                body: domain::models::RequestBody::None,
+            })
+        })
+        .collect()
+}
+
+fn advanced_to_text(collection: &Collection) -> String {
+    let mut lines = Vec::new();
+    for path in &collection.protobuf.proto_paths {
+        lines.push(format!("proto={path}"));
+    }
+    for dir in &collection.protobuf.import_dirs {
+        lines.push(format!("proto-import={dir}"));
+    }
+    if let Some(proxy) = &collection.proxy {
+        lines.push(format!("proxy-mode={}", proxy.mode.label()));
+        if !proxy.url.is_empty() {
+            lines.push(format!("proxy-url={}", proxy.url));
+        }
+        if !proxy.bypass.is_empty() {
+            lines.push(format!("proxy-bypass={}", proxy.bypass));
+        }
+    }
+    for cert in &collection.client_certs {
+        if cert.passphrase.is_empty() {
+            lines.push(format!("cert={}={}", cert.host, cert.cert_path));
+        } else {
+            lines.push(format!(
+                "cert={}={}|{}",
+                cert.host, cert.cert_path, cert.passphrase
+            ));
+        }
+    }
+    if !collection.custom_ca_path.is_empty() {
+        lines.push(format!("ca={}", collection.custom_ca_path));
+    }
+    if let Some(sync) = &collection.openapi {
+        if !sync.source.is_empty() {
+            lines.push(format!("openapi={}", sync.source));
+        }
+    }
+    lines.join("\n")
+}
+
+fn apply_advanced_text(collection: &mut Collection, text: &str) {
+    let mut protobuf = ProtobufSettings::default();
+    let mut proxy: Option<CollectionProxy> = None;
+    let mut certs = Vec::new();
+    let mut ca = String::new();
+    let mut openapi_source: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        match key {
+            "proto" if !value.is_empty() => protobuf.proto_paths.push(value.to_string()),
+            "proto-import" if !value.is_empty() => {
+                protobuf.import_dirs.push(value.to_string());
+            }
+            "proxy-mode" => {
+                let mode = match value.to_ascii_lowercase().as_str() {
+                    "manual" => ProxyMode::Manual,
+                    "system" => ProxyMode::System,
+                    _ => ProxyMode::Off,
+                };
+                proxy.get_or_insert_with(CollectionProxy::default).mode = mode;
+            }
+            "proxy-url" => {
+                proxy.get_or_insert_with(CollectionProxy::default).url = value.to_string();
+            }
+            "proxy-bypass" => {
+                proxy.get_or_insert_with(CollectionProxy::default).bypass = value.to_string();
+            }
+            "cert" => {
+                if let Some((host, rest)) = value.split_once('=') {
+                    let (path, passphrase) = match rest.split_once('|') {
+                        Some((path, passphrase)) => (path.trim(), passphrase.trim()),
+                        None => (rest.trim(), ""),
+                    };
+                    if !host.trim().is_empty() && !path.is_empty() {
+                        certs.push(ClientCert {
+                            host: host.trim().to_string(),
+                            cert_path: path.to_string(),
+                            passphrase: passphrase.to_string(),
+                        });
+                    }
+                }
+            }
+            "ca" => ca = value.to_string(),
+            "openapi" => openapi_source = Some(value.to_string()),
+            _ => {}
+        }
+    }
+    collection.protobuf = protobuf;
+    collection.proxy = proxy;
+    collection.client_certs = certs;
+    collection.custom_ca_path = ca;
+    if let Some(source) = openapi_source {
+        match &mut collection.openapi {
+            Some(sync) => sync.source = source,
+            None => {
+                collection.openapi = Some(domain::spec::OpenApiSync {
+                    source,
+                    ..domain::spec::OpenApiSync::default()
+                });
+            }
+        }
     }
 }
 
@@ -1083,6 +1310,7 @@ impl CollectionsView {
             ("set-tab-script", "Script", SettingsTab::Script),
             ("set-tab-tests", "Tests", SettingsTab::Tests),
             ("set-tab-docs", "Docs", SettingsTab::Docs),
+            ("set-tab-advanced", "Lanjutan", SettingsTab::Advanced),
         ] {
             tabs = tabs.child(
                 components::filter_chip(&theme, id, label, state.tab == tab).on_mouse_down(
@@ -1098,6 +1326,7 @@ impl CollectionsView {
                             SettingsTab::Script => ActiveField::SettingsPre,
                             SettingsTab::Tests => ActiveField::SettingsTests,
                             SettingsTab::Docs => ActiveField::SettingsDocs,
+                            SettingsTab::Advanced => ActiveField::SettingsPresets,
                         };
                         window.focus(&this.focus, cx);
                         cx.notify();
@@ -1178,6 +1407,131 @@ impl CollectionsView {
                     docs_panel = docs_panel.child(render_md_block(&theme, &block));
                 }
                 docs_panel
+            }
+            SettingsTab::Advanced => {
+                if state.folder.is_some() {
+                    panel.child(div().text_sm().text_color(theme.text_muted).child(
+                        "Presets/protobuf/proxy/certs/OpenAPI/App hanya di settings collection.",
+                    ))
+                } else {
+                    let collection_name = self
+                        .collections
+                        .get(state.collection)
+                        .map_or_default(|collection| collection.name.clone());
+                    let app_preview = html_to_text(&state.app_text);
+                    let check_name = collection_name.clone();
+                    let sync_name = collection_name.clone();
+                    let app_title = collection_name.clone();
+                    let app_html = state.app_text.clone();
+                    panel
+                        .child(self.settings_field(
+                            cx,
+                            "set-presets",
+                            "Presets request: nama | METHOD | url | Header: nilai; Header2: nilai",
+                            &state.presets_text.clone(),
+                            ActiveField::SettingsPresets,
+                            "Satu preset per baris; tombol Pakai preset membuat request darinya",
+                        ))
+                        .child(self.settings_field(
+                            cx,
+                            "set-advanced",
+                            "Protobuf/proxy/certs/OpenAPI (kunci=nilai per baris)",
+                            &state.advanced_text.clone(),
+                            ActiveField::SettingsAdvanced,
+                            "proto=path.proto, proto-import=dir, proxy-mode=off|manual|system, proxy-url=, proxy-bypass=, cert=host=path|pass, ca=path, openapi=url|file",
+                        ))
+                        .child(self.settings_field(
+                            cx,
+                            "set-app",
+                            "Collection App HTML/JS (beta)",
+                            &state.app_text.clone(),
+                            ActiveField::SettingsApp,
+                            "Preview teks di bawah; buka penuh di browser sistem (GPUI tanpa webview)",
+                        ))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.text_muted)
+                                .child(SharedString::from(if app_preview.trim().is_empty() {
+                                    "(preview app kosong)".to_string()
+                                } else {
+                                    app_preview.chars().take(600).collect::<String>()
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(
+                                    components::button(
+                                        &theme,
+                                        "set-use-preset",
+                                        ButtonVariant::Tonal,
+                                        Some(Icon::Plus),
+                                        "Pakai preset pertama",
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.use_first_preset(cx);
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    components::button(
+                                        &theme,
+                                        "set-open-app",
+                                        ButtonVariant::Outlined,
+                                        Some(Icon::Globe),
+                                        "Buka app di browser",
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CollectionsEvent::OpenCollectionApp(
+                                                app_title.clone(),
+                                                app_html.clone(),
+                                            ));
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    components::button(
+                                        &theme,
+                                        "set-openapi-check",
+                                        ButtonVariant::Outlined,
+                                        Some(Icon::Search),
+                                        "Cek update OpenAPI",
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CollectionsEvent::OpenApiCheck(
+                                                check_name.clone(),
+                                            ));
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    components::button(
+                                        &theme,
+                                        "set-openapi-sync",
+                                        ButtonVariant::Outlined,
+                                        Some(Icon::Refresh),
+                                        "Sinkron OpenAPI",
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CollectionsEvent::OpenApiSync(
+                                                sync_name.clone(),
+                                            ));
+                                        }),
+                                    ),
+                                ),
+                        )
+                }
             }
         };
         panel = panel.child(

@@ -22,6 +22,8 @@ use domain::models::{
 };
 use serde_json::{json, Map, Value};
 
+use domain::spec::{diff_endpoints, OpenApiSync, SpecDiff, SpecEndpoint};
+
 use crate::ImportedCollection;
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -491,11 +493,89 @@ pub fn import_openapi(text_input: &str) -> Result<ImportedCollection, String> {
     if collection.requests.is_empty() {
         return Err("tidak ada operasi di dokumen OpenAPI ini".to_string());
     }
+    // Snapshot endpoint untuk sinkronisasi berikutnya; sumber
+    // diisi pengguna/shell saat import dari URL/file.
+    collection.openapi = Some(OpenApiSync {
+        source: String::new(),
+        last_synced: String::new(),
+        endpoints: spec_endpoints(text_input).unwrap_or_default(),
+    });
     Ok(ImportedCollection {
         collection,
         environments: Vec::new(),
         format: crate::ImportFormat::OpenApi,
     })
+}
+
+/// Daftar endpoint dokumen `OpenAPI`/Swagger (API specs viewer
+/// + snapshot sinkronisasi), urut path lalu method.
+pub fn spec_endpoints(text_input: &str) -> Result<Vec<SpecEndpoint>, String> {
+    let root = parse_openapi_document(text_input)?;
+    if root.get("openapi").is_none() && root.get("swagger").is_none() {
+        return Err("bukan dokumen OpenAPI/Swagger (openapi/swagger tidak ada)".to_string());
+    }
+    let paths = root
+        .get("paths")
+        .and_then(Value::as_object)
+        .ok_or("dokumen OpenAPI tanpa paths")?;
+    let mut endpoints = Vec::new();
+    for (path, item) in paths {
+        let item = resolve(&root, item);
+        for operation_name in OPERATIONS {
+            let Some(operation) = item.get(operation_name) else {
+                continue;
+            };
+            endpoints.push(SpecEndpoint {
+                method: operation_name.to_ascii_uppercase(),
+                path: path.clone(),
+                summary: text(operation, "summary").to_string(),
+                operation_id: text(operation, "operationId").to_string(),
+            });
+        }
+    }
+    Ok(endpoints)
+}
+
+/// Judul + versi dokumen spec untuk viewer.
+pub fn spec_info(text_input: &str) -> Result<(String, String), String> {
+    let root = parse_openapi_document(text_input)?;
+    Ok((
+        root.pointer("/info/title")
+            .and_then(Value::as_str)
+            .unwrap_or("OpenAPI")
+            .to_string(),
+        root.pointer("/info/version")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    ))
+}
+
+/// Sinkronkan collection dengan dokumen spec terbaru: request/
+/// folder diganti hasil import, tetapi settings collection
+/// (auth/headers/vars/script/docs/presets/protobuf/proxy/certs/
+/// app) dipertahankan. Mengembalikan diff endpoint.
+pub fn sync_collection_from_openapi(
+    collection: &mut Collection,
+    text_input: &str,
+    source: &str,
+    synced_at: &str,
+) -> Result<SpecDiff, String> {
+    let endpoints = spec_endpoints(text_input)?;
+    let old = collection
+        .openapi
+        .as_ref()
+        .map_or_else(Vec::new, |sync| sync.endpoints.clone());
+    let diff = diff_endpoints(&old, &endpoints);
+    let imported = import_openapi(text_input)?.collection;
+    collection.requests = imported.requests;
+    collection.folders = imported.folders;
+    collection.openapi = Some(OpenApiSync {
+        source: source.to_string(),
+        last_synced: synced_at.to_string(),
+        endpoints,
+    });
+    Ok(diff)
 }
 
 /// Contoh response dari `responses` operasi: status + contoh
@@ -1017,5 +1097,36 @@ components:
         let back = import_openapi(&exported).expect("import ulang");
         assert_eq!(back.collection.requests.len(), 3);
         assert_eq!(back.collection.requests[0].name, "Daftar produk");
+    }
+    #[test]
+    fn spec_endpoints_dan_sync_diff() {
+        let endpoints = spec_endpoints(OPENAPI3).expect("endpoints");
+        assert_eq!(endpoints.len(), 3);
+        assert_eq!(endpoints[0].key(), "GET /produk");
+        let mut collection = import_openapi(OPENAPI3).expect("import").collection;
+        collection.docs = "catatan saya".to_string();
+        let updated = OPENAPI3.replace("Daftar produk", "Daftar produk v2");
+        let diff = sync_collection_from_openapi(
+            &mut collection,
+            &updated,
+            "https://a.b/openapi.yaml",
+            "2026-12-14 02:00:00",
+        )
+        .expect("sync");
+        assert_eq!(diff.changed.len(), 1);
+        assert!(diff.added.is_empty() && diff.removed.is_empty());
+        assert_eq!(collection.docs, "catatan saya");
+        let sync = collection.openapi.as_ref().expect("sync tersimpan");
+        assert_eq!(sync.source, "https://a.b/openapi.yaml");
+        assert_eq!(sync.endpoints.len(), 3);
+        // Sync kedua tanpa perubahan -> diff kosong.
+        let diff = sync_collection_from_openapi(
+            &mut collection,
+            &updated,
+            "https://a.b/openapi.yaml",
+            "2026-12-14 03:00:00",
+        )
+        .expect("sync kedua");
+        assert!(diff.is_empty(), "{diff:?}");
     }
 }

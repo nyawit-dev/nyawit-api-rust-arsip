@@ -1132,6 +1132,79 @@ fn is_inherit_auth(auth: &Auth) -> bool {
     matches!(auth, Auth::Inherit)
 }
 
+/// Preset nilai bawaan request baru di collection (batch 7):
+/// method/URL/header/body/auth awal yang dipakai saat membuat
+/// request dari preset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct RequestPreset {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<Method>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<Header>,
+    #[serde(default)]
+    pub auth: Auth,
+    #[serde(default)]
+    pub body: RequestBody,
+}
+
+impl RequestPreset {
+    /// Buat request baru dari preset ini.
+    pub fn to_request(&self) -> ApiRequest {
+        let mut request = ApiRequest::new(
+            if self.name.trim().is_empty() {
+                "Request preset".to_string()
+            } else {
+                self.name.clone()
+            },
+            self.method.unwrap_or(Method::Get),
+            self.url.clone(),
+        );
+        request.headers.clone_from(&self.headers);
+        request.auth.clone_from(&self.auth);
+        request.body.clone_from(&self.body);
+        request
+    }
+}
+
+/// Pengaturan protobuf collection (batch 7): path file .proto
+/// yang dikenal collection + folder import tambahan. Request
+/// gRPC tanpa `proto_path` memakai path pertama di sini.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ProtobufSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proto_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_dirs: Vec<String>,
+}
+
+impl ProtobufSettings {
+    pub fn is_empty(&self) -> bool {
+        self.proto_paths.is_empty() && self.import_dirs.is_empty()
+    }
+
+    pub fn first_proto(&self) -> Option<&str> {
+        self.proto_paths
+            .iter()
+            .map(|path| path.trim())
+            .find(|path| !path.is_empty())
+    }
+}
+
+/// Proxy khusus collection (batch 7); menimpa proxy global
+/// untuk request collection ini bila terisi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CollectionProxy {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bypass: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Collection {
     pub name: String,
@@ -1161,6 +1234,29 @@ pub struct Collection {
     pub folders: Vec<Folder>,
     #[serde(default)]
     pub requests: Vec<ApiRequest>,
+    /// Preset nilai bawaan request baru (batch 7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<RequestPreset>,
+    /// Path .proto collection untuk request gRPC (batch 7).
+    #[serde(default, skip_serializing_if = "ProtobufSettings::is_empty")]
+    pub protobuf: ProtobufSettings,
+    /// Proxy khusus collection; `None` = ikut global (batch 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<CollectionProxy>,
+    /// Sertifikat klien mTLS khusus collection (batch 7),
+    /// digabung di atas cert global (collection menang per host).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_certs: Vec<ClientCert>,
+    /// CA kustom khusus collection; kosong = ikut global.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_ca_path: String,
+    /// Collection App HTML/JS (beta): dirender sebagai teks/
+    /// preview + dibuka di browser sistem (GPUI tanpa webview).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_html: String,
+    /// Sumber sinkronisasi `OpenAPI` collection ini (batch 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openapi: Option<crate::model::spec::OpenApiSync>,
 }
 
 impl Collection {
@@ -1224,6 +1320,39 @@ impl Collection {
         out
     }
 
+    /// Settings efektif untuk request collection ini: proxy/
+    /// certs/CA khusus collection menimpa global (batch 7).
+    pub fn effective_settings(&self, global: &Settings) -> Settings {
+        let mut settings = global.clone();
+        if let Some(proxy) = &self.proxy {
+            settings.proxy_mode = proxy.mode;
+            settings.proxy_url.clone_from(&proxy.url);
+            settings.proxy_bypass.clone_from(&proxy.bypass);
+        }
+        for cert in &self.client_certs {
+            settings
+                .client_certs
+                .retain(|existing| !existing.host.eq_ignore_ascii_case(&cert.host));
+            settings.client_certs.push(cert.clone());
+        }
+        if !self.custom_ca_path.trim().is_empty() {
+            settings.custom_ca_path.clone_from(&self.custom_ca_path);
+        }
+        settings
+    }
+
+    /// Request baru dari preset bernama (atau preset pertama).
+    pub fn request_from_preset(&self, name: Option<&str>) -> Option<ApiRequest> {
+        let preset = match name {
+            Some(name) => self
+                .presets
+                .iter()
+                .find(|preset| preset.name.eq_ignore_ascii_case(name))?,
+            None => self.presets.first()?,
+        };
+        Some(preset.to_request())
+    }
+
     /// Semua tag unik di collection (urut abjad).
     pub fn all_tags(&self) -> Vec<String> {
         let mut tags: Vec<String> = Vec::new();
@@ -1249,6 +1378,33 @@ pub fn folder_parent(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(parent, _)| parent)
 }
 
+/// Scope environment (batch 7): `workspace` hanya di workspace
+/// pemiliknya, `global` tersedia di semua workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvScope {
+    #[default]
+    Workspace,
+    Global,
+}
+
+impl EnvScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            EnvScope::Workspace => "workspace",
+            EnvScope::Global => "global",
+        }
+    }
+
+    pub fn from_label(text: &str) -> EnvScope {
+        if text.trim().eq_ignore_ascii_case("global") {
+            EnvScope::Global
+        } else {
+            EnvScope::Workspace
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub name: String,
@@ -1257,6 +1413,13 @@ pub struct Environment {
     /// Nama variabel secret: nilainya dimask di UI/log.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_workspace_scope")]
+    pub scope: EnvScope,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // tanda tangan serde skip_serializing_if
+fn is_workspace_scope(scope: &EnvScope) -> bool {
+    *scope == EnvScope::Workspace
 }
 
 impl Environment {
@@ -1265,6 +1428,7 @@ impl Environment {
             name: name.into(),
             variables: BTreeMap::new(),
             secrets: Vec::new(),
+            scope: EnvScope::Workspace,
         }
     }
 }
@@ -1477,12 +1641,15 @@ pub struct Settings {
     /// tidak pernah memasang diam-diam).
     #[serde(default = "default_true")]
     pub check_updates_on_start: bool,
-    /// Endpoint AI `OpenAI`-compatible (placeholder preferences;
-    /// asisten AI batch 7).
+    /// Endpoint AI `OpenAI`-compatible (asisten AI batch 7).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ai_endpoint: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ai_model: String,
+    /// API key AI: hanya di settings.yaml lokal, dimask di
+    /// UI/log, tidak pernah ikut export.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_api_key: String,
     /// Toggle fitur beta (Preferences > Beta).
     #[serde(default = "default_true")]
     pub beta_mock_server: bool,
@@ -1510,6 +1677,25 @@ fn default_script_timeout() -> u64 {
 
 fn default_timeout() -> u64 {
     30
+}
+
+impl Settings {
+    /// Konfigurasi penyedia AI dari field settings.
+    pub fn ai_provider(&self) -> crate::model::ai::AiProvider {
+        crate::model::ai::AiProvider {
+            endpoint: self.ai_endpoint.clone(),
+            model: self.ai_model.clone(),
+            api_key: self.ai_api_key.clone(),
+        }
+    }
+
+    /// Salinan aman-export/log: API key AI dikosongkan.
+    #[must_use]
+    pub fn redacted(&self) -> Settings {
+        let mut settings = self.clone();
+        settings.ai_api_key.clear();
+        settings
+    }
 }
 
 impl Default for Settings {
@@ -1540,9 +1726,10 @@ impl Default for Settings {
             check_updates_on_start: true,
             ai_endpoint: String::new(),
             ai_model: String::new(),
+            ai_api_key: String::new(),
             beta_mock_server: true,
-            beta_ai_assistant: false,
-            beta_collection_apps: false,
+            beta_ai_assistant: true,
+            beta_collection_apps: true,
         }
     }
 }

@@ -41,6 +41,7 @@ use feature_collections::{CollectionsEvent, CollectionsView};
 use feature_cookies::{CookiesEvent, CookiesView};
 use feature_editor::{EditorEvent, EditorView};
 use feature_environments::{EnvironmentsEvent, EnvironmentsView};
+use feature_git::{GitCommand, GitEvent, GitView};
 use feature_grpc::{GrpcCallConfig, GrpcEvent, GrpcView};
 use feature_history::{HistoryEvent, HistoryView};
 use feature_mock::{MockEvent, MockView};
@@ -94,12 +95,17 @@ enum RunnerBridge {
 #[derive(Clone, Copy, PartialEq)]
 enum SidebarSection {
     All,
+    Home,
     Collections,
     Runner,
     Mock,
+    Git,
+    Specs,
+    Ai,
     Environments,
     Cookies,
     History,
+    Devtools,
 }
 
 /// Seksi Preferences (batch 6).
@@ -113,10 +119,11 @@ enum PrefSection {
     Ai,
     Beta,
     Cache,
+    About,
 }
 
 impl PrefSection {
-    fn all() -> [PrefSection; 8] {
+    fn all() -> [PrefSection; 9] {
         [
             PrefSection::General,
             PrefSection::Display,
@@ -126,6 +133,7 @@ impl PrefSection {
             PrefSection::Ai,
             PrefSection::Beta,
             PrefSection::Cache,
+            PrefSection::About,
         ]
     }
 
@@ -139,6 +147,7 @@ impl PrefSection {
             PrefSection::Ai => "AI",
             PrefSection::Beta => "Beta",
             PrefSection::Cache => "Cache",
+            PrefSection::About => "About/Golden",
         }
     }
 
@@ -161,6 +170,12 @@ enum SettingField {
     Keybindings,
     AiEndpoint,
     AiModel,
+    AiApiKey,
+    AiChat,
+    WorkspaceName,
+    WorkspaceDocs,
+    WorkspaceVars,
+    SpecSource,
     TerminalInput,
 }
 
@@ -195,6 +210,22 @@ struct Shell {
     collections: Entity<CollectionsView>,
     runner: Entity<RunnerView>,
     mock: Entity<MockView>,
+    git: Entity<GitView>,
+    registry: domain::WorkspaceRegistry,
+    ai_api_key_text: String,
+    ai_chat: Vec<domain::AiMessage>,
+    ai_input: String,
+    ai_status: String,
+    spec_source_text: String,
+    spec_lines: Vec<String>,
+    workspace_name_text: String,
+    workspace_docs_text: String,
+    workspace_vars_text: String,
+    app_logs: Vec<String>,
+    send_timings: Vec<String>,
+    frame_ms: Vec<f32>,
+    last_frame: std::time::Instant,
+    about_open: bool,
     mock_servers: BTreeMap<String, nyawit_core::MockServerHandle>,
     palette_open: bool,
     palette_query: String,
@@ -294,6 +325,16 @@ impl Shell {
             .and_then(|storage| storage.load_mocks().ok())
             .unwrap_or_default();
         let mock = cx.new(|cx| MockView::new(theme, stored_mocks, stored_collections.clone(), cx));
+        let registry = container
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.load_registry().ok())
+            .unwrap_or_default();
+        let git_dir = container.storage.as_ref().map_or_else(
+            || ".".to_string(),
+            |storage| storage.root().display().to_string(),
+        );
+        let git = cx.new(|cx| GitView::new(theme, git_dir, cx));
         let environments = cx.new(|cx| {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
@@ -343,6 +384,14 @@ impl Shell {
                 this.status_left = format!("collection {name} dihapus").into();
                 cx.notify();
             }
+            CollectionsEvent::OpenCollectionApp(title, html) => {
+                this.open_collection_app(title, html, cx);
+            }
+            CollectionsEvent::OpenApiCheck(name) => this.openapi_check(name, false, cx),
+            CollectionsEvent::OpenApiSync(name) => this.openapi_check(name, true, cx),
+        });
+        let sub_git = cx.subscribe(&git, |this, _, event, cx| match event {
+            GitEvent::Run { dir, command } => this.run_git(dir, command.clone(), cx),
         });
         let sub_runner = cx.subscribe(&runner, |this, _, event, cx| match event {
             RunnerEvent::Start(config) => this.start_runner(config, cx),
@@ -460,6 +509,26 @@ impl Shell {
             collections,
             runner,
             mock,
+            git,
+            registry,
+            ai_api_key_text: settings.ai_api_key.clone(),
+            ai_chat: Vec::new(),
+            ai_input: String::new(),
+            ai_status: String::new(),
+            spec_source_text: String::new(),
+            spec_lines: Vec::new(),
+            workspace_name_text: String::new(),
+            workspace_docs_text: String::new(),
+            workspace_vars_text: String::new(),
+            app_logs: vec![format!(
+                "{} aplikasi dibuka (workspace {})",
+                nyawit_core::now_timestamp(),
+                "aktif"
+            )],
+            send_timings: Vec::new(),
+            frame_ms: Vec::new(),
+            last_frame: std::time::Instant::now(),
+            about_open: false,
             mock_servers: BTreeMap::new(),
             palette_open: false,
             palette_query: String::new(),
@@ -505,6 +574,7 @@ impl Shell {
             status_right: "local-first".into(),
             _subscriptions: vec![
                 sub_collections,
+                sub_git,
                 sub_runner,
                 sub_mock,
                 sub_envs,
@@ -527,6 +597,7 @@ impl Shell {
             }
             shell.active_tab = restored_active.min(shell.tabs.len() - 1);
         }
+        shell.sync_workspace_texts();
         shell.apply_dotenv(cx);
         Shell::start_watcher_loop(cx);
         if !shell.settings.onboarding_done {
@@ -814,6 +885,15 @@ impl Shell {
                     if prepared.url.contains("://") {
                         config.url = prepared.url;
                     }
+                    if config.proto_path.trim().is_empty() {
+                        if let Some(proto) = self
+                            .collection_context
+                            .as_ref()
+                            .and_then(|collection| collection.protobuf.first_proto())
+                        {
+                            config.proto_path = proto.to_string();
+                        }
+                    }
                     self.grpc_call(index, &config, false, cx);
                 }
                 return;
@@ -823,9 +903,13 @@ impl Shell {
         // Jalur scripting: pre/post/tests script + assertion +
         // scope variabel lewat ScriptedRunner (core). Prompt
         // variable diambil dari field GUI Settings.
-        let settings = self.settings.clone();
-        let runner = self.container.scripted_runner.clone();
         let collection = self.collection_context.clone();
+        let settings = collection.as_ref().map_or_else(
+            || self.settings.clone(),
+            |c| c.effective_settings(&self.settings),
+        );
+        let workspace_vars = self.workspace_variables();
+        let runner = self.container.scripted_runner.clone();
         let env = self.active_environment();
         let request = request.clone();
         let prompt_values: BTreeMap<String, String> = settings
@@ -850,7 +934,13 @@ impl Shell {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut state = runner.initial_state(&settings, &env, collection.as_ref(), "");
+                    let mut state = runner.initial_state_with_workspace(
+                        &settings,
+                        &env,
+                        collection.as_ref(),
+                        "",
+                        &workspace_vars,
+                    );
                     let prompt: PromptFn = Rc::new(move |name| prompt_values.get(name).cloned());
                     runner.run_single(
                         &request,
@@ -864,6 +954,25 @@ impl Shell {
             let () = entity.update(cx, |this, cx| {
                 let passed = result.tests.iter().filter(|test| test.passed).count();
                 if let Some(response) = &result.response {
+                    this.send_timings.push(format!(
+                        "{} {} {} -> {} ({} ms, {} byte)",
+                        nyawit_core::now_timestamp(),
+                        result.request.method,
+                        result.request.name,
+                        response.status,
+                        response.duration_ms,
+                        response.size_bytes
+                    ));
+                    if this.send_timings.len() > 100 {
+                        this.send_timings.drain(..this.send_timings.len() - 100);
+                    }
+                    this.push_log(&format!(
+                        "kirim {} {} -> {} ({} ms)",
+                        result.request.method,
+                        result.request.name,
+                        response.status,
+                        response.duration_ms
+                    ));
                     this.status_left = format!(
                         "status {} · test {passed}/{}",
                         response.status,
@@ -1009,7 +1118,16 @@ impl Shell {
             None => migration::import_path(path_ref),
         };
         match result {
-            Ok(imported) => {
+            Ok(mut imported) => {
+                if imported.format == migration::ImportFormat::OpenApi {
+                    if let Some(sync) = &mut imported.collection.openapi {
+                        sync.source = path.to_string();
+                        sync.last_synced = nyawit_core::now_timestamp();
+                    }
+                    if let Some(storage) = &self.container.storage {
+                        let _ = storage.save_collection(&imported.collection);
+                    }
+                }
                 let count = imported.collection.requests.len();
                 let env_count = imported.environments.len();
                 self.refresh_collections(cx);
@@ -1216,12 +1334,588 @@ impl Shell {
     }
 
     fn notify_user(&mut self, message: &str) {
+        self.push_log(message);
         if self.settings.notifications_enabled {
             self.notifications.push(message.to_string());
             if self.notifications.len() > 50 {
                 self.notifications.drain(..self.notifications.len() - 50);
             }
         }
+    }
+
+    /// Catat log aplikasi (devtools console); API key AI selalu
+    /// diredaksi sebelum masuk.
+    fn push_log(&mut self, message: &str) {
+        let safe = domain::redact_secret(message, &self.settings.ai_api_key);
+        self.app_logs
+            .push(format!("{} {safe}", nyawit_core::now_timestamp()));
+        if self.app_logs.len() > 200 {
+            self.app_logs.drain(..self.app_logs.len() - 200);
+        }
+    }
+
+    fn sync_workspace_texts(&mut self) {
+        let workspace = self.registry.active_workspace().clone();
+        self.workspace_docs_text.clone_from(&workspace.docs);
+        self.workspace_vars_text = workspace
+            .variables
+            .iter()
+            .map(|var| {
+                format!(
+                    "{}{}={}",
+                    if var.secret { "!" } else { "" },
+                    var.name,
+                    var.value
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+
+    fn workspace_variables(&self) -> Vec<Variable> {
+        self.registry.active_workspace().variables.clone()
+    }
+
+    fn persist_registry(&mut self) {
+        if let Some(storage) = &self.container.storage {
+            if let Ok(registry) = storage.load_registry() {
+                // Pertahankan docs/variabel yang sedang diedit.
+                let mut merged = registry;
+                for workspace in &mut merged.workspaces {
+                    if let Some(local) = self.registry.get(&workspace.name) {
+                        workspace.docs.clone_from(&local.docs);
+                        workspace.variables.clone_from(&local.variables);
+                    }
+                }
+                merged.active.clone_from(&self.registry.active);
+                self.registry = merged;
+            }
+            let _ = storage.save_registry(&self.registry);
+        }
+    }
+
+    fn switch_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(storage) = self.container.storage.clone() else {
+            self.status_left = "storage tidak tersedia".into();
+            cx.notify();
+            return;
+        };
+        match self.registry.switch(name) {
+            Ok(active) => {
+                let _ = storage.save_registry(&self.registry);
+                match storage.workspace_storage(&active) {
+                    Ok((registry, ws_storage)) => {
+                        self.registry = registry;
+                        self.container = AppContainer::with_storage(Some(ws_storage.clone()));
+                        self.session = ws_storage.load_session().unwrap_or_default();
+                        self.watcher = nyawit_core::DataWatcher::new(
+                            &ws_storage.collections_dir(),
+                            &ws_storage.dotenv_path(),
+                        )
+                        .ok();
+                        self.collection_context = None;
+                        self.collection_auth = Auth::None;
+                        self.sync_workspace_texts();
+                        self.refresh_collections(cx);
+                        self.refresh_environments(cx);
+                        self.refresh_history(cx);
+                        self.refresh_cookies(cx);
+                        let mocks = ws_storage.load_mocks().unwrap_or_default();
+                        let view = self.mock.clone();
+                        view.update(cx, |view, cx| view.set_mocks(mocks, cx));
+                        self.push_log(&format!("pindah workspace ke {active}"));
+                        self.status_left = format!("workspace aktif: {active}").into();
+                    }
+                    Err(error) => {
+                        self.status_left = format!("pindah workspace gagal: {error}").into();
+                    }
+                }
+            }
+            Err(error) => self.status_left = error.into(),
+        }
+        cx.notify();
+    }
+
+    fn create_workspace(&mut self, cx: &mut Context<Self>) {
+        let name = self.workspace_name_text.trim().to_string();
+        match self.registry.create(&name) {
+            Ok(created) => {
+                self.persist_registry();
+                if let Some(storage) = &self.container.storage {
+                    let _ = storage.workspace_storage(&created);
+                }
+                self.workspace_name_text.clear();
+                self.push_log(&format!("workspace {created} dibuat"));
+                self.status_left = format!("workspace {created} dibuat").into();
+            }
+            Err(error) => self.status_left = error.into(),
+        }
+        cx.notify();
+    }
+
+    fn save_workspace_overview(&mut self, cx: &mut Context<Self>) {
+        let docs = self.workspace_docs_text.clone();
+        let variables: Vec<Variable> = self
+            .workspace_vars_text
+            .lines()
+            .filter_map(|line| {
+                let (key, value) = line.trim().split_once('=')?;
+                let (secret, key) = match key.trim().strip_prefix('!') {
+                    Some(stripped) => (true, stripped.trim()),
+                    None => (false, key.trim()),
+                };
+                if key.is_empty() {
+                    None
+                } else {
+                    Some(Variable {
+                        name: key.to_string(),
+                        value: value.trim().to_string(),
+                        secret,
+                        enabled: true,
+                    })
+                }
+            })
+            .collect();
+        let active = self.registry.active.clone();
+        if let Some(workspace) = self.registry.get_mut(&active) {
+            workspace.docs = docs;
+            workspace.variables = variables;
+        }
+        self.persist_registry();
+        self.status_left = format!("overview workspace {active} tersimpan").into();
+        cx.notify();
+    }
+
+    fn move_collection_workspace(
+        &mut self,
+        collection: &str,
+        target: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(storage) = self.container.storage.clone() else {
+            return;
+        };
+        let from = self.registry.active.clone();
+        let result = (|| -> Result<String, String> {
+            let (_, target_storage) = storage
+                .workspace_storage(target)
+                .map_err(|e| e.to_string())?;
+            let moved = storage
+                .move_collection_to(collection, &target_storage)
+                .map_err(|e| e.to_string())?;
+            self.registry.move_collection(&moved.name, &from, target)?;
+            storage
+                .save_registry(&self.registry)
+                .map_err(|e| e.to_string())?;
+            Ok(moved.name)
+        })();
+        match result {
+            Ok(name) => {
+                self.push_log(&format!("collection {name} pindah {from} -> {target}"));
+                self.status_left = format!("collection {name} pindah ke {target}").into();
+                self.refresh_collections(cx);
+            }
+            Err(error) => self.status_left = format!("pindah collection gagal: {error}").into(),
+        }
+        cx.notify();
+    }
+
+    /// Jalankan perintah Git Studio di thread latar.
+    fn run_git(&mut self, dir: &str, command: GitCommand, cx: &mut Context<Self>) {
+        let dir = if dir.trim().is_empty() {
+            self.container
+                .storage
+                .as_ref()
+                .map_or_else(|| ".".to_string(), |s| s.root().display().to_string())
+        } else {
+            dir.trim().to_string()
+        };
+        self.push_log(&format!("git {command:?} di {dir}"));
+        self.status_left = "git berjalan...".into();
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let repo = nyawit_core::GitRepo::new(&dir);
+                    let output = match &command {
+                        GitCommand::Refresh => repo.status().map(|status| status.summary()),
+                        GitCommand::Init => repo.init(),
+                        GitCommand::StageAll => repo.stage(&[]).map(|_| "semua ter-stage".into()),
+                        GitCommand::Stage(path) => repo
+                            .stage(std::slice::from_ref(path))
+                            .map(|_| format!("{path} ter-stage")),
+                        GitCommand::UnstageAll => repo.unstage(&[]).map(|_| "semua unstage".into()),
+                        GitCommand::Commit(message) => repo.commit(message),
+                        GitCommand::SwitchBranch(name) => repo.switch_branch(name),
+                        GitCommand::CreateBranch(name) => repo.create_branch(name),
+                        GitCommand::Pull => repo.pull(),
+                        GitCommand::Push => repo.push(),
+                        GitCommand::Stash => repo.stash(""),
+                        GitCommand::StashPop => repo.stash_pop(),
+                        GitCommand::StashList => repo.stash_list(),
+                        GitCommand::Log => repo.log(30).map(|commits| {
+                            commits
+                                .iter()
+                                .map(domain::GitCommit::label)
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        }),
+                        GitCommand::Diff(path, staged) => {
+                            repo.diff(path.as_deref(), *staged).map(|diff| {
+                                if diff.trim().is_empty() {
+                                    "(tidak ada diff)".to_string()
+                                } else {
+                                    diff
+                                }
+                            })
+                        }
+                        GitCommand::Clone(url) => {
+                            nyawit_core::GitRepo::clone(url, std::path::Path::new(&dir))
+                        }
+                    };
+                    let status = repo.status().ok();
+                    let branches = repo.branches().unwrap_or_default();
+                    (output, status, branches)
+                })
+                .await;
+            let () = entity.update(cx, |this, cx| {
+                let (output, status, branches) = result;
+                let text = match &output {
+                    Ok(text) if text.trim().is_empty() => "(selesai)".to_string(),
+                    Ok(text) => text.clone(),
+                    Err(error) => format!("git gagal: {error}"),
+                };
+                this.push_log(text.lines().next().unwrap_or_default());
+                this.status_left = text.lines().next().unwrap_or_default().to_string().into();
+                let view = this.git.clone();
+                view.update(cx, |view, cx| view.set_result(status, branches, &text, cx));
+                this.refresh_collections(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_collection_app(&mut self, title: &str, html: &str, cx: &mut Context<Self>) {
+        if html.trim().is_empty() {
+            self.status_left = "Collection App kosong; isi HTML di settings Lanjutan".into();
+        } else {
+            match nyawit_core::open_html_in_browser(html, title) {
+                Ok(path) => {
+                    self.push_log(&format!(
+                        "Collection App {title} dibuka di browser ({path})"
+                    ));
+                    self.status_left = format!("app {title} dibuka di browser sistem").into();
+                }
+                Err(error) => self.status_left = error.into(),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Cek/sinkron `OpenAPI` collection (fetch URL/file di latar).
+    fn openapi_check(&mut self, name: &str, sync: bool, cx: &mut Context<Self>) {
+        let name = name.to_string();
+        let Some(storage) = self.container.storage.clone() else {
+            return;
+        };
+        let collection = storage
+            .load_collections()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|collection| collection.name == name);
+        let Some(mut collection) = collection else {
+            self.status_left = format!("collection {name} tidak ditemukan").into();
+            cx.notify();
+            return;
+        };
+        let source = collection
+            .openapi
+            .as_ref()
+            .map_or_else(String::new, |sync| sync.source.clone());
+        if source.trim().is_empty() {
+            self.status_left =
+                "sumber OpenAPI kosong; isi openapi=<url|file> di settings Lanjutan".into();
+            self.sidebar_section = SidebarSection::Specs;
+            cx.notify();
+            return;
+        }
+        self.status_left = format!("memeriksa spec {source}...").into();
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = if source.starts_with("http://") || source.starts_with("https://") {
+                        nyawit_core::fetch_text_blocking(&source)?
+                    } else {
+                        std::fs::read_to_string(&source)
+                            .map_err(|e| format!("baca spec {source}: {e}"))?
+                    };
+                    if sync {
+                        let diff = migration::sync_collection_from_openapi(
+                            &mut collection,
+                            &text,
+                            &source,
+                            &nyawit_core::now_timestamp(),
+                        )?;
+                        storage
+                            .save_collection(&collection)
+                            .map_err(|e| e.to_string())?;
+                        Ok::<Vec<String>, String>(diff.lines())
+                    } else {
+                        let endpoints = migration::spec_endpoints(&text)?;
+                        let old = collection
+                            .openapi
+                            .as_ref()
+                            .map_or_else(Vec::new, |sync| sync.endpoints.clone());
+                        let mut lines = domain::diff_endpoints(&old, &endpoints).lines();
+                        lines.push("Endpoint spec saat ini:".to_string());
+                        lines.extend(endpoints.iter().map(domain::SpecEndpoint::label));
+                        Ok(lines)
+                    }
+                })
+                .await;
+            let () = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(lines) => {
+                        this.spec_lines = lines;
+                        this.sidebar_section = SidebarSection::Specs;
+                        this.status_left =
+                            this.spec_lines.first().cloned().unwrap_or_default().into();
+                        this.push_log(&format!(
+                            "OpenAPI {} {name}: {}",
+                            if sync { "sync" } else { "check" },
+                            this.spec_lines.first().cloned().unwrap_or_default()
+                        ));
+                        this.refresh_collections(cx);
+                    }
+                    Err(error) => {
+                        this.spec_lines = vec![format!("gagal: {error}")];
+                        this.status_left = format!("OpenAPI gagal: {error}").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Viewer spec mandiri dari field sumber (file/URL).
+    fn view_spec_source(&mut self, cx: &mut Context<Self>) {
+        let source = self.spec_source_text.trim().to_string();
+        if source.is_empty() {
+            self.status_left = "isi path/URL spec dulu".into();
+            cx.notify();
+            return;
+        }
+        self.status_left = format!("memuat spec {source}...").into();
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = if source.starts_with("http://") || source.starts_with("https://") {
+                        nyawit_core::fetch_text_blocking(&source)?
+                    } else {
+                        std::fs::read_to_string(&source)
+                            .map_err(|e| format!("baca spec {source}: {e}"))?
+                    };
+                    let (title, version) = migration::spec_info(&text)?;
+                    let endpoints = migration::spec_endpoints(&text)?;
+                    let mut lines =
+                        vec![format!("{title} {version} — {} endpoint", endpoints.len())];
+                    lines.extend(endpoints.iter().map(domain::SpecEndpoint::label));
+                    Ok::<Vec<String>, String>(lines)
+                })
+                .await;
+            let () = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(lines) => {
+                        this.status_left = lines.first().cloned().unwrap_or_default().into();
+                        this.spec_lines = lines;
+                    }
+                    Err(error) => {
+                        this.spec_lines = vec![format!("gagal: {error}")];
+                        this.status_left = format!("spec gagal: {error}").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ai_provider(&self) -> domain::AiProvider {
+        domain::AiProvider {
+            endpoint: self.ai_endpoint_text.trim().to_string(),
+            model: self.ai_model_text.trim().to_string(),
+            api_key: self.ai_api_key_text.trim().to_string(),
+        }
+    }
+
+    fn ai_test(&mut self, cx: &mut Context<Self>) {
+        self.apply_settings_texts();
+        let provider = self.ai_provider();
+        self.ai_status = "menguji koneksi AI...".to_string();
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { nyawit_core::test_connection_blocking(&provider) })
+                .await;
+            let () = entity.update(cx, |this, cx| {
+                this.ai_status = match result {
+                    Ok(count) => format!(
+                        "koneksi AI ok ({} model dilaporkan, key {})",
+                        count,
+                        domain::mask_secret(&this.settings.ai_api_key)
+                    ),
+                    Err(error) => format!("tes AI gagal: {error}"),
+                };
+                this.push_log(&this.ai_status.clone());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Chat/generate/inline-assist AI di thread latar.
+    /// `kind`: chat | generate | explain | fix.
+    #[allow(clippy::too_many_lines)]
+    fn ai_send(&mut self, kind: &str, cx: &mut Context<Self>) {
+        self.apply_settings_texts();
+        let provider = self.ai_provider();
+        if !provider.is_configured() {
+            self.ai_status = "isi endpoint + model AI di Preferences > AI dulu".to_string();
+            self.settings_open = true;
+            self.pref_section = PrefSection::Ai;
+            cx.notify();
+            return;
+        }
+        let input = self.ai_input.trim().to_string();
+        let active_request = self
+            .tabs
+            .get(self.active_tab)
+            .map(|tab| tab.editor.read(cx).build_request());
+        let script = active_request.as_ref().map_or_else(String::new, |request| {
+            if !request.tests_script.trim().is_empty() {
+                request.tests_script.clone()
+            } else if !request.post_response_script.trim().is_empty() {
+                request.post_response_script.clone()
+            } else {
+                request.pre_request_script.clone()
+            }
+        });
+        let messages = match kind {
+            "generate" => {
+                if input.is_empty() {
+                    self.ai_status = "tulis prompt generate script dulu".to_string();
+                    cx.notify();
+                    return;
+                }
+                self.ai_chat
+                    .push(domain::AiMessage::user(format!("Generate script: {input}")));
+                let context = active_request.as_ref().map_or_else(String::new, |request| {
+                    format!("{} {} {}", request.method, request.url, request.name)
+                });
+                domain::generate_script_messages(&input, &context)
+            }
+            "explain" => {
+                if script.trim().is_empty() {
+                    self.ai_status = "script tab aktif kosong".to_string();
+                    cx.notify();
+                    return;
+                }
+                self.ai_chat
+                    .push(domain::AiMessage::user("Jelaskan script tab aktif"));
+                domain::explain_script_messages(&script)
+            }
+            "fix" => {
+                if script.trim().is_empty() {
+                    self.ai_status = "script tab aktif kosong".to_string();
+                    cx.notify();
+                    return;
+                }
+                self.ai_chat
+                    .push(domain::AiMessage::user("Perbaiki script tab aktif"));
+                domain::fix_script_messages(
+                    &script,
+                    if input.is_empty() {
+                        "perbaiki agar jalan"
+                    } else {
+                        &input
+                    },
+                )
+            }
+            _ => {
+                if input.is_empty() {
+                    return;
+                }
+                let history = self.ai_chat.clone();
+                self.ai_chat.push(domain::AiMessage::user(input.clone()));
+                domain::chat_messages(&history, &input)
+            }
+        };
+        self.ai_input.clear();
+        self.ai_status = "AI berpikir...".to_string();
+        self.push_log(&format!(
+            "AI {kind} ke {} model {}",
+            provider.endpoint, provider.model
+        ));
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { nyawit_core::chat_completion_blocking(&provider, &messages) })
+                .await;
+            let () = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(reply) => {
+                        this.ai_chat.push(domain::AiMessage::assistant(reply));
+                        this.ai_status = "selesai".to_string();
+                    }
+                    Err(error) => {
+                        this.ai_status = format!("AI gagal: {error}");
+                        this.push_log(&this.ai_status.clone());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Terapkan blok kode balasan AI terakhir ke script
+    /// post-response tab aktif (generate/fix).
+    fn ai_apply_code(&mut self, cx: &mut Context<Self>) {
+        let Some(reply) = self
+            .ai_chat
+            .iter()
+            .rev()
+            .find(|message| message.role == domain::AiRole::Assistant)
+            .map(|message| message.content.clone())
+        else {
+            self.ai_status = "belum ada balasan AI".to_string();
+            cx.notify();
+            return;
+        };
+        let code = domain::extract_code_block(&reply);
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            let editor = tab.editor.clone();
+            let mut request = editor.read(cx).build_request();
+            request.post_response_script = code;
+            editor.update(cx, |editor, cx| editor.load_request(&request, cx));
+            self.ai_status = "kode AI diterapkan ke post-response script tab aktif".to_string();
+            self.push_log("kode AI diterapkan ke script tab aktif");
+        }
+        cx.notify();
     }
 
     /// Cek rilis GitHub di thread latar (notifikasi saja,
@@ -1747,6 +2441,30 @@ impl Shell {
             AppAction::ExportOpenCollection => {
                 self.export_current_collection(migration::ExportFormat::OpenCollection, cx);
             }
+            AppAction::WorkspaceHome => {
+                self.sidebar_section = SidebarSection::Home;
+                cx.notify();
+            }
+            AppAction::GitStudio => {
+                self.sidebar_section = SidebarSection::Git;
+                cx.notify();
+            }
+            AppAction::ApiSpecs => {
+                self.sidebar_section = SidebarSection::Specs;
+                cx.notify();
+            }
+            AppAction::AiAssistant => {
+                self.sidebar_section = SidebarSection::Ai;
+                cx.notify();
+            }
+            AppAction::Devtools => {
+                self.sidebar_section = SidebarSection::Devtools;
+                cx.notify();
+            }
+            AppAction::About => {
+                self.about_open = !self.about_open;
+                cx.notify();
+            }
             AppAction::Quit => cx.quit(),
         }
     }
@@ -1942,7 +2660,8 @@ impl Shell {
         self.runner_stop.store(false, Ordering::Relaxed);
         let stop = self.runner_stop.clone();
         let runner = self.container.scripted_runner.clone();
-        let settings = self.settings.clone();
+        let settings = collection.effective_settings(&self.settings);
+        let workspace_vars = self.workspace_variables();
         let env = self.active_environment();
         let config = config.clone();
         let prompt_values: BTreeMap<String, String> = settings
@@ -1962,7 +2681,13 @@ impl Shell {
         let (sender, receiver) = std::sync::mpsc::channel::<RunnerBridge>();
         let started = std::time::Instant::now();
         std::thread::spawn(move || {
-            let mut state = runner.initial_state(&settings, &env, Some(&collection), "");
+            let mut state = runner.initial_state_with_workspace(
+                &settings,
+                &env,
+                Some(&collection),
+                "",
+                &workspace_vars,
+            );
             let prompt: PromptFn = Rc::new(move |name| prompt_values.get(name).cloned());
             let report = runner.run_plan(
                 &collection,
@@ -2148,6 +2873,12 @@ impl Shell {
             SettingField::Keybindings => &mut self.keybindings_text,
             SettingField::AiEndpoint => &mut self.ai_endpoint_text,
             SettingField::AiModel => &mut self.ai_model_text,
+            SettingField::AiApiKey => &mut self.ai_api_key_text,
+            SettingField::AiChat => &mut self.ai_input,
+            SettingField::WorkspaceName => &mut self.workspace_name_text,
+            SettingField::WorkspaceDocs => &mut self.workspace_docs_text,
+            SettingField::WorkspaceVars => &mut self.workspace_vars_text,
+            SettingField::SpecSource => &mut self.spec_source_text,
             SettingField::TerminalInput => &mut self.terminal_input,
         }
     }
@@ -2168,12 +2899,20 @@ impl Shell {
             "enter" => {
                 if field == SettingField::TerminalInput {
                     self.run_terminal(cx);
+                } else if field == SettingField::AiChat {
+                    self.ai_send("chat", cx);
+                } else if field == SettingField::WorkspaceName {
+                    self.create_workspace(cx);
+                } else if field == SettingField::SpecSource {
+                    self.view_spec_source(cx);
                 } else if matches!(
                     field,
                     SettingField::ClientCerts
                         | SettingField::GlobalVars
                         | SettingField::PromptVars
                         | SettingField::Keybindings
+                        | SettingField::WorkspaceDocs
+                        | SettingField::WorkspaceVars
                 ) {
                     self.setting_text_mut(field).push('\n');
                 } else {
@@ -2240,6 +2979,7 @@ impl Shell {
         self.settings.prompt_variables = parse_variables(&self.prompt_vars_text);
         self.settings.ai_endpoint = self.ai_endpoint_text.trim().to_string();
         self.settings.ai_model = self.ai_model_text.trim().to_string();
+        self.settings.ai_api_key = self.ai_api_key_text.trim().to_string();
         match parse_keybindings_text(&self.keybindings_text) {
             Ok(bindings) => {
                 // Simpan hanya yang beda dari bawaan.
@@ -2277,6 +3017,7 @@ impl Shell {
             .update(cx, |view, cx| view.set_theme(theme, cx));
         self.runner.update(cx, |view, cx| view.set_theme(theme, cx));
         self.mock.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.git.update(cx, |view, cx| view.set_theme(theme, cx));
         self.environments
             .update(cx, |view, cx| view.set_theme(theme, cx));
         self.history
@@ -2734,6 +3475,573 @@ impl Shell {
         .detach();
     }
 
+    #[allow(clippy::too_many_lines)]
+    fn render_home(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let workspace = self.registry.active_workspace().clone();
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let envs = self
+            .container
+            .manage_environments
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Layers,
+                &format!("Workspace: {}", workspace.name),
+            ))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(format!(
+                        "{} collection · {} environment (workspace+global) · folder {}",
+                        collections.len(),
+                        envs.len(),
+                        if workspace.dir.is_empty() {
+                            "data akar".to_string()
+                        } else {
+                            workspace.dir.clone()
+                        }
+                    ))),
+            );
+        for block in domain::response_tools::markdown_blocks(&workspace.docs) {
+            panel = panel.child(feature_collections::render_md_block(&theme, &block));
+        }
+        panel = panel
+            .child(self.setting_field(
+                cx,
+                "workspace-docs",
+                "Overview workspace (Markdown)",
+                &self.workspace_docs_text.clone(),
+                SettingField::WorkspaceDocs,
+            ))
+            .child(self.setting_field(
+                cx,
+                "workspace-vars",
+                "Variabel workspace (kunci=nilai, !kunci = secret)",
+                &self.workspace_vars_text.clone(),
+                SettingField::WorkspaceVars,
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "workspace-save-overview",
+                    ButtonVariant::Filled,
+                    Some(Icon::Save),
+                    "Simpan overview + variabel",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.save_workspace_overview(cx)),
+                ),
+            )
+            .child(components::section_title(
+                &theme,
+                Icon::Folder,
+                "Collection di workspace ini (pindah ke workspace lain)",
+            ));
+        for (index, collection) in collections.iter().enumerate() {
+            let mut row = div().flex().flex_wrap().items_center().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(format!(
+                        "{} ({} request)",
+                        collection.name,
+                        collection.requests.len()
+                    ))),
+            );
+            for (target_index, target) in self.registry.workspaces.iter().enumerate() {
+                if target.name == workspace.name {
+                    continue;
+                }
+                let collection_name = collection.name.clone();
+                let target_name = target.name.clone();
+                row = row.child(
+                    components::button(
+                        &theme,
+                        format!("move-{index}-{target_index}"),
+                        ButtonVariant::Text,
+                        Some(Icon::Export),
+                        format!("→ {}", target.name),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.move_collection_workspace(&collection_name, &target_name, cx);
+                        }),
+                    ),
+                );
+            }
+            panel = panel.child(row);
+        }
+        panel
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_specs(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Globe,
+                "API specs (OpenAPI)",
+            ))
+            .child(self.setting_field(
+                cx,
+                "spec-source",
+                "Lihat spec dari file/URL (Enter)",
+                &self.spec_source_text.clone(),
+                SettingField::SpecSource,
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "spec-view",
+                    ButtonVariant::Outlined,
+                    Some(Icon::Search),
+                    "Lihat endpoint spec",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.view_spec_source(cx)),
+                ),
+            );
+        for (index, collection) in collections.iter().enumerate() {
+            let sync = collection.openapi.clone().unwrap_or_default();
+            let name = collection.name.clone();
+            let check_name = name.clone();
+            let sync_name = name.clone();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text)
+                            .child(SharedString::from(format!(
+                                "{} — sumber: {} · {} endpoint tersimpan{}",
+                                collection.name,
+                                if sync.source.is_empty() {
+                                    "(belum ada; isi openapi= di settings Lanjutan)"
+                                } else {
+                                    &sync.source
+                                },
+                                sync.endpoints.len(),
+                                if sync.last_synced.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" · sync {}", sync.last_synced)
+                                }
+                            ))),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            format!("spec-check-{index}"),
+                            ButtonVariant::Text,
+                            Some(Icon::Search),
+                            "Cek update",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.openapi_check(&check_name, false, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            format!("spec-sync-{index}"),
+                            ButtonVariant::Text,
+                            Some(Icon::Refresh),
+                            "Sinkron",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.openapi_check(&sync_name, true, cx);
+                            }),
+                        ),
+                    ),
+            );
+            for endpoint in sync.endpoints.iter().take(20) {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(format!("  {}", endpoint.label()))),
+                );
+            }
+        }
+        if !self.spec_lines.is_empty() {
+            panel = panel.child(components::section_title(
+                &theme,
+                Icon::Code,
+                "Hasil cek / viewer spec",
+            ));
+            for line in self.spec_lines.iter().take(60) {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(SharedString::from(line.clone())),
+                );
+            }
+        }
+        panel
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_ai(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Bolt,
+                "Asisten AI (beta)",
+            ))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(format!(
+                        "Penyedia: {} · model {} · key {} (Preferences > AI untuk mengubah)",
+                        if self.ai_endpoint_text.trim().is_empty() {
+                            "(endpoint kosong)"
+                        } else {
+                            self.ai_endpoint_text.trim()
+                        },
+                        if self.ai_model_text.trim().is_empty() {
+                            "(model kosong)"
+                        } else {
+                            self.ai_model_text.trim()
+                        },
+                        domain::mask_secret(&self.ai_api_key_text)
+                    ))),
+            );
+        for message in self.ai_chat.iter().rev().take(12).rev() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(if message.role == domain::AiRole::User {
+                        theme.primary
+                    } else {
+                        theme.text
+                    })
+                    .child(SharedString::from(format!(
+                        "{}: {}",
+                        if message.role == domain::AiRole::User {
+                            "Kamu"
+                        } else {
+                            "AI"
+                        },
+                        message.content
+                    ))),
+            );
+        }
+        panel = panel
+            .child(self.setting_field(
+                cx,
+                "ai-chat-input",
+                "Tanya AI / prompt generate script (Enter = chat)",
+                &self.ai_input.clone(),
+                SettingField::AiChat,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-chat-send",
+                            ButtonVariant::Filled,
+                            Some(Icon::Send),
+                            "Chat",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_send("chat", cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-generate",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Code),
+                            "Generate script",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_send("generate", cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-explain",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Search),
+                            "Jelaskan script tab",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_send("explain", cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-fix",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Check),
+                            "Perbaiki script tab",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_send("fix", cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-apply",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Save),
+                            "Terapkan kode ke script",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_apply_code(cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "ai-test-2",
+                            ButtonVariant::Text,
+                            Some(Icon::Plug),
+                            "Tes koneksi",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.ai_test(cx)),
+                        ),
+                    ),
+            );
+        if !self.ai_status.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(self.ai_status.clone())),
+            );
+        }
+        panel
+    }
+
+    fn render_devtools(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let frame_summary = if self.frame_ms.is_empty() {
+            "frame: belum terukur".to_string()
+        } else {
+            let mut sorted = self.frame_ms.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let median = sorted[sorted.len() / 2];
+            let max = sorted.last().copied().unwrap_or_default();
+            format!(
+                "frame render terakhir: median {median:.1} ms · maks {max:.1} ms ({} sampel)",
+                sorted.len()
+            )
+        };
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::section_title(
+                &theme,
+                Icon::Terminal,
+                "Devtools: console + performa",
+            ))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(frame_summary)),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(format!(
+                        "Monitor: {}",
+                        self.monitor_text
+                    ))),
+            )
+            .child(components::section_title(
+                &theme,
+                Icon::Clock,
+                "Waktu kirim request",
+            ));
+        if self.send_timings.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("(belum ada request terkirim sesi ini)"),
+            );
+        }
+        for line in self.send_timings.iter().rev().take(15) {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(line.clone())),
+            );
+        }
+        panel = panel
+            .child(components::section_title(
+                &theme,
+                Icon::Code,
+                "Console log aplikasi",
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "devtools-clear-log",
+                    ButtonVariant::Text,
+                    Some(Icon::Trash),
+                    "Bersihkan log",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_logs.clear();
+                        cx.notify();
+                    }),
+                ),
+            );
+        for line in self.app_logs.iter().rev().take(30).rev() {
+            panel = panel.child(
+                div()
+                    .font_family(theme.tokens().label_font())
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(line.clone())),
+            );
+        }
+        panel
+    }
+
+    fn render_about(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::section_title(
+                &theme,
+                Icon::Star,
+                "Tentang Nyawit API (Golden/support)",
+            ))
+            .child(div().text_sm().text_color(theme.text).child(SharedString::from(
+                format!(
+                    "Nyawit API v{} — penguji API local-first (Rust + GPUI), lisensi MIT.\n\
+                     Repositori: https://github.com/nyawit-dev/nyawit-api-rust\n\
+                     Edisi Golden aplikasi asli adalah dukungan berbayar; di sini semua fitur \
+                     (termasuk Git Studio, AI, mock, Collection Apps) terbuka tanpa kunci lisensi. \
+                     Dukungan terbaik: laporkan bug, kirim PR, atau traktir kopi pengembang Nyawit Dev.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            )))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        components::button(
+                            &theme,
+                            "about-updates",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Refresh),
+                            "Cek pembaruan",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.check_updates(cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "about-changelog",
+                            ButtonVariant::Text,
+                            Some(Icon::History),
+                            "Changelog",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.changelog_open = !this.changelog_open;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "about-close",
+                            ButtonVariant::Text,
+                            Some(Icon::Close),
+                            "Tutup",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.about_open = false;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+    }
+
     /// Navigation rail M3 (kiri) + drawer (seksi terpilih).
     /// Rail "Semua" menampilkan seluruh seksi seperti sebelumnya.
     #[allow(clippy::too_many_lines)]
@@ -2770,6 +4078,7 @@ impl Shell {
         );
         for (id, icon_kind, label, candidate) in [
             ("rail-all", Icon::Layers, "Semua", SidebarSection::All),
+            ("rail-home", Icon::Star, "Home", SidebarSection::Home),
             (
                 "rail-collections",
                 Icon::Folder,
@@ -2778,6 +4087,9 @@ impl Shell {
             ),
             ("rail-runner", Icon::Play, "Runner", SidebarSection::Runner),
             ("rail-mock", Icon::Plug, "Mock", SidebarSection::Mock),
+            ("rail-git", Icon::Code, "Git", SidebarSection::Git),
+            ("rail-specs", Icon::Globe, "Specs", SidebarSection::Specs),
+            ("rail-ai", Icon::Bolt, "AI", SidebarSection::Ai),
             (
                 "rail-environments",
                 Icon::Globe,
@@ -2795,6 +4107,12 @@ impl Shell {
                 Icon::History,
                 "Riwayat",
                 SidebarSection::History,
+            ),
+            (
+                "rail-devtools",
+                Icon::Terminal,
+                "Dev",
+                SidebarSection::Devtools,
             ),
         ] {
             rail = rail.child(
@@ -2862,6 +4180,65 @@ impl Shell {
             theme.tokens().border_width.max(1.),
             theme.outline_variant,
         );
+        // Switcher multi-workspace + buat workspace baru.
+        {
+            let mut switcher = div().flex().flex_col().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Workspace"),
+            );
+            let mut chips = div().flex().flex_wrap().gap_1();
+            for (index, workspace) in self.registry.workspaces.iter().enumerate() {
+                let name = workspace.name.clone();
+                chips = chips.child(
+                    components::filter_chip(
+                        &theme,
+                        format!("workspace-{index}"),
+                        workspace.name.clone(),
+                        workspace.name == self.registry.active,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.switch_workspace(&name, cx);
+                        }),
+                    ),
+                );
+            }
+            switcher = switcher.child(chips).child(self.setting_field(
+                cx,
+                "workspace-new",
+                "Workspace baru (Enter)",
+                &self.workspace_name_text.clone(),
+                SettingField::WorkspaceName,
+            ));
+            drawer = drawer.child(switcher).child(components::divider(&theme));
+        }
+        if matches!(section, SidebarSection::Git) {
+            drawer = drawer.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Git Studio di panel utama. Token push/pull: env NYAWIT_GIT_TOKEN."),
+            );
+        }
+        if matches!(section, SidebarSection::Specs) {
+            drawer = drawer.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("API specs + sinkron OpenAPI di panel utama."),
+            );
+        }
+        if matches!(section, SidebarSection::Ai) {
+            drawer = drawer.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Asisten AI di panel utama; penyedia di Preferences > AI."),
+            );
+        }
         if matches!(section, SidebarSection::All | SidebarSection::Environments) {
             drawer = drawer.child(self.environments.clone());
         }
@@ -3044,12 +4421,20 @@ impl Shell {
         let theme = self.theme;
         let mut spec = TextField::new(label, value, self.active_setting == Some(field));
         spec.leading = Some(match field {
-            SettingField::ProxyUrl | SettingField::ProxyBypass => Icon::Globe,
+            SettingField::ProxyUrl | SettingField::ProxyBypass | SettingField::SpecSource => {
+                Icon::Globe
+            }
             SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
             SettingField::GlobalVars | SettingField::PromptVars | SettingField::Keybindings => {
                 Icon::Code
             }
-            SettingField::AiEndpoint | SettingField::AiModel => Icon::Bolt,
+            SettingField::AiEndpoint
+            | SettingField::AiModel
+            | SettingField::AiApiKey
+            | SettingField::AiChat => Icon::Bolt,
+            SettingField::WorkspaceName
+            | SettingField::WorkspaceDocs
+            | SettingField::WorkspaceVars => Icon::Layers,
             SettingField::TerminalInput => Icon::Terminal,
         });
         div().child(
@@ -3597,10 +4982,30 @@ impl Shell {
                     ));
             }
             PrefSection::Ai => {
+                let suggestions = domain::model_suggestions(&self.ai_model_text);
+                let mut suggestion_row = div().flex().flex_wrap().gap_1();
+                for (index, model) in suggestions.iter().take(8).enumerate() {
+                    let model = (*model).to_string();
+                    suggestion_row = suggestion_row.child(
+                        components::filter_chip(
+                            &theme,
+                            format!("ai-model-suggest-{index}"),
+                            model.clone(),
+                            self.ai_model_text.trim() == model,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.ai_model_text.clone_from(&model);
+                                this.apply_settings_texts();
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                }
                 panel = panel
                     .child(div().text_sm().text_color(theme.text_muted).child(
-                        "Asisten AI (beta, batch 7): endpoint OpenAI-compatible + model \
-                             disimpan di sini; belum ada panggilan AI pada versi ini.",
+                        "Asisten AI (beta): penyedia OpenAI-compatible. API key hanya di                          settings.yaml lokal, dimask di UI/log, tidak ikut export.                          Chat/generate/inline-assist di rail AI.",
                     ))
                     .child(self.setting_field(
                         cx,
@@ -3612,10 +5017,56 @@ impl Shell {
                     .child(self.setting_field(
                         cx,
                         "ai-model",
-                        "Model AI",
+                        "Model AI (autocomplete di bawah)",
                         &self.ai_model_text.clone(),
                         SettingField::AiModel,
                     ))
+                    .child(suggestion_row)
+                    .child(self.setting_field(
+                        cx,
+                        "ai-api-key",
+                        &format!(
+                            "API key AI (tersimpan: {})",
+                            domain::mask_secret(&self.settings.ai_api_key)
+                        ),
+                        &self.ai_api_key_text.clone(),
+                        SettingField::AiApiKey,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "ai-test",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Plug),
+                                    "Tes koneksi AI",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| this.ai_test(cx)),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "ai-open-panel",
+                                    ButtonVariant::Tonal,
+                                    Some(Icon::Bolt),
+                                    "Buka panel AI",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.sidebar_section = SidebarSection::Ai;
+                                        this.settings_open = false;
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
                     .child(
                         ui::toggle_row(
                             &theme,
@@ -3632,6 +5083,14 @@ impl Shell {
                             }),
                         ),
                     );
+                if !self.ai_status.is_empty() {
+                    panel = panel.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(SharedString::from(self.ai_status.clone())),
+                    );
+                }
             }
             PrefSection::Beta => {
                 panel = panel
@@ -3671,7 +5130,7 @@ impl Shell {
                         ui::toggle_row(
                             &theme,
                             "toggle-beta-apps",
-                            "Collection Apps HTML/JS (beta, belum tersedia)",
+                            "Collection Apps HTML/JS (beta)",
                             self.settings.beta_collection_apps,
                         )
                         .on_mouse_down(
@@ -3728,6 +5187,9 @@ impl Shell {
                                 }),
                             ),
                         );
+            }
+            PrefSection::About => {
+                panel = panel.child(self.render_about(cx));
             }
         }
         panel.child(
@@ -3958,6 +5420,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_started = std::time::Instant::now();
         let theme = self.theme;
         let mut main_column = div()
             .flex_1()
@@ -3985,7 +5448,20 @@ impl Render for Shell {
         if self.terminal_open {
             main_column = main_column.child(self.render_terminal(cx));
         }
-        if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
+        if self.about_open {
+            main_column = main_column.child(self.render_about(cx));
+        }
+        if self.sidebar_section == SidebarSection::Home {
+            main_column = main_column.child(self.render_home(cx));
+        } else if self.sidebar_section == SidebarSection::Git {
+            main_column = main_column.child(self.git.clone());
+        } else if self.sidebar_section == SidebarSection::Specs {
+            main_column = main_column.child(self.render_specs(cx));
+        } else if self.sidebar_section == SidebarSection::Ai && self.settings.beta_ai_assistant {
+            main_column = main_column.child(self.render_ai(cx));
+        } else if self.sidebar_section == SidebarSection::Devtools {
+            main_column = main_column.child(self.render_devtools(cx));
+        } else if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
             main_column = main_column.child(self.mock.clone());
         } else if let Some(tab) = self.tabs.get(self.active_tab) {
             main_column = main_column.child(tab.editor.clone());
@@ -3996,6 +5472,12 @@ impl Render for Shell {
             };
         }
 
+        let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
+        self.frame_ms.push(frame_ms);
+        if self.frame_ms.len() > 120 {
+            self.frame_ms.drain(..self.frame_ms.len() - 120);
+        }
+        self.last_frame = frame_started;
         // Akar jendela = backdrop style aktif (aurora/scanline/
         // kertas/wash/polos), isi ditambahkan sesudahnya.
         theme

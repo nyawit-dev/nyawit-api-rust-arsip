@@ -58,7 +58,14 @@ impl AppContainer {
     /// Wiring contract -> implementasi -> use case (setara modul
     /// Hilt `@Module` / modul Koin `module { single { ... } }`).
     pub fn new() -> Result<Self, StorageError> {
-        Ok(Self::with_storage(Storage::open_default()?))
+        let data = Storage::open_default()?;
+        // `--workspace <nama>` CLI diteruskan lewat env proses
+        // ini; tanpa itu workspace aktif registry yang dipakai.
+        let storage = match std::env::var("NYAWIT_WORKSPACE") {
+            Ok(name) if !name.trim().is_empty() => data.workspace_storage(&name)?.1,
+            _ => data.active_workspace_storage()?.1,
+        };
+        Ok(Self::with_storage(storage))
     }
 
     pub fn with_storage(storage: Storage) -> Self {

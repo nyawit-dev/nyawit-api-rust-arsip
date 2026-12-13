@@ -20,7 +20,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Per-request settings (encoding, redirect auth, max redirect, timeout, tags) | ✅ | ✅ tab Settings editor + CLI send; dipakai mesin (auth dibuang lintas host kecuali follow-auth) | ✅ |
 | Docs Markdown request/folder/collection | ✅ | ✅ field docs + render sederhana (heading/list/code/quote) GUI + import Bruno/Postman | ✅ |
 | Response examples tersimpan | ✅ | ✅ simpan/bookmark/list/klik muat di panel response, import saved response Postman | ✅ |
-| Collection Apps (HTML/JS webview) | ✅ beta | ❌ | ❌ |
+| Collection Apps (HTML/JS webview) | ✅ beta | 🟡 field `app_html` per collection, editor+preview teks di settings Lanjutan, buka di browser sistem (file sementara); GPUI tanpa webview tertanam | 🟡 |
 | Auth none/basic/bearer/API key | ✅ | ✅ | ✅ |
 | Auth inherit collection/folder | ✅ | ✅ collection + folder bersarang (terdalam menang) | ✅ |
 | Auth digest | ✅ | ✅ MD5/SHA-256, qop auth/auth-int | ✅ |
@@ -36,26 +36,26 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Prettify JSON/XML, bulk-edit tabel | ✅ | ✅ prettify JSON/XML + tabel/bulk-edit params/headers + data-type selector | ✅ |
 | Format .bru sebagai storage | ✅ | ⛔ keputusan pengguna 2026-12-14: .bru hanya sumber import (✅ batch 4), format simpan YAML kita | ⛔ |
 | YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | ✅ YAML kita + OpenCollection dasar import/export, pohon folder bersarang + CRUD/clone/copy-paste/geser/pindah GUI (drag-drop diganti geser+menu, GPUI) | ✅ |
-| Multi-workspace | ✅ | ❌ | ❌ |
-| Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | 🟡 panel Settings GUI collection+folder auth/headers/vars/script/tests/assertions/docs ✅; presets/protobuf/proxy/certs per collection belum | 🟡 |
+| Multi-workspace | ✅ | ✅ registry `workspaces.yaml`, folder per workspace `workspaces/<slug>/` (bawaan di folder data lama), switcher+home overview Markdown+variabel workspace, pindah collection antar workspace, env global/workspace, CLI `--workspace` + `workspace list/create/switch/overview/docs/move-collection` | ✅ |
+| Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | ✅ panel Settings collection+folder + tab Lanjutan: presets request (pakai preset), protobuf proto paths (fallback gRPC), proxy per collection, certs mTLS+CA per collection (menimpa global saat kirim/run), OpenAPI source, Collection App | ✅ |
 | File-watching auto-refresh + dotenv watcher | ✅ | ✅ notify: collections/*.yaml auto-refresh + .env folder data dimuat/diawasi | ✅ |
 | Snapshot/session restore tab, reopen closed, save all | ✅ | ✅ session.yaml restore tab, reopen closed, save all, recent collections | ✅ |
 | Command palette Ctrl+K, sidebar search, tags filter | ✅ | ✅ palette fuzzy aksi/request/collection/env/settings + sidebar search + filter tag | ✅ |
 | Share/export ZIP/YAML/Postman, HTML docs | ✅ | ✅ ZIP/OpenCollection/YAML/Postman/OpenAPI/HTML docs (GUI palette + CLI) | ✅ |
-| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>global>dynamic, secret mask log/UI, prompt vars CLI/GUI, dynamic vars; env workspace + .env editor belum | 🟡 |
+| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>workspace>global>dynamic (`bru.getWorkspaceVar`), env scope global (folder data, semua workspace) vs workspace, secret mask, prompt/dynamic vars; .env dimuat+diawasi, editor .env khusus belum | 🟡 |
 | Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | 🟡 QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap batch 3, test/expect subset chai; external libs/require + async belum | 🟡 |
 | Assertions no-code | ✅ | ✅ tab Assertions editor + CLI --assert, warisan folder/collection | ✅ |
 | Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | ✅ GUI runner (pilih/urut/delay/tag/folder/bail/tests-only/data file/config tersimpan/live+timeline/stop) + CLI setara | ✅ |
 | Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | ✅ semua + header status/waktu/ukuran, layout v/h, error card, examples, render cap (preview HTML sebagai teks, GPUI tanpa webview) | ✅ |
 | Cookie jar CRUD per domain + script access | ✅ | ✅ CRUD GUI/CLI + otomatis + bru.cookies jar get/set/delete | ✅ |
-| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Bruno folder/Postman+env/Insomnia v4/OpenAPI3/Swagger2/WSDL/cURL/YAML/OpenCollection/ZIP ✅ auto-detect; OpenAPI sync/specs viewer belum | 🟡 |
+| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | ✅ semua import auto-detect + OpenAPI sync (sumber URL/file tersimpan, snapshot endpoint, cek diff +/−/~, sinkron mempertahankan settings collection) + API specs viewer GUI (rail Specs) + CLI `openapi spec/check/sync` | ✅ |
 | Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | ✅ Postman/YAML/OpenAPI/OpenCollection/HTML docs/ZIP/env (YAML+Postman) | ✅ |
 | Code generation snippet (curl dll) | ✅ | ✅ curl/httpie/JS fetch/Python requests/Go/Rust reqwest (CLI `codegen`) | ✅ |
 | Mock server beta (examples/OpenAPI, matcher, log) | ✅ | ✅ route examples/OpenAPI, matcher method/path/header/query/body, delay, dashboard+editor+log GUI, CLI `mock serve` | ✅ |
 | CLI run lengkap (reporter json/junit/html, tags, bail, delay, certs, Docker) | ✅ | ✅ reporter json/junit/html + tags/exclude/only/folder/delay/bail/tests-only/data CSV-JSON + certs + Dockerfile image CLI | ✅ |
 | CLI import + docs generate | ✅ | ✅ import auto-detect + export --format (termasuk zip/html/opencollection) + codegen + `docs generate` + `mock serve` | ✅ |
-| Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | ❌ | ❌ |
-| AI assistant beta (chat, inline, generate script) | ✅ | ❌ | ❌ |
+| Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | 🟡 via git CLI: status/stage/unstage/commit/branch list-switch-create/pull/push (token env `NYAWIT_GIT_TOKEN` via credential helper, tidak di argv/log)/stash+pop+list/log/diff/daftar konflik/clone/init; GUI `pkg/feature/git` + CLI `git ...`; tanpa merge interaktif/penampil konflik 3-arah | 🟡 |
+| AI assistant beta (chat, inline, generate script) | ✅ | ✅ penyedia OpenAI-compatible (endpoint/model/API key masked, tes koneksi, autocomplete model), chat panel, generate script, inline explain/fix script tab + terapkan kode, CLI `ai test/chat/generate-script/explain/fix/models`; key hanya settings.yaml lokal, diredaksi dari log/error, tidak ikut export | ✅ |
 | Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 preferences per seksi General/Display/Keybindings/Proxy/Certs/AI/Beta/Cache + keybinding kustom + auto-save; 22 tema warna asli -> 6 style komponen (keputusan pengguna) | 🟡 |
 | Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ✅ cek rilis GitHub + notifikasi (tanpa pasang diam-diam), notifikasi, onboarding, changelog, terminal shell sederhana, monitor CPU/RAM proses | ✅ |
 | Shortcut lengkap kustom | ✅ | ✅ set lengkap (tab/sidebar/send/import/env/new/palette/zoom/preferences/quit/prettify/terminal) + kustom tersimpan | ✅ |
@@ -77,7 +77,7 @@ batch 4 v0.8.0.
 4. ~~Migrasi+YAML: pkg/migration, import Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL, storage YAML, export, codegen~~ ✅ v0.8.0 (batas di catatan batch 4)
 5. ~~Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap~~ ✅ v0.9.0 (batas di catatan batch 5)
 6. ~~Mock server + tema banyak (sistem style komponen v0.10.0) + command palette + shortcut + session restore~~ ✅ v0.11.0 (session restore batch 5)
-7. Workspace + docs/examples + Git dasar + AI assist (endpoint OpenAI-compatible) + preferences
+7. ~~Workspace + docs/examples + Git dasar + AI assist (endpoint OpenAI-compatible) + preferences~~ ✅ v0.12.0
 
 Item yang benar-benar mustahil di GPUI/headless akan didokumentasikan di sini
 dengan alasan, bukan diam-diam dilewati.
@@ -378,3 +378,82 @@ dengan alasan, bukan diam-diam dilewati.
   log), docs generate, export ZIP/OpenCollection lalu import
   kembali. Docker image belum di-build di VM ini (tidak ada
   docker); Dockerfile multi-stage standar.
+
+## Catatan batch 7 (v0.12.0)
+
+- Multi-workspace: model domain `model/workspace.rs`
+  (`Workspace`/`WorkspaceRegistry`), registry `workspaces.yaml`
+  di folder data, workspace selain bawaan di
+  `workspaces/<slug>/{collections,environments}`; workspace
+  bawaan "Utama" tetap memakai folder data akar agar data lama
+  tidak berpindah. Settings/history/cookies/token tetap global
+  di folder data; session/mocks per workspace. Environment
+  `scope: global` tinggal di folder data dan terlihat di semua
+  workspace, `scope: workspace` hanya pemiliknya. Variabel
+  workspace scope baru di antara environment dan global
+  (`bru.get/set/deleteWorkspaceVar`). GUI: switcher di drawer,
+  rail Home (overview Markdown ter-render + editor overview/
+  variabel + pindah collection ke workspace lain). CLI:
+  `--workspace <nama>` di mana saja + subperintah `workspace`.
+- Collection settings selesai: tab Lanjutan di settings
+  collection — presets (`nama | METHOD | url | Header: nilai`,
+  tombol pakai preset), protobuf (`proto=`/`proto-import=`,
+  path pertama jadi fallback request gRPC tanpa proto),
+  proxy per collection (`proxy-mode/url/bypass`), certs mTLS
+  (`cert=host=path|pass`) + CA (`ca=`) per collection yang
+  menimpa global lewat `Collection::effective_settings`
+  (dipakai GUI send/runner + CLI run), sumber OpenAPI
+  (`openapi=`), Collection App HTML/JS (`app_html`, preview
+  teks + buka browser sistem file sementara; GPUI tanpa
+  webview, `bru.visualize` tetap ada). Passphrase cert tidak
+  ikut export.
+- OpenAPI sync/specs: collection menyimpan
+  `openapi: {source, last_synced, endpoints}`; import OpenAPI
+  mengisi snapshot + sumber (GUI/CLI). Cek = diff endpoint
+  (+baru/−hilang/~berubah summary/operationId) tanpa mengubah
+  collection; sinkron = request/folder diganti hasil import,
+  settings collection dipertahankan. Rail Specs = viewer
+  endpoint per collection + spec mandiri file/URL; CLI
+  `openapi spec|check|sync`.
+- Git Studio: parser murni domain `model/git.rs` (porcelain
+  v2/log/branch), eksekusi core `service/git.rs` lewat git CLI
+  sistem (status/stage/unstage/commit/branch/pull/push/stash/
+  log/diff/konflik/clone/init), GUI `pkg/feature/git`, CLI
+  `git ... [--dir]`. Token dari env `NYAWIT_GIT_TOKEN`/
+  `GIT_TOKEN` diteruskan credential helper pembaca env —
+  tidak masuk argv/log. Batas jujur: butuh git terpasang,
+  tanpa merge/rebase interaktif dan penampil konflik 3-arah
+  (daftar konflik + diff; selesaikan di editor lalu stage),
+  pull `--ff-only`.
+- AI assistant: model domain `model/ai.rs` (bangun request
+  chat-completions, parse respons, mask/redact key, prompt
+  chat/generate/explain/fix, autocomplete model), klien core
+  `service/ai.rs` (chat + tes `GET /models`, error diredaksi).
+  Preferences > AI: endpoint/model/autocomplete/API key
+  (tampilan masked)/tes koneksi; rail AI: chat, generate
+  script, jelaskan/perbaiki script tab aktif, terapkan kode
+  ke post-response script. CLI `ai ...` (juga env
+  `NYAWIT_AI_ENDPOINT/MODEL/API_KEY`). Key hanya di
+  settings.yaml lokal; tidak di export/log.
+- Golden/support/about: dialog About (versi, lisensi MIT,
+  repo, cek pembaruan, changelog) + Preferences > About/Golden
+  — semua fitur terbuka tanpa kunci lisensi. Devtools rail
+  Dev: console log aplikasi (key AI diredaksi), panel performa
+  (median/maks frame render, waktu kirim request, monitor
+  proses). Aksi palette baru: home workspace, Git Studio, API
+  specs, asisten AI, devtools, about.
+- Verifikasi: 145 test (domain 77, migration 29, core 32,
+  ui 7) termasuk workspace model+storage/env global/pindah
+  collection, parse status git + alur repo sementara nyata,
+  bangun/parse request AI + mock server chat/models + key
+  tidak bocor di error, diff/sync OpenAPI. Clippy pedantic
+  bersih, `cargo check -p app`, smoke CLI workspace
+  create/import/move/overview, OpenAPI spec/import/check/
+  sync/check, git init/status/stage/commit/branch/diff/stash/
+  pop/conflicts/log, AI test/generate/models vs mock lokal.
+- Sisa 🟡 yang disengaja/terdokumentasi: gRPC proxy/CA/mTLS,
+  OAuth2 webview tertanam, proxy PAC, scripting external
+  libs/async, Collection Apps/Git konflik tanpa webview/
+  3-arah, .env editor khusus, 22 tema warna -> 6 style
+  komponen, zoom/font sebagian teks. Berikutnya putaran
+  poles (perintah pengguna: lanjutkan sampai sempurna).

@@ -4,12 +4,16 @@
 //! dan alur aplikasi di `crate::usecase`.
 
 pub mod actions;
+pub mod ai;
 pub mod cookies;
+pub mod git;
 pub mod graphql;
 pub mod grpc;
 pub mod mock;
 pub mod models;
 pub mod scripting;
 pub mod session;
+pub mod spec;
 pub mod sse;
 pub mod websocket;
+pub mod workspace;
