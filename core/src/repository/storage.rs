@@ -34,6 +34,9 @@ use domain::models::{Collection, EnvScope, Environment, HistoryEntry, Settings};
 use domain::workspace::{Workspace, WorkspaceRegistry};
 use domain::SessionState;
 
+/// Batas entri history yang disimpan (terbaru menang).
+pub const MAX_HISTORY_ENTRIES: usize = 1000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error("gagal akses file: {0}")]
@@ -334,6 +337,11 @@ impl Storage {
     pub fn append_history(&self, entry: HistoryEntry) -> Result<(), StorageError> {
         let mut history = self.load_history()?;
         history.push(entry);
+        // Batas 1000 entri terbaru: append menulis ulang history.yaml,
+        // jadi tanpa batas biaya tiap kiriman tumbuh tanpa henti.
+        if history.len() > MAX_HISTORY_ENTRIES {
+            history.drain(..history.len() - MAX_HISTORY_ENTRIES);
+        }
         write_yaml(&self.data_root.join("history.yaml"), &history)?;
         remove_legacy(&self.data_root.join("history.json"));
         Ok(())
@@ -796,6 +804,36 @@ mod tests {
         assert!(dir.join("cookies.yaml").exists());
         storage.save_oauth2_tokens(&[]).expect("tokens");
         assert!(dir.join("oauth2-tokens.yaml").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_dibatasi_1000_entri_terbaru() {
+        let (storage, dir) = temp_storage("historycap");
+        let seed: Vec<HistoryEntry> = (0..MAX_HISTORY_ENTRIES)
+            .map(|index| HistoryEntry {
+                at: format!("t{index}"),
+                request: ApiRequest::new("r", Method::Get, "https://example.com"),
+                status: 200,
+                duration_ms: 1,
+            })
+            .collect();
+        write_yaml(&dir.join("history.yaml"), &seed).expect("seed history");
+        storage
+            .append_history(HistoryEntry {
+                at: format!("t{MAX_HISTORY_ENTRIES}"),
+                request: ApiRequest::new("r", Method::Get, "https://example.com"),
+                status: 200,
+                duration_ms: 1,
+            })
+            .expect("append history");
+        let history = storage.load_history().expect("muat history");
+        assert_eq!(history.len(), MAX_HISTORY_ENTRIES);
+        assert_eq!(history.first().expect("pertama").at, "t1");
+        assert_eq!(
+            history.last().expect("terakhir").at,
+            format!("t{MAX_HISTORY_ENTRIES}")
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

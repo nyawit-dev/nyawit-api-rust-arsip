@@ -297,3 +297,64 @@ pohon diganti geser+menu+panah, Git tanpa merge interaktif/
 konflik 3-arah, 22 tema warna -> 6 style (keputusan
 pengguna), PAC subset bukan JS penuh + sumber https belum,
 verify_tls=false gRPC tidak bisa di tonic.
+
+## Putaran 14 — Poles B final v1.0.0 (paritas lengkap)
+Diubah: sanity performa terukur (docs/PERFORMANCE.md): startup CLI
+--help median 3,3 ms, import collection 1000 request 55 ms, export
+YAML 39 ms/Postman 44 ms, codegen 28 ms, docs HTML 32 ms, run plan
+--only/--tags ±28–30 ms, history 5000 entri 87 ms, pencarian
+palette 1000 item 0,80 ms/query, RSS CLI 8,5–31 MiB (release,
+VM x86_64). Hotspot diperbaiki: history dibatasi 1000 entri
+terbaru (append menulis ulang history.yaml; +unit test),
+search_palette hanya meng-clone hasil teratas (+tes 1000 item +
+tes benchmark #[ignore]). Docs: docs/USER-GUIDE.md panduan
+pengguna Bahasa Indonesia lengkap (instalasi per OS, request
+pertama, collection/folder, env/scope, semua auth, body,
+scripting bru.*, runner, mock, Git, AI, tema/style, migrasi
+Postman/Bruno, format YAML, referensi CLI semua perintah,
+shortcut, troubleshooting); README galeri screenshot 6 style +
+tautan dokumentasi + status verifikasi/roadmap diperbarui;
+CONTRIBUTING peta modul lengkap termasuk pkg/migration.
+Audit paritas final: 52 baris = 47 ✅, 4 🟡 (Collection Apps &
+OAuth2 tanpa webview GPUI, Git tanpa merge interaktif/konflik
+3-arah, 22 tema warna -> 6 style keputusan pengguna), 0 ❌,
+1 ⛔ (.bru hanya sumber import, keputusan pengguna). Versi
+1.0.0 milestone paritas lengkap.
+Verifikasi: fmt bersih, clippy workspace pedantic -D warnings
+bersih, cargo test --workspace --exclude app 160 lulus
+(domain 83, core 36, migration 30, ui 11; 1 benchmark ignored),
+cargo check -p app lulus, smoke CLI send/run/import Bruno ke
+server lokal lulus (200, run 1/1, tersimpan YAML, history
+tercatat).
+Berikutnya: tidak ada putaran loop tersisa — paritas bersih.
+Sisa yang jujur di luar loop: verifikasi visual jendela GPUI di
+desktop pengguna (screenshot masih mockup token), binary
+FreeBSD/Android GUI menunggu platform GPUI.
+
+## Ringkasan semua putaran (v0.3.0 -> v1.0.0)
+- Putaran 1: review 3 AI, checklist PARITY.md.
+- v0.3.0 batch 1: auth lengkap (digest/NTLM/OAuth1+2/SigV4/
+  EdgeGrid/WSSE), cookie jar, proxy/CA/mTLS.
+- v0.4.0 batch 2: WebSocket, SSE, GraphQL introspection/docs/
+  builder, gRPC dinamis + reflection, SOAP/WSDL.
+- v0.5.0: UI Material 3 + ikon vektor berikon semua tombol.
+- v0.6.0: arsitektur eksplisit ala Kotlin (DI manual, contract
+  trait, usecase struct+execute, service, repository).
+- v0.7.0 batch 3: scripting bru.* QuickJS sandbox, inheritance
+  collection/folder, assertions, scope variabel penuh.
+- v0.8.0 batch 4: pkg/migration (Postman/Bruno/OpenAPI/
+  Insomnia/WSDL/cURL import, export + codegen), storage YAML
+  *.nyawit.yaml/*.nyawit-env.yaml.
+- v0.9.0 batch 5: collections pohon bersarang, runner GUI+CLI
+  reporter, response pane lengkap, session restore.
+- v0.10.0: sistem style tema per-komponen 6 style (kontrak
+  ThemeStyle di pkg/ui).
+- v0.11.0 batch 6: mock server, command palette, shortcut
+  kustom, preferences, OpenCollection/ZIP/HTML docs.
+- v0.12.0 batch 7: multi-workspace, Git Studio, AI assistant,
+  OpenAPI sync/specs, Collection Apps, devtools.
+- v0.13.0 poles A: proxy/CA/mTLS WS+gRPC, PAC, scripting
+  requireLocal/async, editor .env, Insomnia v5, UI perfection
+  (empty/loading/error/tooltip/splitter/fokus/keyboard).
+- v1.0.0 poles B final: performa terukur + 2 optimasi, panduan
+  pengguna + PERFORMANCE.md, audit paritas final 47✅/4🟡/1⛔.

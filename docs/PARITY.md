@@ -7,6 +7,14 @@ asli wajib ada**. Tabel ini checklist loop pembangunan.
 
 Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 
+**Audit final v1.0.0 (putaran poles B, 2026-12-14):** 52 baris —
+47 ✅, 4 🟡, 0 ❌, 1 ⛔. Empat 🟡 semuanya batas platform
+GPUI/keputusan pengguna dengan fungsi pengganti yang bekerja
+(Collection Apps & OAuth2 tanpa webview tertanam, Git tanpa merge
+interaktif/konflik 3-arah, 22 tema warna diganti 6 style komponen);
+satu ⛔ keputusan pengguna (.bru hanya sumber import). Tidak ada
+baris ❌ tersisa; rincian alasan di akhir dokumen ini.
+
 | Fitur | Asli | Rust | Status |
 |---|---|---|---|
 | HTTP request semua method | ✅ | ✅ | ✅ |
@@ -561,3 +569,38 @@ dengan alasan, bukan diam-diam dilewati.
   setTimeout script tanpa delay sungguhan, kursor editor
   ditandai di teks (GPUI tanpa shaping kustom di field kita),
   screenshot mockup bukan tangkapan asli.
+
+## Audit final v1.0.0 (putaran poles B)
+
+Setiap baris tabel di atas ditinjau ulang pada v1.0.0. Hasil:
+**47 ✅ · 4 🟡 · 0 ❌ · 1 ⛔** dari 52 baris.
+
+Yang tetap 🟡, dengan alasan jujur (fungsi tercapai lewat jalur
+pengganti, bukan bentuk persis aplikasi asli):
+
+- **Collection Apps** — GPUI tidak menyediakan webview tertanam;
+  app HTML/JS diedit + preview teks di settings Lanjutan dan
+  dibuka di browser sistem dari file sementara.
+- **Auth OAuth2** — semua grant + refresh + token store ada;
+  authorization-code/implicit lewat browser eksternal + tempel
+  code/token, bukan webview tertanam (alasan sama).
+- **Git Studio** — clone/stage/commit/branch/pull/push/stash/
+  diff/daftar konflik lengkap via git CLI; merge interaktif dan
+  penampil konflik 3-arah butuh editor merge, penyelesaian di
+  editor pengguna.
+- **Preferences/tema** — preferences per seksi + keybinding kustom
+  lengkap; 22 tema warna asli diganti 6 style komponen atas
+  keputusan pengguna (lebih dalam dari sekadar warna).
+
+Yang ⛔: **format .bru sebagai storage** — keputusan pengguna
+2026-12-14; .bru tetap sumber import penuh, format simpan YAML
+kita (`*.nyawit.yaml`).
+
+Batas kecil lain yang disadari (bukan baris tabel): PAC subset
+`FindProxyForURL` bukan JS penuh dan sumber PAC https belum,
+`verify_tls=false` gRPC tidak bisa di tonic (pakai CA kustom),
+`setTimeout` script tanpa delay sungguhan, drag-drop pohon
+collection diganti geser+menu+panah, screenshot README mockup
+token (jendela GPUI perlu desktop). Panduan pengguna:
+[USER-GUIDE.md](USER-GUIDE.md); angka performa:
+[PERFORMANCE.md](PERFORMANCE.md).

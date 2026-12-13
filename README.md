@@ -9,15 +9,31 @@ penting ditulis dalam Bahasa Indonesia.
 
 ![Editor POST dengan body JSON](docs/screenshots/editor-post.png)
 
-*Pratinjau tampilan style Material 3 obsidian/cyan (mockup PIL
-diperbarui v0.13.0 dari token desain pkg/ui — splitter panel,
-editor .env, content-type bebas; bukan tangkapan layar asli,
-jendela GPUI asli perlu desktop). Tema adalah sistem style komponen
-seperti launcher-tv — 6 style (Material 3, Glass, Brutalist,
-Soft, Terminal, Minimal Light), tiap style bahasa komponennya
-sendiri, diganti live di Settings dan tersimpan di
-settings.yaml. Mockup per style: docs/screenshots/style-*.png.
-Katalog komponen + style: [docs/COMPONENTS.md](docs/COMPONENTS.md).*
+*Pratinjau tampilan style Material 3 (mockup PIL dari token desain
+pkg/ui — bukan tangkapan layar asli, jendela GPUI asli perlu
+desktop). Tema adalah sistem style komponen seperti launcher-tv —
+6 style, tiap style bahasa komponennya sendiri, diganti live di
+Settings dan tersimpan di settings.yaml.*
+
+| Material 3 | Glass | Brutalist |
+|---|---|---|
+| ![Material 3](docs/screenshots/style-material3.png) | ![Glass](docs/screenshots/style-glass.png) | ![Brutalist](docs/screenshots/style-brutalist.png) |
+| **Soft** | **Terminal** | **Minimal Light** |
+| ![Soft](docs/screenshots/style-soft.png) | ![Terminal](docs/screenshots/style-terminal.png) | ![Minimal Light](docs/screenshots/style-minimal-light.png) |
+
+**Dokumentasi:** [Panduan pengguna](docs/USER-GUIDE.md) ·
+[Paritas fitur vs aplikasi asli](docs/PARITY.md) ·
+[Scripting `bru.*`](docs/SCRIPTING.md) ·
+[Katalog komponen & style](docs/COMPONENTS.md) ·
+[Performa](docs/PERFORMANCE.md) ·
+[Laporan loop pembangunan](docs/LOOP-REPORT.md) ·
+[Kontribusi](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+**v1.0.0 — paritas lengkap:** 47 dari 52 baris paritas ✅; 4 🟡
+karena batas platform GPUI/keputusan pengguna yang terdokumentasi
+(webview tertanam, merge Git interaktif, 22 tema warna → 6 style);
+1 ⛔ keputusan pengguna (.bru hanya sumber import, format simpan
+YAML). Rinciannya di [docs/PARITY.md](docs/PARITY.md).
 
 ## Struktur modul
 
@@ -492,32 +508,34 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Status verifikasi (jujur)
 
-- `domain` + `core`: 5 unit test lulus (substitusi variabel, assertion,
-  JSON path, simpan/muat collection).
-- `pkg/cli`: terverifikasi mengirim request sungguhan ke server
-  lokal, menjalankan collection + environment + assertion, dan
-  mencatat riwayat. Request ke internet dari mesin pengembangan
-  ini gagal karena sertifikat proxy lingkungan tidak dikenal
-  rustls (`UnknownIssuer`) — bukan bug kode; di jaringan normal
-  CLI yang sama bekerja.
+- Tes unit/integrasi workspace (di luar `app`): lihat angka terbaru
+  di [docs/LOOP-REPORT.md](docs/LOOP-REPORT.md) putaran final;
+  `cargo clippy --workspace --all-targets` pedantic bersih dan
+  `cargo check -p app` lulus pada v1.0.0.
+- CLI terverifikasi mengirim request sungguhan ke server lokal,
+  menjalankan collection + environment + assertion, import/export,
+  mock server, dan mencatat riwayat. Angka performa (startup,
+  collection 1000 request, history besar, pencarian):
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - `app` + `pkg/feature/*` + `pkg/ui` (GPUI 0.3 + gpui_platform):
-  `cargo check -p app` dan clippy workspace bersih. Menjalankan
-  jendelanya butuh desktop grafis, jadi tampilan belum diverifikasi
-  visual di mesin headless ini.
-- Standar proyek: rustfmt + clippy pedantic bersih, CI GitHub Actions
-  (fmt/clippy/test + build release app/cli di Linux, macOS, Windows;
-  rilis binary per platform pada tag `v*`), CONTRIBUTING, CHANGELOG semver,
-  error `thiserror`, logging `tracing` (`RUST_LOG=debug`),
-  feature flag `socks` di core.
+  menjalankan jendelanya butuh desktop grafis, jadi tampilan belum
+  diverifikasi visual di mesin headless ini; screenshot di atas
+  mockup dari token desain, bukan tangkapan asli.
+- Standar proyek: rustfmt + clippy pedantic bersih, CI GitHub
+  Actions (fmt/clippy/test + build release app/cli di Linux, macOS,
+  Windows; rilis binary per platform pada tag `v*`), CONTRIBUTING,
+  CHANGELOG semver, error `thiserror`, logging `tracing`
+  (`RUST_LOG=debug`), feature flag `socks` di core.
 
 ## Roadmap belajar
 
-1. Baca `domain/src/models.rs` — ownership dan borrowing.
-2. Baca `domain/src/ports.rs` — trait sebagai kontrak (dependency inversion).
-3. Baca `core/src/engine.rs` — async/await dan error handling.
-4. Baca `domain/src/assertions.rs` — enum dengan data dan `match`.
-5. Ubah CLI di `pkg/cli/src/main.rs`: tambah opsi `--timeout`.
-6. Baca `pkg/feature/editor/src/lib.rs` — state, event, dan render GPUI.
-7. Baca `app/src/main.rs` — bagaimana shell merakit fitur.
-8. Tantangan: fitur baru `pkg/feature/history/` dengan UI-nya sendiri,
-   simpan collection dari UI, editor teks dengan kursor.
+1. Baca `domain/src/model/models.rs` — ownership dan borrowing.
+2. Baca `domain/src/contract/` — trait sebagai kontrak (dependency inversion).
+3. Baca `core/src/transport/` — async/await dan error handling.
+4. Baca `domain/src/service/` — assertion, variabel, signing auth.
+5. Baca `app/src/di.rs` + `pkg/cli/src/di.rs` — composition root / DI manual.
+6. Baca `pkg/feature/editor/src/ui.rs` — state, event, dan render GPUI.
+7. Baca `pkg/ui/` — kontrak `ThemeStyle` dan 6 style komponen.
+8. Baca `pkg/migration/` — parser format Postman/Bruno/OpenAPI.
+9. Tantangan: tambah jenis auth baru di `domain` + `core` lengkap
+   dengan unit test, tanpa menyentuh feature UI selain tab Auth.

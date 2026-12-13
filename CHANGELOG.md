@@ -2,6 +2,34 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.0.0] - 2026-12-14
+
+Milestone paritas lengkap: audit final 52 baris paritas =
+47 ✅, 4 🟡 (batas platform GPUI/keputusan pengguna, fungsi
+pengganti bekerja), 0 ❌, 1 ⛔ (keputusan pengguna: .bru hanya
+sumber import). Lihat docs/PARITY.md.
+
+### Added
+- Putaran poles B (final): docs/USER-GUIDE.md (panduan pengguna
+  Bahasa Indonesia lengkap: instalasi per OS, request pertama,
+  collection/folder, environment/scope, semua auth, body,
+  scripting bru.*, runner, mock, Git, AI, tema/style, migrasi
+  Postman/Bruno, format YAML, referensi CLI, shortcut,
+  troubleshooting), docs/PERFORMANCE.md (benchmark terukur:
+  startup CLI 3,3 ms, import collection 1000 request 55 ms,
+  history 5000 entri 87 ms, pencarian palette 1000 item
+  0,80 ms/query, RSS CLI 8,5–31 MiB), galeri screenshot per
+  style + tautan dokumentasi di README, peta modul lengkap di
+  CONTRIBUTING (termasuk pkg/migration), audit paritas final di
+  docs/PARITY.md dan ringkasan semua putaran di
+  docs/LOOP-REPORT.md.
+
+### Changed
+- History dibatasi 1000 entri terbaru (entri tertua dibuang saat
+  append) agar biaya tulis ulang history.yaml terikat.
+- Pencarian command palette tidak lagi meng-clone semua item
+  cocok; hanya hasil teratas yang di-clone.
+
 ## [0.13.0] - 2026-12-14
 
 ### Added

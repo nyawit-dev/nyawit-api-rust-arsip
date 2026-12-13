@@ -473,19 +473,21 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 /// Cari item palette: cocokkan judul + subjudul + kategori,
 /// urut skor tertinggi, maks `limit`.
 pub fn search_palette(items: &[PaletteItem], query: &str, limit: usize) -> Vec<PaletteItem> {
-    let mut scored: Vec<(i32, usize, PaletteItem)> = items
+    // Skor dulu tanpa clone: hanya `limit` item teratas yang di-clone,
+    // jadi palette berisi ribuan request tetap murah per ketikan.
+    let mut scored: Vec<(i32, usize)> = items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
             let haystack = format!("{} {} {}", item.title, item.subtitle, item.category);
-            fuzzy_score(query, &haystack).map(|score| (score, index, item.clone()))
+            fuzzy_score(query, &haystack).map(|score| (score, index))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     scored
         .into_iter()
         .take(limit)
-        .map(|(_, _, item)| item)
+        .map(|(_, index)| items[index].clone())
         .collect()
 }
 
@@ -609,6 +611,59 @@ mod tests {
         assert_eq!(found[0].title, "daftar produk");
         assert_eq!(search_palette(&items, "zzzz", 10).len(), 0);
         assert_eq!(search_palette(&items, "", 2).len(), 2);
+    }
+
+    #[test]
+    fn palette_search_seribu_item() {
+        let items: Vec<PaletteItem> = (0..1000)
+            .map(|index| {
+                PaletteItem::new(
+                    if index == 999 {
+                        "request-0999 zebra".to_string()
+                    } else {
+                        format!("request-{index:04}")
+                    },
+                    format!("GET http://127.0.0.1/items/{index}"),
+                    "Bench",
+                    PaletteAction::OpenRequest {
+                        collection: "Bench".to_string(),
+                        request: format!("request-{index:04}"),
+                    },
+                )
+            })
+            .collect();
+        let found = search_palette(&items, "zebra", 12);
+        assert_eq!(found[0].title, "request-0999 zebra");
+        assert!(found.len() <= 12);
+    }
+
+    /// Benchmark manual (docs/PERFORMANCE.md):
+    /// `cargo test --release -p domain bench_palette -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark manual, bukan tes kebenaran"]
+    fn bench_palette_seribu_item() {
+        let items: Vec<PaletteItem> = (0..1000)
+            .map(|index| {
+                PaletteItem::new(
+                    format!("request-{index:04} folder-{}", index / 100),
+                    format!("GET http://127.0.0.1/items/{index}"),
+                    "Bench",
+                    PaletteAction::OpenRequest {
+                        collection: "Bench".to_string(),
+                        request: format!("request-{index:04}"),
+                    },
+                )
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let mut total = 0usize;
+        for _ in 0..1000 {
+            total += search_palette(&items, "request-0999", 12).len();
+        }
+        println!(
+            "search_palette 1000 item x1000: {:?} (total hasil {total})",
+            start.elapsed()
+        );
     }
 
     #[test]
