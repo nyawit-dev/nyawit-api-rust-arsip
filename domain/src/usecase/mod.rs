@@ -12,12 +12,14 @@
 //! Fungsi bebas lama di bawah dipertahankan sebagai delegasi tipis
 //! ke service agar pemanggil lama tidak berubah perilaku.
 
+pub mod execute_script;
 pub mod import_export;
 pub mod manage_cookies;
 pub mod manage_data;
 pub mod run_collection;
 pub mod send_request;
 
+pub use execute_script::ExecuteScriptUseCase;
 pub use import_export::{ExportCollectionUseCase, ImportCollectionUseCase};
 pub use manage_cookies::{CookieCommand, CookieOutcome, ManageCookiesUseCase};
 pub use manage_data::{

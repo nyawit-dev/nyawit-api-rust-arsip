@@ -21,8 +21,8 @@ nyawit-api-rust/
 ├── app/                  Shell GPUI + src/di.rs (composition root / DI)
 ├── domain/               Domain murni, pola Kotlin (lihat di bawah)
 │   └── src/
-│       ├── model/        data class: models, cookies, websocket, sse, graphql, grpc
-│       ├── contract/     interface (trait): transport + repository
+│       ├── model/        data class: models, cookies, websocket, sse, graphql, grpc, scripting
+│       ├── contract/     interface (trait): transport + repository + ScriptEngine
 │       ├── service/      AuthService, VariableService, AssertionService, ...
 │       └── usecase/      SendRequestUseCase, RunCollectionUseCase, Manage*UseCase, ...
 ├── core/                 Infrastruktur: implementasi contract domain
@@ -30,7 +30,7 @@ nyawit-api-rust/
 │       ├── repository/   Json*Repository di atas file JSON lokal
 │       ├── transport/    ReqwestHttpTransport, TungsteniteWebSocketTransport,
 │       │                 TonicGrpcTransport, ReqwestSseTransport
-│       └── service/      token OAuth2, TLS (proxy/CA/mTLS), logging
+│       └── service/      token OAuth2, TLS (proxy/CA/mTLS), logging, scripting bru.* (QuickJS)
 └── pkg/
     ├── ui/               Token M3 + ikon vektor + komponen generik
     ├── cli/              CLI terminal + src/di.rs (composition root / DI)
@@ -155,6 +155,17 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
   sertifikat klien mTLS per host (PEM/P12), cookie on/off
 - Collection tersimpan sebagai JSON local-first, assertion
   status/body/JSON path, waktu respons dan ukuran
+- **Scripting `bru.*`** (QuickJS, sandbox safe/developer):
+  pre-request/post-response/tests script per request dengan
+  warisan collection/folder, `test`/`expect` subset chai,
+  assertion no-code, scope variabel runtime>folder>collection>
+  environment>global>dynamic (`{{$randomUUID}}` dst), prompt
+  variable `{{?nama}}`, secret dimask, `bru.sendRequest`/
+  `runRequest`/`setNextRequest`/`skipRequest`/`visualize`,
+  cookie jar + token OAuth2 dari script, translasi `pm.*`
+  Postman saat import. Tab editor Script/Tests/Assertions,
+  tab response Tests/Preview. Detail: docs/SCRIPTING.md,
+  contoh: examples/scripting-collection.json
 
 ## Menjalankan CLI
 
@@ -165,6 +176,7 @@ cargo run -p cli -- send POST https://a.b/login --form email=a@b.id --form passw
 cargo run -p cli -- send POST https://a.b/upload --multipart berkas=@foto.png
 cargo run -p cli -- send POST https://a.b/graphql --graphql '{ me { id } }'
 cargo run -p cli -- run examples/collection.json --env examples/environment.json
+cargo run -p cli -- run examples/scripting-collection.json --env examples/environment.json --prompt id=42
 cargo run -p cli -- import postman.json --save
 cargo run -p cli -- export examples/collection.json postman-out.json
 cargo run -p cli -- history

@@ -20,14 +20,15 @@
 //! feature/UI hanya menerima use case/repository jadi.
 
 use domain::usecase::{
-    ExportCollectionUseCase, ImportCollectionUseCase, ManageCollectionsUseCase,
-    ManageCookiesUseCase, ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase,
-    RunCollectionUseCase, SendRequestUseCase,
+    ExecuteScriptUseCase, ExportCollectionUseCase, ImportCollectionUseCase,
+    ManageCollectionsUseCase, ManageCookiesUseCase, ManageEnvironmentsUseCase,
+    ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase, SendRequestUseCase,
 };
 use nyawit_core::{
     JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
     JsonHistoryRepository, JsonOAuthTokenRepository, JsonSettingsRepository, ReqwestHttpTransport,
-    ReqwestSseTransport, Storage, TonicGrpcTransport, TungsteniteWebSocketTransport,
+    ReqwestSseTransport, RquickJsScriptEngine, ScriptedRunner, Storage, TonicGrpcTransport,
+    TungsteniteWebSocketTransport,
 };
 
 /// Container aplikasi desktop: semua dependensi yang sudah
@@ -52,6 +53,9 @@ pub struct AppContainer {
     pub grpc_transport: TonicGrpcTransport,
     pub sse_transport: ReqwestSseTransport,
     pub send_request: SendRequestUseCase<ReqwestHttpTransport>,
+    pub script_engine: RquickJsScriptEngine,
+    pub execute_script: ExecuteScriptUseCase<RquickJsScriptEngine>,
+    pub scripted_runner: ScriptedRunner,
     pub run_collection: RunCollectionUseCase<ReqwestHttpTransport>,
     pub export_collection: ExportCollectionUseCase,
     pub import_collection: Option<ImportCollectionUseCase<JsonCollectionRepository>>,
@@ -90,6 +94,9 @@ impl AppContainer {
             // Constructor injection: use case menerima contract
             // (repository/transport) yang sudah ter-binding.
             send_request: SendRequestUseCase::new(http_transport),
+            script_engine: RquickJsScriptEngine::new(),
+            execute_script: ExecuteScriptUseCase::new(RquickJsScriptEngine::new()),
+            scripted_runner: ScriptedRunner::new(storage.clone()),
             run_collection: RunCollectionUseCase::new(http_transport),
             export_collection: ExportCollectionUseCase::new(),
             import_collection: collection_repository

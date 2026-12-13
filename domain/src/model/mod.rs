@@ -7,5 +7,6 @@ pub mod cookies;
 pub mod graphql;
 pub mod grpc;
 pub mod models;
+pub mod scripting;
 pub mod sse;
 pub mod websocket;

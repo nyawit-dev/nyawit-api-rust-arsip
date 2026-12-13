@@ -2,6 +2,53 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.7.0] - 2026-12-14
+
+### Added
+- Scripting paritas Bruno `bru.*` (batch 3 loop paritas), mesin
+  QuickJS (`rquickjs`) di `core/src/service/scripting/` di balik
+  contract `ScriptEngine` domain + `ExecuteScriptUseCase`;
+  `ScriptedRunner` di core, ter-wiring di `AppContainer`
+  app/CLI:
+  - Sandbox safe (default) / developer (Settings GUI,
+    `--script-mode` CLI): timeout interrupt + batas memori/stack;
+    developer membuka akses file/env proses hanya lewat `bru.*`
+    (`getProcessEnv`, `cwd`, `fs.readFile/writeFile/exists`),
+    tanpa `require`/`process` mentah.
+  - Field `pre_request_script`/`post_response_script`/
+    `tests_script`/`assertions`/`folder` di request, script +
+    variabel + assertion di folder dan collection; urutan
+    inheritance pre-request collection>folder>request (sebelum
+    substitusi variabel), post/tests/assertions
+    request>folder>collection.
+  - API `bru.*`: get/set/delete Var/EnvVar/CollectionVar/
+    FolderVar/GlobalVar, `sendRequest` sinkron (+callback),
+    `runRequest`, `sleep`, `cookies` jar get/set/delete,
+    `oauth2.getToken`, `setNextRequest`/`skipRequest`/
+    `stopExecution`, `visualize`, `console.log` tertangkap;
+    objek `req.*` (mutasi pre-request) dan `res.*`;
+    `test`/`expect` subset chai (equal/eql/include/above/below/
+    true/false/exist/lengthOf/property/status/not/rantai).
+  - Scope variabel runtime>folder>collection>environment>
+    global>dynamic; dynamic var `$randomUUID/$guid/$randomInt/
+    $randomIP/$isoTimestamp/$timestamp/$randomString`; prompt
+    variable `{{?nama}}` (CLI stdin/`--prompt`, field GUI
+    Settings); secret dimask di log/UI (`!kunci=nilai` di
+    environment/global, `secret: true` di collection).
+  - Assertion no-code diperluas (header equals/contains, json
+    exists, response time) + format teks tab Assertions.
+  - Editor tab Script/Tests/Assertions (M3 + ikon), response
+    tab Tests (hasil + log) dan Preview (visualize), Settings
+    script mode + variabel global/prompt; GUI send dan CLI
+    `send`/`run` menjalankan script, exit code CLI non-nol
+    bila test/assertion gagal.
+  - Import Postman: event prerequest/test collection/folder/
+    request diterjemahkan `pm.*` -> `bru.*`, variabel
+    collection (termasuk secret) ikut; export menulis event.
+  - Contoh `examples/scripting-collection.json`, dokumentasi
+    `docs/SCRIPTING.md`. Query di URL tidak lagi hilang bila
+    query_params kosong (dynamic var di query aman).
+
 ## [0.6.0] - 2026-12-14
 
 ### Changed

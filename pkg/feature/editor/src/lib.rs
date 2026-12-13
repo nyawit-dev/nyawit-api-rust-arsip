@@ -1,7 +1,8 @@
 //! feature-editor: editor request lengkap.
 //!
 //! Pemilih jenis request (HTTP/GraphQL/WebSocket/gRPC), tab
-//! Params / Headers / Auth / Body / GraphQL (docs explorer +
+//! Params / Headers / Auth / Body / Script (pre/post `bru.*`) /
+//! Tests / Assertions no-code / GraphQL (docs explorer +
 //! visual builder dari introspection), pilihan jenis body
 //! (JSON, raw, form, multipart, GraphQL, XML, SOAP), indikator
 //! validasi JSON, dan shortcut Ctrl+Enter/T/W/S. State tinggal
@@ -42,6 +43,10 @@ enum Field {
     Headers,
     Auth,
     Body,
+    PreScript,
+    PostScript,
+    TestsScript,
+    Assertions,
     GraphQlSearch,
 }
 
@@ -51,6 +56,9 @@ enum RequestTab {
     Headers,
     Auth,
     Body,
+    Script,
+    Tests,
+    Assertions,
     GraphQl,
 }
 
@@ -205,6 +213,11 @@ pub struct EditorView {
     auth_text: String,
     body_kind: BodyKind,
     body_text: String,
+    pre_script_text: String,
+    post_script_text: String,
+    tests_script_text: String,
+    assertions_text: String,
+    folder: Option<String>,
     gql_schema: Option<GqlSchema>,
     gql_status: String,
     gql_search: String,
@@ -233,6 +246,11 @@ impl EditorView {
             auth_text: String::new(),
             body_kind: BodyKind::None,
             body_text: String::new(),
+            pre_script_text: String::new(),
+            post_script_text: String::new(),
+            tests_script_text: String::new(),
+            assertions_text: String::new(),
+            folder: None,
             gql_schema: None,
             gql_status: "tekan Introspection untuk memuat skema".to_string(),
             gql_search: String::new(),
@@ -342,6 +360,12 @@ impl EditorView {
             RequestBody::Soap { .. } => BodyKind::Soap,
         };
         self.body_text = request.body.editor_text();
+        self.pre_script_text.clone_from(&request.pre_request_script);
+        self.post_script_text
+            .clone_from(&request.post_response_script);
+        self.tests_script_text.clone_from(&request.tests_script);
+        self.assertions_text = domain::assertions_to_lines(&request.assertions);
+        self.folder.clone_from(&request.folder);
         self.dirty = false;
         cx.notify();
     }
@@ -353,6 +377,10 @@ impl EditorView {
             Field::Headers => &mut self.headers_text,
             Field::Auth => &mut self.auth_text,
             Field::Body => &mut self.body_text,
+            Field::PreScript => &mut self.pre_script_text,
+            Field::PostScript => &mut self.post_script_text,
+            Field::TestsScript => &mut self.tests_script_text,
+            Field::Assertions => &mut self.assertions_text,
             Field::GraphQlSearch => &mut self.gql_search,
         }
     }
@@ -389,7 +417,11 @@ impl EditorView {
                     Field::Params => Field::Headers,
                     Field::Headers => Field::Auth,
                     Field::Auth => Field::Body,
-                    Field::Body => Field::GraphQlSearch,
+                    Field::Body => Field::PreScript,
+                    Field::PreScript => Field::PostScript,
+                    Field::PostScript => Field::TestsScript,
+                    Field::TestsScript => Field::Assertions,
+                    Field::Assertions => Field::GraphQlSearch,
                     Field::GraphQlSearch => Field::Url,
                 };
                 self.tab = match self.active {
@@ -397,6 +429,9 @@ impl EditorView {
                     Field::Headers => RequestTab::Headers,
                     Field::Auth => RequestTab::Auth,
                     Field::Body => RequestTab::Body,
+                    Field::PreScript | Field::PostScript => RequestTab::Script,
+                    Field::TestsScript => RequestTab::Tests,
+                    Field::Assertions => RequestTab::Assertions,
                     Field::GraphQlSearch => RequestTab::GraphQl,
                 };
             }
@@ -428,6 +463,13 @@ impl EditorView {
         }
         request.auth = self.build_auth();
         request.body = self.build_body();
+        request.pre_request_script.clone_from(&self.pre_script_text);
+        request
+            .post_response_script
+            .clone_from(&self.post_script_text);
+        request.tests_script.clone_from(&self.tests_script_text);
+        request.assertions = domain::assertions_from_lines(&self.assertions_text);
+        request.folder.clone_from(&self.folder);
         request.kind = self.kind;
         request.grpc.clone_from(&self.grpc);
         request
@@ -549,7 +591,7 @@ impl EditorView {
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let tab = self.tab;
-        let mut row = div().flex().gap_2();
+        let mut row = div().flex().flex_wrap().gap_2();
         for (id, label, candidate, field) in [
             ("tab-params", "Params", RequestTab::Params, Field::Params),
             (
@@ -560,6 +602,14 @@ impl EditorView {
             ),
             ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
             ("tab-body", "Body", RequestTab::Body, Field::Body),
+            ("tab-script", "Script", RequestTab::Script, Field::PreScript),
+            ("tab-tests", "Tests", RequestTab::Tests, Field::TestsScript),
+            (
+                "tab-assertions",
+                "Assertions",
+                RequestTab::Assertions,
+                Field::Assertions,
+            ),
             (
                 "tab-graphql",
                 "GraphQL Docs",
@@ -581,6 +631,7 @@ impl EditorView {
         row
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_tab_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         match self.tab {
@@ -665,6 +716,70 @@ impl EditorView {
                 }
                 column
             }
+            RequestTab::Script => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    components::assist_chip(
+                        &theme,
+                        "script-hint",
+                        Icon::Code,
+                        "bru.* — mode safe/developer di Settings",
+                    ),
+                )
+                .child(self.text_area(
+                    cx,
+                    "pre-script-field",
+                    "Pre-request script (bru.setVar, req.setHeader, bru.sendRequest)",
+                    &self.pre_script_text.clone(),
+                    Field::PreScript,
+                ))
+                .child(self.text_area(
+                    cx,
+                    "post-script-field",
+                    "Post-response script (res.status/body, bru.setEnvVar, bru.visualize)",
+                    &self.post_script_text.clone(),
+                    Field::PostScript,
+                )),
+            RequestTab::Tests => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    components::assist_chip(
+                        &theme,
+                        "tests-hint",
+                        Icon::Check,
+                        "test('nama', () => expect(res.status).to.equal(200))",
+                    ),
+                )
+                .child(self.text_area(
+                    cx,
+                    "tests-script-field",
+                    "Tests script (test/expect)",
+                    &self.tests_script_text.clone(),
+                    Field::TestsScript,
+                )),
+            RequestTab::Assertions => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    components::assist_chip(
+                        &theme,
+                        "assertions-hint",
+                        Icon::Check,
+                        "Tanpa kode, satu per baris",
+                    ),
+                )
+                .child(self.text_area(
+                    cx,
+                    "assertions-field",
+                    "Assertions: status == 200 | body contains x | json data.id == 7 | header Content-Type contains json | time < 1000",
+                    &self.assertions_text.clone(),
+                    Field::Assertions,
+                )),
             RequestTab::GraphQl => self.render_graphql_tab(cx),
         }
     }
@@ -880,7 +995,10 @@ impl EditorView {
             "auth-field" => Icon::Key,
             "headers-field" => Icon::Terminal,
             "gql-search" => Icon::Search,
-            "body-field" => Icon::Code,
+            "body-field" | "pre-script-field" | "post-script-field" | "tests-script-field" => {
+                Icon::Code
+            }
+            "assertions-field" => Icon::Check,
             _ => Icon::Layers,
         });
         div().child(

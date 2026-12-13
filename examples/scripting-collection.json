@@ -1,0 +1,36 @@
+{
+  "name": "Contoh scripting bru.*",
+  "variables": [
+    { "name": "appName", "value": "nyawit" }
+  ],
+  "pre_request_script": "bru.setVar('jejak', 'collection');",
+  "folders": [
+    {
+      "name": "Folder",
+      "variables": [{ "name": "folderVar", "value": "dari-folder" }],
+      "pre_request_script": "bru.setVar('jejak', bru.getVar('jejak') + '>folder');"
+    }
+  ],
+  "requests": [
+    {
+      "name": "ambil token",
+      "method": "GET",
+      "url": "{{baseUrl}}/token",
+      "folder": "Folder",
+      "pre_request_script": "bru.setVar('jejak', bru.getVar('jejak') + '>request'); console.log('jejak', bru.getVar('jejak'), 'folderVar', bru.getFolderVar('folderVar'));",
+      "post_response_script": "bru.setEnvVar('token', res.body.token); bru.visualize('<h1>token diterima</h1>');",
+      "tests_script": "test('status 200', () => { expect(res.status).to.equal(200); }); test('token ada', () => { expect(res.body.token).to.exist; });",
+      "assertions": [
+        { "type": "status", "expected": 200 },
+        { "type": "json_path_exists", "path": "token" }
+      ]
+    },
+    {
+      "name": "pakai token",
+      "method": "GET",
+      "url": "{{baseUrl}}/data/{{?id}}?req={{$randomUUID}}",
+      "headers": [{ "name": "Authorization", "value": "Bearer {{token}}" }],
+      "tests_script": "test('data ok', () => { expect(res.body.ok).to.be.true; expect(bru.getCollectionVar('appName')).to.equal('nyawit'); });"
+    }
+  ]
+}

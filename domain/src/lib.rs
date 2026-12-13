@@ -34,32 +34,42 @@ pub mod usecase;
 
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use contract as ports;
-pub use model::{cookies, graphql, grpc, models, sse, websocket};
+pub use model::{cookies, graphql, grpc, models, scripting, sse, websocket};
 pub use service::{assertions, auth, encoding, highlight, ntlm, postman};
 pub use usecase as usecases;
 
-pub use assertions::{check_assertions, Assertion, AssertionResult};
+pub use assertions::{
+    assertions_from_lines, assertions_to_lines, check_assertions, Assertion, AssertionResult,
+};
 pub use auth::{apply_auth, apply_auth_with_context, AppliedAuth, AuthContext};
 pub use contract::{
     CollectionRepository, CookieRepository, EnvironmentRepository, GrpcTransport,
     HistoryRepository, HttpTransport, OAuth2TokenRepository, OAuthTokenRepository, RepositoryError,
-    SettingsRepository, SseTransport, TransportError, WebSocketTransport,
+    ScriptEngine, SettingsRepository, SseTransport, TransportError, WebSocketTransport,
 };
 pub use cookies::{Cookie, CookieJar};
 pub use graphql::{parse_introspection, GqlOperation, GqlSchema, INTROSPECTION_QUERY};
 pub use grpc::{parse_proto, ProtoFile};
 pub use highlight::{highlight_json, validate_json, Token, TokenKind};
 pub use models::{
-    soap_action_header, soap_envelope, ApiKeyPlacement, ApiRequest, ApiResponse, Auth, ClientCert,
-    Collection, Environment, FormField, FormValue, GrpcConfig, Header, HistoryEntry, KeyValue,
-    Method, OAuth2Grant, ProxyMode, RequestBody, RequestKind, Settings,
+    prompt_variables_in, soap_action_header, soap_envelope, substitute_with, ApiKeyPlacement,
+    ApiRequest, ApiResponse, Auth, ClientCert, Collection, Environment, Folder, FormField,
+    FormValue, GrpcConfig, Header, HistoryEntry, KeyValue, Method, OAuth2Grant, ProxyMode,
+    RequestBody, RequestKind, Settings,
 };
 pub use postman::{export_postman, import_postman};
+pub use scripting::{
+    PromptFn, RunRequestFn, RunRequestOutcome, ScriptHost, ScriptMode, ScriptOutcome, ScriptPhase,
+    ScriptState, SendRequestFn, TestResult, Variable, VariableScopes,
+};
+pub use service::postman_script::translate_postman_script;
+pub use service::variable_service::dynamic_variable;
 pub use service::{AssertionService, AuthService, VariableService};
 pub use sse::{parse_sse, SseEvent, SseParser};
 pub use usecase::{
-    CookieCommand, CookieOutcome, ExportCollectionUseCase, ImportCollectionUseCase,
-    ManageCollectionsUseCase, ManageCookiesUseCase, ManageEnvironmentsUseCase,
-    ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase, SendRequestUseCase,
+    CookieCommand, CookieOutcome, ExecuteScriptUseCase, ExportCollectionUseCase,
+    ImportCollectionUseCase, ManageCollectionsUseCase, ManageCookiesUseCase,
+    ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase,
+    SendRequestUseCase,
 };
 pub use websocket::{WsConfig, WsDirection, WsLog, WsLogEntry, WsMessageKind, WsState};

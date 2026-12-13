@@ -34,19 +34,20 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Proxy manual/PAC/system + bypass | ✅ | 🟡 manual http/socks5 + bypass + system env; PAC belum | 🟡 |
 | Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | 🟡 XML + SOAP ada; SPARQL/binary khusus belum | 🟡 |
 | Prettify JSON/XML, bulk-edit tabel | ✅ | 🟡 JSON saja | 🟡 |
-| Format .bru + YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 JSON datar | 🟡 |
+| Format .bru | ✅ | ⛔ tidak diperlukan atas keputusan pengguna 2026-12-14 | ⛔ |
+| YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 JSON datar | 🟡 |
 | Multi-workspace | ✅ | ❌ | ❌ |
-| Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | 🟡 auth collection saja | 🟡 |
+| Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | 🟡 auth+vars+script/tests/assertions collection & folder (edit via JSON/import); headers/docs/presets/protobuf/proxy/certs belum | 🟡 |
 | File-watching auto-refresh + dotenv watcher | ✅ | ❌ | ❌ |
 | Snapshot/session restore tab, reopen closed, save all | ✅ | ❌ | ❌ |
 | Command palette Ctrl+K, sidebar search, tags filter | ✅ | ❌ | ❌ |
 | Share/export ZIP/YAML/Postman, HTML docs | ✅ | 🟡 Postman saja | 🟡 |
-| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 env tunggal | 🟡 |
-| Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | ❌ | ❌ |
-| Assertions no-code | ✅ | 🟡 domain+CLI, UI belum | 🟡 |
-| Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | 🟡 CLI run sekuensial | 🟡 |
-| Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | 🟡 pretty/raw | 🟡 |
-| Cookie jar CRUD per domain + script access | ✅ | 🟡 CRUD GUI/CLI + kirim/simpan otomatis; akses script menyusul batch scripting | 🟡 |
+| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>global>dynamic, secret mask log/UI, prompt vars CLI/GUI, dynamic vars; env workspace + .env editor belum | 🟡 |
+| Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | 🟡 QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap batch 3, test/expect subset chai; external libs/require + async belum | 🟡 |
+| Assertions no-code | ✅ | ✅ tab Assertions editor + CLI --assert, warisan folder/collection | ✅ |
+| Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | 🟡 CLI run + setNextRequest/skip/stop/runRequest dari script; pilih/delay/tags/UI runner belum | 🟡 |
+| Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | 🟡 pretty/raw + tab Tests + Preview visualize (HTML sebagai teks, tanpa webview) | 🟡 |
+| Cookie jar CRUD per domain + script access | ✅ | ✅ CRUD GUI/CLI + otomatis + bru.cookies jar get/set/delete | ✅ |
 | Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Postman saja | 🟡 |
 | Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | 🟡 Postman saja | 🟡 |
 | Code generation snippet (curl dll) | ✅ | ❌ | ❌ |
@@ -61,11 +62,14 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Multi-tab, history, environments UI, import Postman | ✅ | ✅ | ✅ |
 | CLI send/run/import/export/history | ✅ | ✅ | ✅ |
 
+Keputusan pengguna 2026-12-14: storage sendiri **YAML**; import/migrasi
+**Postman + Bruno** wajib (.bru hanya sumber import, bukan format simpan).
+
 ## Rencana batch loop
 
 1. ~~Auth lengkap + cookie jar + proxy/mTLS/CA + inherit~~ ✅ v0.3.0
 2. ~~Protokol: WebSocket, SSE, GraphQL introspection, gRPC~~ ✅ v0.4.0 (gRPC sebagian, lihat catatan)
-3. Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel
+3. ~~Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel~~ ✅ v0.7.0 (batas di catatan batch 3)
 4. Import/export OpenAPI/Insomnia/cURL/WSDL/.bru + codegen + env import/export
 5. Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap
 6. Mock server + tema banyak + command palette + shortcut + session restore
@@ -167,3 +171,40 @@ dengan alasan, bukan diam-diam dilewati.
   composition root `AppContainer` di `app/src/di.rs` dan
   `pkg/cli/src/di.rs`. Alias jalur lama dipertahankan.
   Berikutnya tetap batch 3 scripting bru.* + assertions UI.
+
+## Catatan batch 3 (v0.7.0)
+
+- Mesin QuickJS (rquickjs 0.15) di `core/src/service/scripting/`
+  di balik contract `ScriptEngine` domain; satu jembatan host
+  `__host(op, json)` ditangkap closure prelude lalu dihapus dari
+  global. Timeout interrupt (default 10 dtk), memori 32 MB,
+  stack 512 KB. Safe = hanya `bru.*`; developer = tambahan
+  `bru.getProcessEnv/cwd/fs.*` saja, tanpa `require`/`process`
+  mentah (beda sadar dari Bruno yang membuka Node API penuh;
+  external libs karena itu belum).
+- `bru.*`: variabel semua scope, `sendRequest` sinkron
+  (+callback dipanggil sebelum kembali), `runRequest` (maks
+  bersarang 5), `sleep`, cookies jar, `oauth2.getToken`,
+  `setNextRequest/skipRequest/stopExecution`, `visualize`,
+  `console.*` tertangkap termask secret. `req.*` bisa dimutasi
+  di pre-request; `res.body` ter-parse JSON bila valid.
+  `test`/`expect` subset chai; test async ditolak.
+- Inheritance: pre-request collection>folder>request sebelum
+  substitusi variabel; post-response/assertions/tests
+  request>folder>collection. Folder adalah model baru
+  (`folders` di collection, `folder` di request) — folder
+  bersarang/drag-drop tetap batch 5. Script collection/folder
+  diedit via JSON/import Postman, belum editor GUI khusus.
+- Scope runtime>folder>collection>environment>global>dynamic;
+  dynamic `$randomUUID/$guid/$randomInt/$randomIP/
+  $isoTimestamp/$timestamp/$randomString`; prompt `{{?nama}}`
+  CLI stdin/`--prompt` + field GUI Settings; secret dimask di
+  log script/hasil test/UI. Env workspace + .env editor belum.
+- GUI: tab editor Script/Tests/Assertions, tab response
+  Tests/Preview (visualize HTML ditampilkan sebagai teks —
+  GPUI tanpa webview), Settings script mode + variabel
+  global/prompt, send lewat `ScriptedRunner`. CLI `send`/`run`
+  menjalankan script; exit code non-nol bila test gagal
+  (terbukti smoke lokal). Import Postman menerjemahkan
+  `pm.*` -> `bru.*` (tabel docs/SCRIPTING.md); export menulis
+  script apa adanya sebagai event.

@@ -16,6 +16,7 @@ pub mod encoding;
 pub mod highlight;
 pub mod ntlm;
 pub mod postman;
+pub mod postman_script;
 pub mod variable_service;
 
 pub use assertion_service::AssertionService;

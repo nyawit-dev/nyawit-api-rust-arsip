@@ -65,7 +65,15 @@ impl EnvironmentsView {
             Some(env) => {
                 let mut text = format!("nama: {}\n", env.name);
                 for (key, value) in &env.variables {
-                    let _ = writeln!(text, "{key}={value}");
+                    // Awalan `!` menandai variabel secret (dimask
+                    // di log/UI); nilai asli hanya tampil di editor
+                    // ini milik pengguna sendiri.
+                    let marker = if env.secrets.iter().any(|secret| secret == key) {
+                        "!"
+                    } else {
+                        ""
+                    };
+                    let _ = writeln!(text, "{marker}{key}={value}");
                 }
                 text.trim_end().to_string()
             }
@@ -76,20 +84,32 @@ impl EnvironmentsView {
     fn parse_edit(&self) -> Option<Environment> {
         let mut name = String::new();
         let mut variables = BTreeMap::new();
+        let mut secrets = Vec::new();
         for line in self.edit_text.lines() {
             let line = line.trim();
             if let Some(rest) = line.strip_prefix("nama:") {
                 name = rest.trim().to_string();
             } else if let Some((key, value)) = line.split_once('=') {
-                if !key.trim().is_empty() {
-                    variables.insert(key.trim().to_string(), value.trim().to_string());
+                let (secret, key) = match key.trim().strip_prefix('!') {
+                    Some(stripped) => (true, stripped.trim()),
+                    None => (false, key.trim()),
+                };
+                if !key.is_empty() {
+                    variables.insert(key.to_string(), value.trim().to_string());
+                    if secret {
+                        secrets.push(key.to_string());
+                    }
                 }
             }
         }
         if name.is_empty() {
             None
         } else {
-            Some(Environment { name, variables })
+            Some(Environment {
+                name,
+                variables,
+                secrets,
+            })
         }
     }
 
@@ -211,7 +231,9 @@ impl EnvironmentsView {
             .child(components::filled_text_field(&theme, "env-edit", &{
                 let mut spec = TextField::new("Edit environment", &self.edit_text, true);
                 spec.leading = Some(Icon::Globe);
-                spec.supporting = Some("nama: x, lalu kunci=nilai; Esc batal");
+                spec.supporting = Some(
+                    "nama: x, lalu kunci=nilai (!kunci=nilai = secret, dimask di log); Esc batal",
+                );
                 spec
             }))
             .child(

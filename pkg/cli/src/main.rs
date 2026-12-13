@@ -23,8 +23,14 @@
 //!       --data '{"message":"halo"}' <http://localhost:50051>
 //!   cli send POST <https://a.b/soap> --soap '<Envelope>...</Envelope>' \
 //!       --soap-action urn:Echo
+//!   cli run examples/scripting-collection.json --env examples/environment.json
+//!   cli send GET <https://a.b/data> --tests-script "test('ok', () => expect(res.status).to.equal(200))"
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io::BufRead;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::cookies::Cookie;
@@ -32,12 +38,12 @@ use domain::models::{
     ApiKeyPlacement, ApiRequest, Auth, ClientCert, Collection, Environment, FormField, Header,
     KeyValue, Method, OAuth2Grant, ProxyMode, RequestBody, Settings,
 };
-use domain::usecase::{
-    CookieCommand, CookieOutcome, ExportCollectionUseCase, RunCollectionUseCase, SendRequestUseCase,
-};
-use domain::usecases;
+use domain::scripting::{PromptFn, ScriptMode, Variable};
+use domain::usecase::{CookieCommand, CookieOutcome, ExportCollectionUseCase};
 use domain::Assertion;
-use nyawit_core::{ReqwestHttpTransport, TonicGrpcTransport, TungsteniteWebSocketTransport};
+use nyawit_core::{
+    ScriptedResult, ScriptedRunner, TonicGrpcTransport, TungsteniteWebSocketTransport,
+};
 
 mod di;
 
@@ -59,8 +65,8 @@ async fn main() -> ExitCode {
 
 async fn run(args: &[String]) -> Result<bool, String> {
     match args.first().map(String::as_str) {
-        Some("send") => cmd_send(&args[1..]).await,
-        Some("run") => cmd_run(&args[1..]).await,
+        Some("send") => cmd_send(&args[1..]),
+        Some("run") => cmd_run(&args[1..]),
         Some("history") => cmd_history(),
         Some("import") => cmd_import(&args[1..]),
         Some("export") => cmd_export(&args[1..]),
@@ -98,7 +104,11 @@ fn print_help() {
          --form kunci=nilai       --multipart kunci=nilai|kunci=@file\n  \
          --graphql QUERY          --graphql-variables JSON\n  \
          --xml TEKS               --soap ENVELOPE [--soap-action ACTION]\n  \
-         --assert-status 200\n\n\
+         --assert-status 200      --assert 'status == 200' (no-code, bisa diulang)\n  \
+         --env environment.json   --var kunci=nilai (runtime)  --global-var kunci=nilai\n  \
+         --prompt kunci=nilai     (prompt variable {{?kunci}}; tanpa ini ditanya di stdin)\n  \
+         --pre-script JS|@file    --post-script JS|@file  --tests-script JS|@file\n  \
+         --script-mode safe|developer  --script-timeout DETIK\n\n\
          Auth:\n  \
          --bearer TOKEN           --basic user:pass\n  \
          --api-key kunci=nilai    --api-key-query (letak di query)\n  \
@@ -197,6 +207,18 @@ fn parse_network_flag(
             settings.cookies_enabled = false;
             1
         }
+        "--script-mode" => {
+            let raw = value_at(args, i, flag)?;
+            settings.script_mode =
+                ScriptMode::from_label(&raw).ok_or("--script-mode harus safe atau developer")?;
+            2
+        }
+        "--script-timeout" => {
+            settings.script_timeout_secs = value_at(args, i, flag)?
+                .parse()
+                .map_err(|_| "script-timeout harus angka detik")?;
+            2
+        }
         _ => return Ok(None),
     };
     Ok(Some(consumed))
@@ -267,6 +289,9 @@ impl OAuth2Fields {
 struct SendOptions {
     request: ApiRequest,
     settings: Settings,
+    env: Environment,
+    runtime_vars: Vec<(String, String)>,
+    prompt_vars: BTreeMap<String, String>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -286,6 +311,9 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
     let mut soap_action = String::new();
     let mut graphql_variables = String::new();
     let mut raw_content_type = "text/plain".to_string();
+    let mut env = Environment::new("default");
+    let mut runtime_vars: Vec<(String, String)> = Vec::new();
+    let mut prompt_vars: BTreeMap<String, String> = BTreeMap::new();
     let mut api_key_query = false;
     let mut ntlm_domain = String::new();
     let mut oauth2 = OAuth2Fields::default();
@@ -476,6 +504,55 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
                 request.assertions.push(Assertion::Status { expected });
                 i += 2;
             }
+            "--assert" => {
+                request
+                    .assertions
+                    .extend(domain::assertions_from_lines(&value(i)?));
+                i += 2;
+            }
+            "--env" => {
+                let env_text = std::fs::read_to_string(value(i)?).map_err(|e| e.to_string())?;
+                env = serde_json::from_str(&env_text).map_err(|e| e.to_string())?;
+                i += 2;
+            }
+            "--var" | "--prompt" => {
+                let raw = value(i)?;
+                let (key, val) = raw
+                    .split_once('=')
+                    .ok_or_else(|| format!("format {}: kunci=nilai", &flag[2..]))?;
+                if flag == "--var" {
+                    runtime_vars.push((key.to_string(), val.to_string()));
+                } else {
+                    prompt_vars.insert(key.to_string(), val.to_string());
+                }
+                i += 2;
+            }
+            "--global-var" => {
+                let raw = value(i)?;
+                let (key, val) = raw
+                    .split_once('=')
+                    .ok_or("format global-var: kunci=nilai")?;
+                let (secret, key) = match key.strip_prefix('!') {
+                    Some(stripped) => (true, stripped),
+                    None => (false, key),
+                };
+                settings.global_variables.push(Variable {
+                    name: key.to_string(),
+                    value: val.to_string(),
+                    secret,
+                    enabled: true,
+                });
+                i += 2;
+            }
+            "--pre-script" | "--post-script" | "--tests-script" => {
+                let script = read_script_value(&value(i)?)?;
+                match flag {
+                    "--pre-script" => request.pre_request_script = script,
+                    "--post-script" => request.post_response_script = script,
+                    _ => request.tests_script = script,
+                }
+                i += 2;
+            }
             other => return Err(format!("opsi tidak dikenal: {other}")),
         }
     }
@@ -511,27 +588,97 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
             envelope,
         };
     }
-    Ok(SendOptions { request, settings })
+    Ok(SendOptions {
+        request,
+        settings,
+        env,
+        runtime_vars,
+        prompt_vars,
+    })
 }
 
-async fn cmd_send(args: &[String]) -> Result<bool, String> {
+/// Nilai script CLI: teks JS langsung, atau `@file.js`.
+fn read_script_value(raw: &str) -> Result<String, String> {
+    match raw.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path).map_err(|e| e.to_string()),
+        None => Ok(raw.to_string()),
+    }
+}
+
+/// Prompt variable: dari `--prompt` bila ada, selain itu tanya di
+/// stdin (sekali per nama, di-cache).
+fn prompt_fn(provided: BTreeMap<String, String>) -> PromptFn {
+    let cache: Rc<RefCell<BTreeMap<String, Option<String>>>> =
+        Rc::new(RefCell::new(BTreeMap::new()));
+    Rc::new(move |name: &str| {
+        if let Some(value) = provided.get(name) {
+            return Some(value.clone());
+        }
+        if let Some(cached) = cache.borrow().get(name) {
+            return cached.clone();
+        }
+        eprint!("Nilai prompt variable '{name}': ");
+        let mut line = String::new();
+        let value = match std::io::stdin().lock().read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                let trimmed = line.trim().to_string();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
+            }
+        };
+        cache.borrow_mut().insert(name.to_string(), value.clone());
+        value
+    })
+}
+
+fn cmd_send(args: &[String]) -> Result<bool, String> {
     let options = parse_send(args)?;
-    execute(&options.request, &options.settings).await
+    Ok(execute(&options))
 }
 
-async fn cmd_run(args: &[String]) -> Result<bool, String> {
+fn cmd_run(args: &[String]) -> Result<bool, String> {
     let path = args.first().ok_or("file collection wajib diisi")?;
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let collection: Collection = serde_json::from_str(&text).map_err(|e| e.to_string())?;
 
     let mut env = Environment::new("default");
     let mut settings = Settings::default();
+    let mut runtime_vars: Vec<(String, String)> = Vec::new();
+    let mut prompt_vars: BTreeMap<String, String> = BTreeMap::new();
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--env" {
             let env_path = args.get(i + 1).ok_or("--env butuh file")?;
             let env_text = std::fs::read_to_string(env_path).map_err(|e| e.to_string())?;
             env = serde_json::from_str(&env_text).map_err(|e| e.to_string())?;
+            i += 2;
+        } else if args[i] == "--var" || args[i] == "--prompt" || args[i] == "--global-var" {
+            let raw = value_at(args, i, &args[i])?;
+            let (key, val) = raw
+                .split_once('=')
+                .ok_or_else(|| format!("format {}: kunci=nilai", &args[i][2..]))?;
+            match args[i].as_str() {
+                "--var" => runtime_vars.push((key.to_string(), val.to_string())),
+                "--prompt" => {
+                    prompt_vars.insert(key.to_string(), val.to_string());
+                }
+                _ => {
+                    let (secret, key) = match key.strip_prefix('!') {
+                        Some(stripped) => (true, stripped),
+                        None => (false, key),
+                    };
+                    settings.global_variables.push(Variable {
+                        name: key.to_string(),
+                        value: val.to_string(),
+                        secret,
+                        enabled: true,
+                    });
+                }
+            }
             i += 2;
         } else if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
             i += consumed;
@@ -541,39 +688,43 @@ async fn cmd_run(args: &[String]) -> Result<bool, String> {
     }
 
     println!(
-        "Collection: {} ({} request, auth collection: {})",
+        "Collection: {} ({} request, auth collection: {}, script mode: {})",
         collection.name,
         collection.requests.len(),
-        collection.auth.label()
+        collection.auth.label(),
+        settings.script_mode.label()
     );
-    // Composition root CLI (di.rs): RunCollectionUseCase sudah
-    // ter-wiring transport-nya; riwayat dicatat best-effort seperti
-    // sebelumnya bila folder data bisa dibuka.
+    // Composition root CLI (di.rs): ScriptedRunner menjalankan
+    // script pre/post/tests + assertion; exit code non-nol bila
+    // ada test/assertion gagal atau error script.
     let container = AppContainer::new().ok();
-    let run_collection = container.as_ref().map_or_else(
-        || RunCollectionUseCase::new(ReqwestHttpTransport),
-        |c| c.run_collection.clone(),
-    );
+    let runner = container
+        .as_ref()
+        .map_or_else(ScriptedRunner::default, |c| c.scripted_runner.clone());
     let manage_history = container.as_ref().map(|c| c.manage_history.clone());
-    run_collection
-        .execute(
-            &collection,
-            &env,
-            &settings,
-            |prepared, response, results| {
-                println!(
-                    "\n== {} {} {}",
-                    prepared.name, prepared.method, prepared.url
-                );
-                print_result(prepared, response, results);
-                if let Some(uc) = &manage_history {
-                    let _ =
-                        uc.execute_record(nyawit_core::now_timestamp(), prepared.clone(), response);
-                }
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())
+    let cwd = std::path::Path::new(path)
+        .parent()
+        .map_or_default(|parent| parent.display().to_string());
+    let mut state = runner.initial_state(&settings, &env, Some(&collection), &cwd);
+    for (key, val) in runtime_vars {
+        state.scopes.set_runtime(&key, val);
+    }
+    let prompt = prompt_fn(prompt_vars);
+    let passed = runner.run_collection(&collection, &settings, &mut state, &prompt, |result| {
+        println!(
+            "\n== {} {} {}",
+            result.request.name, result.request.method, result.request.url
+        );
+        print_scripted_result(result);
+        if let (Some(uc), Some(response)) = (&manage_history, &result.response) {
+            let _ = uc.execute_record(
+                nyawit_core::now_timestamp(),
+                result.request.clone(),
+                response,
+            );
+        }
+    });
+    Ok(passed)
 }
 
 fn cmd_cookies(args: &[String]) -> Result<bool, String> {
@@ -966,7 +1117,13 @@ async fn cmd_graphql(args: &[String]) -> Result<bool, String> {
     }
     if let Some(query) = query {
         request.body = RequestBody::GraphQl { query, variables };
-        return execute(&request, &settings).await;
+        return Ok(execute(&SendOptions {
+            request,
+            settings,
+            env: Environment::new("default"),
+            runtime_vars: Vec::new(),
+            prompt_vars: BTreeMap::new(),
+        }));
     }
     let _ = introspect;
     let schema = nyawit_core::graphql_introspect(&request, &settings).await?;
@@ -1136,49 +1293,78 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
     }
 }
 
-async fn execute(request: &ApiRequest, settings: &Settings) -> Result<bool, String> {
+fn execute(options: &SendOptions) -> bool {
     // Composition root CLI (di.rs); bila folder data gagal dibuka
     // request tetap dikirim (perilaku lama), hanya riwayat dilewati.
     let container = AppContainer::new().ok();
-    let send_request = container.as_ref().map_or_else(
-        || SendRequestUseCase::new(ReqwestHttpTransport),
-        |c| c.send_request.clone(),
+    let runner = container
+        .as_ref()
+        .map_or_else(ScriptedRunner::default, |c| c.scripted_runner.clone());
+    let mut state = runner.initial_state(&options.settings, &options.env, None, "");
+    for (key, val) in &options.runtime_vars {
+        state.scopes.set_runtime(key, val.clone());
+    }
+    let prompt = prompt_fn(options.prompt_vars.clone());
+    let result = runner.run_single(
+        &options.request,
+        None,
+        &options.settings,
+        &mut state,
+        &prompt,
     );
-    let (response, results) = send_request
-        .execute(request, settings)
-        .await
-        .map_err(|e| e.to_string())?;
-    print_result(request, &response, &results);
-    if let Some(container) = &container {
+    print_scripted_result(&result);
+    if let (Some(container), Some(response)) = (&container, &result.response) {
         let _ = container.manage_history.execute_record(
             nyawit_core::now_timestamp(),
-            request.clone(),
-            &response,
+            result.request.clone(),
+            response,
         );
     }
-    Ok(usecases::all_passed(&results))
+    result.all_passed() && result.response.is_some()
 }
 
-/// Cetak response + hasil assertion (dipakai `send` dan `run`).
-fn print_result(
-    request: &ApiRequest,
-    response: &domain::ApiResponse,
-    results: &[domain::AssertionResult],
-) {
-    println!(
-        "{} {} -> {} ({} ms, {} byte)",
-        request.method, request.url, response.status, response.duration_ms, response.size_bytes
-    );
-    for header in &response.headers {
-        println!("  {}: {}", header.name, header.value);
+/// Cetak response + log script + hasil test/assertion.
+fn print_scripted_result(result: &ScriptedResult) {
+    if result.skipped {
+        println!("  (dilewati oleh bru.skipRequest())");
     }
-    println!("{}", response.pretty_body());
-    for result in results {
+    if let Some(response) = &result.response {
         println!(
-            "  [{}] {} ({})",
-            if result.passed { "LULUS" } else { "GAGAL" },
-            result.description,
-            result.detail
+            "{} {} -> {} ({} ms, {} byte)",
+            result.request.method,
+            result.request.url,
+            response.status,
+            response.duration_ms,
+            response.size_bytes
         );
+        for header in &response.headers {
+            println!("  {}: {}", header.name, header.value);
+        }
+        println!("{}", response.pretty_body());
+    }
+    for line in &result.logs {
+        println!("  [script] {line}");
+    }
+    for test in &result.tests {
+        if test.detail.is_empty() {
+            println!(
+                "  [{}] {}",
+                if test.passed { "LULUS" } else { "GAGAL" },
+                test.name
+            );
+        } else {
+            println!(
+                "  [{}] {} ({})",
+                if test.passed { "LULUS" } else { "GAGAL" },
+                test.name,
+                test.detail
+            );
+        }
+    }
+    if result.visualize_html.is_some() {
+        println!("  [visualize] HTML tersedia di tab Preview GUI");
+    }
+    if let Some(error) = &result.error {
+        eprintln!("  error: {error}");
     }
 }

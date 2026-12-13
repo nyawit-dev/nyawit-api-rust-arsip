@@ -6,6 +6,8 @@
 //! GraphQL selalu punya query.
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::model::scripting::{ScriptMode, Variable};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -352,8 +354,8 @@ impl Auth {
         }
     }
 
-    fn substituted(&self, env: &Environment) -> Auth {
-        let sub = |value: &String| substitute(value, env);
+    fn substituted_with(&self, resolver: &mut dyn FnMut(&str) -> Option<String>) -> Auth {
+        let mut sub = |value: &String| substitute_with(value, resolver);
         match self {
             Auth::None => Auth::None,
             Auth::Inherit => Auth::Inherit,
@@ -569,19 +571,19 @@ impl RequestBody {
         }
     }
 
-    fn substituted(&self, env: &Environment) -> RequestBody {
+    fn substituted_with(&self, resolver: &mut dyn FnMut(&str) -> Option<String>) -> RequestBody {
         match self {
             RequestBody::None => RequestBody::None,
-            RequestBody::Json(text) => RequestBody::Json(substitute(text, env)),
+            RequestBody::Json(text) => RequestBody::Json(substitute_with(text, resolver)),
             RequestBody::Raw { content_type, text } => RequestBody::Raw {
                 content_type: content_type.clone(),
-                text: substitute(text, env),
+                text: substitute_with(text, resolver),
             },
             RequestBody::FormUrlEncoded(rows) => RequestBody::FormUrlEncoded(
                 rows.iter()
                     .map(|r| KeyValue {
-                        key: substitute(&r.key, env),
-                        value: substitute(&r.value, env),
+                        key: substitute_with(&r.key, resolver),
+                        value: substitute_with(&r.value, resolver),
                         enabled: r.enabled,
                     })
                     .collect(),
@@ -590,10 +592,10 @@ impl RequestBody {
                 fields
                     .iter()
                     .map(|f| FormField {
-                        name: substitute(&f.name, env),
+                        name: substitute_with(&f.name, resolver),
                         value: match &f.value {
                             FormValue::Text { value } => FormValue::Text {
-                                value: substitute(value, env),
+                                value: substitute_with(value, resolver),
                             },
                             FormValue::File { path } => FormValue::File { path: path.clone() },
                         },
@@ -602,13 +604,13 @@ impl RequestBody {
                     .collect(),
             ),
             RequestBody::GraphQl { query, variables } => RequestBody::GraphQl {
-                query: substitute(query, env),
-                variables: substitute(variables, env),
+                query: substitute_with(query, resolver),
+                variables: substitute_with(variables, resolver),
             },
-            RequestBody::Xml(text) => RequestBody::Xml(substitute(text, env)),
+            RequestBody::Xml(text) => RequestBody::Xml(substitute_with(text, resolver)),
             RequestBody::Soap { action, envelope } => RequestBody::Soap {
-                action: substitute(action, env),
-                envelope: substitute(envelope, env),
+                action: substitute_with(action, resolver),
+                envelope: substitute_with(envelope, resolver),
             },
         }
     }
@@ -765,6 +767,18 @@ pub struct ApiRequest {
     pub body: RequestBody,
     #[serde(default)]
     pub assertions: Vec<crate::assertions::Assertion>,
+    /// Script JS `bru.*` sebelum request dikirim (tab Script).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pre_request_script: String,
+    /// Script JS `bru.*` sesudah response diterima (tab Script).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub post_response_script: String,
+    /// Script test `test(...)`/`expect(...)` (tab Tests).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tests_script: String,
+    /// Nama folder di collection (warisan script/variabel folder).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default)]
     pub kind: RequestKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -782,6 +796,10 @@ impl ApiRequest {
             auth: Auth::None,
             body: RequestBody::None,
             assertions: Vec::new(),
+            pre_request_script: String::new(),
+            post_response_script: String::new(),
+            tests_script: String::new(),
+            folder: None,
             kind: RequestKind::Http,
             grpc: None,
         }
@@ -791,30 +809,47 @@ impl ApiRequest {
     /// dan body. Variabel tak dikenal dibiarkan agar kelihatan.
     #[must_use]
     pub fn with_environment(&self, env: &Environment) -> ApiRequest {
+        self.with_resolver(&mut |name| env.variables.get(name).cloned())
+    }
+
+    /// Seperti `with_environment`, tetapi resolver bebas (scope
+    /// berlapis + dynamic var + prompt variable dari scripting).
+    /// Script/assertion/folder ikut terbawa apa adanya.
+    #[must_use]
+    pub fn with_resolver(&self, resolver: &mut dyn FnMut(&str) -> Option<String>) -> ApiRequest {
         ApiRequest {
             name: self.name.clone(),
             method: self.method,
-            url: substitute(&self.url, env),
+            url: substitute_with(&self.url, resolver),
             headers: self
                 .headers
                 .iter()
-                .map(|h| Header::new(substitute(&h.name, env), substitute(&h.value, env)))
+                .map(|h| {
+                    Header::new(
+                        substitute_with(&h.name, resolver),
+                        substitute_with(&h.value, resolver),
+                    )
+                })
                 .collect(),
             query_params: self
                 .query_params
                 .iter()
                 .map(|p| KeyValue {
-                    key: substitute(&p.key, env),
-                    value: substitute(&p.value, env),
+                    key: substitute_with(&p.key, resolver),
+                    value: substitute_with(&p.value, resolver),
                     enabled: p.enabled,
                 })
                 .collect(),
-            auth: self.auth.substituted(env),
-            body: self.body.substituted(env),
+            auth: self.auth.substituted_with(resolver),
+            body: self.body.substituted_with(resolver),
             assertions: self.assertions.clone(),
+            pre_request_script: self.pre_request_script.clone(),
+            post_response_script: self.post_response_script.clone(),
+            tests_script: self.tests_script.clone(),
+            folder: self.folder.clone(),
             kind: self.kind,
             grpc: self.grpc.as_ref().map(|grpc| GrpcConfig {
-                proto_path: substitute(&grpc.proto_path, env),
+                proto_path: substitute_with(&grpc.proto_path, resolver),
                 method: grpc.method.clone(),
                 use_reflection: grpc.use_reflection,
             }),
@@ -823,11 +858,58 @@ impl ApiRequest {
 }
 
 pub(crate) fn substitute(input: &str, env: &Environment) -> String {
-    let mut out = input.to_string();
-    for (key, value) in &env.variables {
-        out = out.replace(&format!("{{{{{key}}}}}"), value);
+    substitute_with(input, &mut |name| env.variables.get(name).cloned())
+}
+
+/// Substitusi placeholder `{{nama}}` satu per satu (bukan
+/// replace-semua) agar dynamic var menghasilkan nilai berbeda di
+/// tiap kemunculan. Resolver menerima nama persis di dalam kurung
+/// (termasuk `$randomUUID` dan `?prompt`); `None` berarti
+/// placeholder dibiarkan apa adanya agar kelihatan.
+pub fn substitute_with(input: &str, resolver: &mut dyn FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            let name = after[..end].trim();
+            if let Some(value) = resolver(name) {
+                out.push_str(&value);
+            } else {
+                out.push_str("{{");
+                out.push_str(&after[..end]);
+                out.push_str("}}");
+            }
+            rest = &after[end + 2..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+        }
     }
+    out.push_str(rest);
     out
+}
+
+/// Nama prompt variable `{{?nama}}` yang muncul di teks (unik,
+/// urut kemunculan) — untuk diminta sekali sebelum run.
+pub fn prompt_variables_in(input: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = input;
+    while let Some(start) = rest.find("{{?") {
+        let after = &rest[start + 3..];
+        match after.find("}}") {
+            Some(end) => {
+                let name = after[..end].trim().to_string();
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+                rest = &after[end + 2..];
+            }
+            None => break,
+        }
+    }
+    names
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -856,14 +938,55 @@ impl ApiResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Folder di dalam collection: variabel + script/test yang
+/// diwarisi request dengan `folder` = nama folder ini.
+/// Urutan eksekusi pre-request: collection -> folder -> request;
+/// post-response/tests/assertions: request -> folder -> collection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Folder {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<Variable>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pre_request_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub post_response_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tests_script: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assertions: Vec<crate::assertions::Assertion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Collection {
     pub name: String,
     /// Auth tingkat collection; request `Auth::Inherit` memakainya.
     #[serde(default)]
     pub auth: Auth,
+    /// Variabel scope collection (`bru.getCollectionVar`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<Variable>,
+    /// Script tingkat collection, diwarisi semua request.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pre_request_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub post_response_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tests_script: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assertions: Vec<crate::assertions::Assertion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
     #[serde(default)]
     pub requests: Vec<ApiRequest>,
+}
+
+impl Collection {
+    /// Folder milik request (berdasarkan `request.folder`).
+    pub fn folder_of(&self, request: &ApiRequest) -> Option<&Folder> {
+        let name = request.folder.as_deref()?;
+        self.folders.iter().find(|folder| folder.name == name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -871,6 +994,9 @@ pub struct Environment {
     pub name: String,
     #[serde(default)]
     pub variables: BTreeMap<String, String>,
+    /// Nama variabel secret: nilainya dimask di UI/log.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
 }
 
 impl Environment {
@@ -878,6 +1004,7 @@ impl Environment {
         Self {
             name: name.into(),
             variables: BTreeMap::new(),
+            secrets: Vec::new(),
         }
     }
 }
@@ -984,6 +1111,23 @@ pub struct Settings {
     pub client_certs: Vec<ClientCert>,
     #[serde(default = "default_true")]
     pub cookies_enabled: bool,
+    /// Mode sandbox script: safe (default) / developer (akses
+    /// file/env proses hanya lewat `bru.*`, lihat docs/SCRIPTING.md).
+    #[serde(default)]
+    pub script_mode: ScriptMode,
+    /// Batas waktu satu script (detik), interrupt `QuickJS`.
+    #[serde(default = "default_script_timeout")]
+    pub script_timeout_secs: u64,
+    /// Variabel scope global (`bru.getGlobalVar`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global_variables: Vec<Variable>,
+    /// Nilai prompt variable `{{?nama}}` yang diisi di GUI Settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_variables: Vec<Variable>,
+}
+
+fn default_script_timeout() -> u64 {
+    10
 }
 
 fn default_timeout() -> u64 {
@@ -1003,6 +1147,10 @@ impl Default for Settings {
             custom_ca_path: String::new(),
             client_certs: Vec::new(),
             cookies_enabled: true,
+            script_mode: ScriptMode::Safe,
+            script_timeout_secs: default_script_timeout(),
+            global_variables: Vec::new(),
+            prompt_variables: Vec::new(),
         }
     }
 }

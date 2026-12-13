@@ -9,14 +9,15 @@
 //! repository/use case di sini bukan `Option`.
 
 use domain::usecase::{
-    ExportCollectionUseCase, ImportCollectionUseCase, ManageCollectionsUseCase,
-    ManageCookiesUseCase, ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase,
-    RunCollectionUseCase, SendRequestUseCase,
+    ExecuteScriptUseCase, ExportCollectionUseCase, ImportCollectionUseCase,
+    ManageCollectionsUseCase, ManageCookiesUseCase, ManageEnvironmentsUseCase,
+    ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase, SendRequestUseCase,
 };
 use nyawit_core::{
     JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
     JsonHistoryRepository, JsonOAuthTokenRepository, JsonSettingsRepository, ReqwestHttpTransport,
-    ReqwestSseTransport, Storage, StorageError, TonicGrpcTransport, TungsteniteWebSocketTransport,
+    ReqwestSseTransport, RquickJsScriptEngine, ScriptedRunner, Storage, StorageError,
+    TonicGrpcTransport, TungsteniteWebSocketTransport,
 };
 
 /// Container CLI: semua dependensi yang sudah ter-wiring.
@@ -38,6 +39,9 @@ pub struct AppContainer {
     pub grpc_transport: TonicGrpcTransport,
     pub sse_transport: ReqwestSseTransport,
     pub send_request: SendRequestUseCase<ReqwestHttpTransport>,
+    pub script_engine: RquickJsScriptEngine,
+    pub execute_script: ExecuteScriptUseCase<RquickJsScriptEngine>,
+    pub scripted_runner: ScriptedRunner,
     pub run_collection: RunCollectionUseCase<ReqwestHttpTransport>,
     pub export_collection: ExportCollectionUseCase,
     pub import_collection: ImportCollectionUseCase<JsonCollectionRepository>,
@@ -74,6 +78,9 @@ impl AppContainer {
         Self {
             // Constructor injection ke use case.
             send_request: SendRequestUseCase::new(http_transport),
+            script_engine: RquickJsScriptEngine::new(),
+            execute_script: ExecuteScriptUseCase::new(RquickJsScriptEngine::new()),
+            scripted_runner: ScriptedRunner::new(Some(storage.clone())),
             run_collection: RunCollectionUseCase::new(http_transport),
             export_collection: ExportCollectionUseCase::new(),
             import_collection: ImportCollectionUseCase::new(collection_repository.clone()),

@@ -6,7 +6,8 @@
 //! - `transport/`  — `ReqwestHttpTransport`,
 //!   `TungsteniteWebSocketTransport`, `TonicGrpcTransport`,
 //!   `ReqwestSseTransport`, GraphQL introspection.
-//! - `service/`    — token `OAuth2`, TLS (proxy/CA/mTLS), logging.
+//! - `service/`    — token `OAuth2`, TLS (proxy/CA/mTLS), logging,
+//!   mesin script `bru.*` `QuickJS` + runner scripting.
 //!
 //! Crate ini tidak tahu soal tampilan. Pelajaran Rust di sini:
 //! async/await, error handling `Result` + `?`, dan
@@ -21,7 +22,9 @@ pub mod transport;
 
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use repository::storage;
-pub use service::{logging, oauth2, tls};
+pub use service::scripting::runner::{ScriptedResult, ScriptedRunner, SyncSender};
+pub use service::scripting::RquickJsScriptEngine;
+pub use service::{logging, oauth2, scripting, tls};
 pub use transport::{engine, graphql, grpc, sse, websocket};
 
 pub use repository::{

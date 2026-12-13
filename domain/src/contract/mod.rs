@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::auth::OAuth2TokenRecord;
 use crate::cookies::CookieJar;
+use crate::model::scripting::{ScriptHost, ScriptOutcome, ScriptPhase, ScriptState};
 use crate::models::{
     ApiRequest, ApiResponse, Auth, Collection, Environment, Header, HistoryEntry, Settings,
 };
@@ -135,4 +136,24 @@ pub trait SseTransport {
         settings: &Settings,
         max_events: usize,
     ) -> impl Future<Output = Result<Vec<crate::sse::SseEvent>, TransportError>> + Send;
+}
+
+/// Kontrak mesin script JS `bru.*`: domain menentukan bentuknya
+/// (fase, state scope/cookie, callback host sinkron), `core`
+/// mengimplementasikannya dengan `QuickJS` (sandbox safe/developer,
+/// timeout + batas memori). Setara `interface ScriptEngine` Kotlin.
+pub trait ScriptEngine {
+    /// Jalankan satu script. `request` boleh dimutasi script
+    /// (fase pre-request: `req.setUrl` dst); `response` ada pada
+    /// fase post-response/tests. State (variabel/cookie) dimutasi
+    /// di tempat agar berlaku ke fase/request berikutnya.
+    fn execute(
+        &self,
+        script: &str,
+        phase: ScriptPhase,
+        request: &mut ApiRequest,
+        response: Option<&ApiResponse>,
+        state: &mut ScriptState,
+        host: &ScriptHost,
+    ) -> ScriptOutcome;
 }

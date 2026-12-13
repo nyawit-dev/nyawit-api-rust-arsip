@@ -115,8 +115,14 @@ pub fn split_query(url: &str) -> (String, Vec<KeyValue>) {
 }
 
 /// URL akhir dari base + params aktif (sinkronisasi tab Params).
+/// Bila tidak ada params aktif, query yang sudah ada di URL
+/// dipertahankan apa adanya (mis. `?req={{$randomUUID}}` hasil
+/// substitusi scripting tidak boleh hilang).
 #[must_use]
 pub fn join_query(base: &str, params: &[KeyValue]) -> String {
+    if !params.iter().any(|p| p.enabled && !p.key.is_empty()) {
+        return base.to_string();
+    }
     let (clean_base, _) = split_query(base);
     let mut url = clean_base;
     for param in params.iter().filter(|p| p.enabled && !p.key.is_empty()) {

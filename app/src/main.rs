@@ -13,6 +13,8 @@ use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::icons::{icon, icon_size, Icon};
 use ::ui::theme::{radius, typography};
 use ::ui::Theme;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +23,7 @@ use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::models::{
     ApiRequest, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind, Settings,
 };
+use domain::scripting::{PromptFn, Variable};
 use domain::usecases;
 use domain::websocket::{WsConfig, WsLogEntry, WsState};
 use feature_collections::{CollectionsEvent, CollectionsView};
@@ -83,6 +86,8 @@ enum SettingField {
     ProxyBypass,
     CustomCa,
     ClientCerts,
+    GlobalVars,
+    PromptVars,
 }
 
 struct Shell {
@@ -93,6 +98,9 @@ struct Shell {
     history: Entity<HistoryView>,
     cookies: Entity<CookiesView>,
     collection_auth: Auth,
+    collection_context: Option<Collection>,
+    global_vars_text: String,
+    prompt_vars_text: String,
     proxy_url_text: String,
     proxy_bypass_text: String,
     custom_ca_text: String,
@@ -150,8 +158,9 @@ impl Shell {
         let cookies = cx.new(|cx| CookiesView::new(theme, stored_cookies, cx));
 
         let sub_collections = cx.subscribe(&collections, |this, _, event, cx| match event {
-            CollectionsEvent::Selected(request, collection_auth) => {
-                this.collection_auth = (**collection_auth).clone();
+            CollectionsEvent::Selected(request, collection) => {
+                this.collection_auth = collection.auth.clone();
+                this.collection_context = Some((**collection).clone());
                 this.load_into_active_tab(request, cx);
             }
             CollectionsEvent::ImportPostman(path) => this.import_postman(path, cx),
@@ -234,6 +243,21 @@ impl Shell {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let variables_to_text = |vars: &[Variable]| {
+            vars.iter()
+                .map(|var| {
+                    format!(
+                        "{}{}={}",
+                        if var.secret { "!" } else { "" },
+                        var.name,
+                        var.value
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let global_vars_text = variables_to_text(&settings.global_variables);
+        let prompt_vars_text = variables_to_text(&settings.prompt_variables);
         let mut shell = Self {
             theme,
             container,
@@ -242,6 +266,9 @@ impl Shell {
             history,
             cookies,
             collection_auth: Auth::None,
+            collection_context: None,
+            global_vars_text,
+            prompt_vars_text,
             proxy_url_text: settings.proxy_url.clone(),
             proxy_bypass_text: settings.proxy_bypass.clone(),
             custom_ca_text: settings.custom_ca_path.clone(),
@@ -473,6 +500,7 @@ impl Shell {
             .unwrap_or_else(|| Environment::new("default"))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn send_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         match request.kind {
             RequestKind::WebSocket => {
@@ -506,55 +534,88 @@ impl Shell {
             }
             RequestKind::Http | RequestKind::GraphQl => {}
         }
-        let prepared = usecases::prepare_collection_request(
-            request,
-            &self.active_environment(),
-            Some(&self.collection_auth),
-        );
+        // Jalur scripting: pre/post/tests script + assertion +
+        // scope variabel lewat ScriptedRunner (core). Prompt
+        // variable diambil dari field GUI Settings.
         let settings = self.settings.clone();
-        let send_request = self.container.send_request.clone();
+        let runner = self.container.scripted_runner.clone();
+        let collection = self.collection_context.clone();
+        let env = self.active_environment();
+        let request = request.clone();
+        let prompt_values: BTreeMap<String, String> = settings
+            .prompt_variables
+            .iter()
+            .map(|var| (var.name.clone(), var.value.clone()))
+            .collect();
         self.status_left = "mengirim...".into();
         cx.notify();
 
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| {
-            let prepared_for_history = prepared.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
-                    runtime
-                        .block_on(send_request.execute(&prepared, &settings))
-                        .map(|(response, _results)| response)
+                    let mut state = runner.initial_state(&settings, &env, collection.as_ref(), "");
+                    let prompt: PromptFn = Rc::new(move |name| prompt_values.get(name).cloned());
+                    runner.run_single(
+                        &request,
+                        collection.as_ref(),
+                        &settings,
+                        &mut state,
+                        &prompt,
+                    )
                 })
                 .await;
             let () = entity.update(cx, |this, cx| {
-                match result {
-                    Ok(response) => {
-                        this.status_left = format!("status {}", response.status).into();
-                        this.status_right =
-                            format!("{} ms · {} byte", response.duration_ms, response.size_bytes)
-                                .into();
-                        if let Some(uc) = &this.container.manage_history {
-                            let _ = uc.execute_record(
-                                nyawit_core::now_timestamp(),
-                                prepared_for_history,
-                                &response,
-                            );
-                        }
-                        if let Some(tab) = this.tabs.get(this.active_tab) {
-                            let view = tab.response.clone();
-                            view.update(cx, |view, cx| view.set_response(&response, cx));
-                        }
-                        this.refresh_history(cx);
-                        this.refresh_cookies(cx);
+                let passed = result.tests.iter().filter(|test| test.passed).count();
+                if let Some(response) = &result.response {
+                    this.status_left = format!(
+                        "status {} · test {passed}/{}",
+                        response.status,
+                        result.tests.len()
+                    )
+                    .into();
+                    this.status_right =
+                        format!("{} ms · {} byte", response.duration_ms, response.size_bytes)
+                            .into();
+                    if let Some(uc) = &this.container.manage_history {
+                        let _ = uc.execute_record(
+                            nyawit_core::now_timestamp(),
+                            result.request.clone(),
+                            response,
+                        );
                     }
-                    Err(error) => {
-                        this.status_left = format!("gagal: {error}").into();
-                        if let Some(tab) = this.tabs.get(this.active_tab) {
-                            let view = tab.response.clone();
-                            view.update(cx, ResponseView::clear);
-                        }
+                    if let Some(tab) = this.tabs.get(this.active_tab) {
+                        let view = tab.response.clone();
+                        view.update(cx, |view, cx| {
+                            view.set_response(response, cx);
+                            view.set_script_results(
+                                result.tests.clone(),
+                                result.logs.clone(),
+                                result.visualize_html.clone(),
+                                cx,
+                            );
+                        });
+                    }
+                    this.refresh_history(cx);
+                    this.refresh_cookies(cx);
+                } else {
+                    this.status_left = if result.skipped {
+                        "dilewati oleh bru.skipRequest()".into()
+                    } else {
+                        format!("gagal: {}", result.error.clone().unwrap_or_default()).into()
+                    };
+                    if let Some(tab) = this.tabs.get(this.active_tab) {
+                        let view = tab.response.clone();
+                        view.update(cx, |view, cx| {
+                            view.clear(cx);
+                            view.set_script_results(
+                                result.tests.clone(),
+                                result.logs.clone(),
+                                result.visualize_html.clone(),
+                                cx,
+                            );
+                        });
                     }
                 }
                 cx.notify();
@@ -598,6 +659,7 @@ impl Shell {
                     name: "Tersimpan".to_string(),
                     auth: self.collection_auth.clone(),
                     requests: vec![request.clone()],
+                    ..Collection::default()
                 },
                 |c| {
                     if let Some(existing) = c
@@ -693,6 +755,8 @@ impl Shell {
             SettingField::ProxyBypass => &mut self.proxy_bypass_text,
             SettingField::CustomCa => &mut self.custom_ca_text,
             SettingField::ClientCerts => &mut self.client_certs_text,
+            SettingField::GlobalVars => &mut self.global_vars_text,
+            SettingField::PromptVars => &mut self.prompt_vars_text,
         }
     }
 
@@ -710,7 +774,10 @@ impl Shell {
                 self.setting_text_mut(field).pop();
             }
             "enter" => {
-                if field == SettingField::ClientCerts {
+                if matches!(
+                    field,
+                    SettingField::ClientCerts | SettingField::GlobalVars | SettingField::PromptVars
+                ) {
                     self.setting_text_mut(field).push('\n');
                 } else {
                     self.apply_settings_texts();
@@ -752,6 +819,28 @@ impl Shell {
                 })
             })
             .collect();
+        let parse_variables = |text: &str| -> Vec<Variable> {
+            text.lines()
+                .filter_map(|line| {
+                    let (key, value) = line.trim().split_once('=')?;
+                    let (secret, key) = match key.trim().strip_prefix('!') {
+                        Some(stripped) => (true, stripped.trim()),
+                        None => (false, key.trim()),
+                    };
+                    if key.is_empty() {
+                        return None;
+                    }
+                    Some(Variable {
+                        name: key.to_string(),
+                        value: value.trim().to_string(),
+                        secret,
+                        enabled: true,
+                    })
+                })
+                .collect()
+        };
+        self.settings.global_variables = parse_variables(&self.global_vars_text);
+        self.settings.prompt_variables = parse_variables(&self.prompt_vars_text);
         self.persist_settings();
         self.status_left = "settings tersimpan".into();
     }
@@ -1405,6 +1494,7 @@ impl Shell {
         spec.leading = Some(match field {
             SettingField::ProxyUrl | SettingField::ProxyBypass => Icon::Globe,
             SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
+            SettingField::GlobalVars | SettingField::PromptVars => Icon::Code,
         });
         div().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
@@ -1559,6 +1649,40 @@ impl Shell {
                 "Sertifikat klien mTLS per baris: host=path.pem|.p12|passphrase",
                 &self.client_certs_text.clone(),
                 SettingField::ClientCerts,
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "script-mode",
+                    ButtonVariant::Outlined,
+                    Some(Icon::Code),
+                    format!(
+                        "Script mode: {} (klik ganti safe/developer)",
+                        self.settings.script_mode.label()
+                    ),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.script_mode = this.settings.script_mode.next();
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(self.setting_field(
+                cx,
+                "global-vars",
+                "Variabel global per baris kunci=nilai (!kunci = secret)",
+                &self.global_vars_text.clone(),
+                SettingField::GlobalVars,
+            ))
+            .child(self.setting_field(
+                cx,
+                "prompt-vars",
+                "Prompt variable {{?nama}} per baris nama=nilai",
+                &self.prompt_vars_text.clone(),
+                SettingField::PromptVars,
             ))
             .child(
                 components::button(

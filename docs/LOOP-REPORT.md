@@ -63,3 +63,50 @@ export/cookies/history/settings + transport WS/gRPC. README
 tabel pemetaan Kotlin -> Rust + diagram. Alias lama dipertahankan.
 Berikutnya: batch 3 scripting bru.* + assertions UI + dynamic
 vars + scope, lalu batch 4-7 sesuai PARITY.md.
+
+## Keputusan pengguna 2026-12-14 — format .bru tidak diperlukan
+Diubah: .bru ditandai ⛔ di PARITY.md; folder bersarang/organisasi collection tetap wajib, format penyimpanan tetap milik kita (JSON/YAML).
+Berikutnya: batch scripting berjalan; batch import/export tanpa .bru.
+
+## Keputusan pengguna 2026-12-14 — migrasi Postman+Bruno, storage YAML
+Diubah: import/migrasi dari file Postman dan folder collection Bruno (.bru
+sebagai sumber import saja, bukan format simpan kita) wajib; format simpan
+sendiri YAML (.yaml/.yml) untuk collections/environments/settings/history,
+migrasi dari JSON lama dengan baca mundur kompatibel, export YAML.
+Berikutnya: batch migrasi+YAML setelah batch scripting; PARITY.md diperbarui
+di batch tersebut.
+
+## Keputusan pengguna 2026-12-14 — modul pkg/migration
+Diubah: migrasi/konverter format masuk modul sendiri pkg/migration/
+(Postman import, Bruno import, YAML read/write, export converters);
+domain/core/app/cli bergantung ke pkg/migration untuk import/export,
+migration hanya bergantung model domain.
+Berikutnya: batch migrasi+YAML membangun pkg/migration setelah scripting.
+
+## Putaran 7 — Batch 3 scripting bru.* v0.7.0
+Diubah: mesin QuickJS (rquickjs) di core/src/service/scripting
+di balik contract ScriptEngine domain + ExecuteScriptUseCase +
+ScriptedRunner (ter-wiring AppContainer app/CLI). Sandbox safe
+default/developer (developer hanya bru.getProcessEnv/cwd/fs.*,
+tanpa require/process), timeout interrupt + batas memori.
+Field pre/post/tests script + assertions + folder di request,
+script/variabel/assertion di folder & collection, inheritance
+pre collection>folder>request sebelum substitusi, post/tests
+request>folder>collection. bru.* lengkap (variabel semua scope,
+sendRequest sinkron+callback, runRequest, sleep, cookies jar,
+oauth2 token, setNextRequest/skip/stop, visualize, console),
+req/res, test/expect subset chai. Scope runtime>folder>
+collection>environment>global>dynamic + dynamic vars + prompt
+vars CLI/GUI + secret mask. Assertion no-code diperluas.
+Editor tab Script/Tests/Assertions, response tab Tests/Preview,
+Settings script mode/global/prompt vars, GUI send + CLI send/run
+menjalankan script dengan exit code test gagal. Import Postman
+pm.* -> bru.* + variabel collection. Contoh
+examples/scripting-collection.json, docs/SCRIPTING.md.
+Berikutnya: batch 4 import/export OpenAPI/Insomnia/cURL/WSDL/
+.bru + codegen + env import/export, lalu batch 5-7.
+
+## Keputusan pengguna 2026-12-14 — penamaan file YAML
+Diubah: collections `nama.nyawit.yaml`, environments `nama.nyawit-env.yaml`,
+data aplikasi `settings.yaml`/`history.yaml`; didokumentasikan di README
+pada batch migrasi+YAML.

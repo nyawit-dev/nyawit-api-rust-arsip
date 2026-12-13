@@ -273,6 +273,7 @@ mod tests {
             name: "Contoh API".to_string(),
             auth: domain::models::Auth::None,
             requests: vec![ApiRequest::new("ambil", Method::Get, "https://example.com")],
+            ..Collection::default()
         };
         storage.save_collection(&collection).expect("simpan");
         let loaded = storage.load_collections().expect("muat");

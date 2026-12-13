@@ -15,8 +15,9 @@ use gpui::{
 mod ui;
 
 pub enum CollectionsEvent {
-    /// Request terpilih + auth collection-nya (untuk inherit).
-    Selected(Box<ApiRequest>, Box<Auth>),
+    /// Request terpilih + collection-nya (auth inherit, variabel,
+    /// script/folder inheritance untuk runner scripting).
+    Selected(Box<ApiRequest>, Box<Collection>),
     ImportPostman(String),
     /// Auth collection diubah dari sidebar; shell menyimpan.
     SetAuth(String, Box<Auth>),
@@ -220,13 +221,11 @@ impl Render for CollectionsView {
                                 .and_then(|c| c.requests.get(ri))
                                 .cloned()
                             {
-                                let collection_auth = this
-                                    .collections
-                                    .get(ci)
-                                    .map_or(Auth::None, |c| c.auth.clone());
+                                let collection =
+                                    this.collections.get(ci).cloned().unwrap_or_default();
                                 cx.emit(CollectionsEvent::Selected(
                                     Box::new(req),
-                                    Box::new(collection_auth),
+                                    Box::new(collection),
                                 ));
                             }
                             cx.notify();

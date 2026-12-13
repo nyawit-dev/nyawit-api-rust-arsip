@@ -7,10 +7,12 @@
 use serde_json::{json, Value};
 
 use crate::encoding::split_query;
+use crate::model::scripting::Variable;
 use crate::models::{
-    ApiKeyPlacement, ApiRequest, Auth, Collection, FormField, Header, KeyValue, Method,
+    ApiKeyPlacement, ApiRequest, Auth, Collection, Folder, FormField, Header, KeyValue, Method,
     OAuth2Grant, RequestBody,
 };
+use crate::service::postman_script::translate_postman_script;
 
 pub fn import_postman(text: &str) -> Result<Collection, String> {
     let root: Value = serde_json::from_str(text).map_err(|e| format!("JSON tidak valid: {e}"))?;
@@ -20,23 +22,30 @@ pub fn import_postman(text: &str) -> Result<Collection, String> {
         .unwrap_or("Import Postman")
         .to_string();
     let mut requests = Vec::new();
+    let mut folders = Vec::new();
     if let Some(items) = root.get("item").and_then(Value::as_array) {
         for item in items {
-            collect_item(item, "", &mut requests);
+            collect_item(item, "", &mut requests, &mut folders);
         }
     }
     if requests.is_empty() {
         return Err("tidak ada request di collection Postman ini".to_string());
     }
     let auth = parse_auth(root.get("auth"));
+    let (pre_request_script, tests_script) = parse_events(root.get("event"));
     Ok(Collection {
         name,
         auth,
+        variables: parse_variables(root.get("variable")),
+        pre_request_script,
+        tests_script,
+        folders,
         requests,
+        ..Collection::default()
     })
 }
 
-fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>) {
+fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>, folders: &mut Vec<Folder>) {
     let name = item
         .get("name")
         .and_then(Value::as_str)
@@ -47,14 +56,111 @@ fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>) {
         format!("{prefix} / {name}")
     };
     if let Some(children) = item.get("item").and_then(Value::as_array) {
+        // Folder Postman: script/variabelnya diwarisi request di
+        // dalamnya (request.folder = nama folder terdekat).
+        let (pre_request_script, tests_script) = parse_events(item.get("event"));
+        if !pre_request_script.is_empty()
+            || !tests_script.is_empty()
+            || item.get("variable").is_some()
+        {
+            folders.push(Folder {
+                name: full_name.clone(),
+                variables: parse_variables(item.get("variable")),
+                pre_request_script,
+                tests_script,
+                ..Folder::default()
+            });
+        }
         for child in children {
-            collect_item(child, &full_name, out);
+            collect_item(child, &full_name, out, folders);
         }
         return;
     }
     if let Some(request) = item.get("request") {
-        out.push(parse_request(&full_name, request));
+        let mut api = parse_request(&full_name, request);
+        let (pre_request_script, tests_script) = parse_events(item.get("event"));
+        api.pre_request_script = pre_request_script;
+        api.tests_script = tests_script;
+        if !prefix.is_empty() {
+            api.folder = Some(prefix.to_string());
+        }
+        out.push(api);
     }
+}
+
+/// Event Postman `prerequest`/`test` -> (pre-request, tests),
+/// diterjemahkan `pm.*` -> `bru.*`.
+fn parse_events(event: Option<&Value>) -> (String, String) {
+    let mut pre = String::new();
+    let mut tests = String::new();
+    if let Some(events) = event.and_then(Value::as_array) {
+        for entry in events {
+            let script = entry
+                .pointer("/script/exec")
+                .and_then(Value::as_array)
+                .map(|lines| {
+                    lines
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .or_else(|| {
+                    entry
+                        .pointer("/script/exec")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            if script.trim().is_empty() {
+                continue;
+            }
+            let translated = translate_postman_script(&script);
+            match entry.get("listen").and_then(Value::as_str) {
+                Some("prerequest") => pre = translated,
+                Some("test") => tests = translated,
+                _ => {}
+            }
+        }
+    }
+    (pre, tests)
+}
+
+/// Variabel collection/folder Postman (`variable` array).
+fn parse_variables(variable: Option<&Value>) -> Vec<Variable> {
+    variable.and_then(Value::as_array).map_or_default(|items| {
+        items
+            .iter()
+            .filter_map(|item| {
+                let key = item.get("key").and_then(Value::as_str)?;
+                Some(Variable {
+                    name: key.to_string(),
+                    value: item
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    secret: item.get("type").and_then(Value::as_str) == Some("secret"),
+                    enabled: item.get("disabled").and_then(Value::as_bool) != Some(true),
+                })
+            })
+            .collect()
+    })
+}
+
+/// Event Postman dari script kita (apa adanya `bru.*`; translasi
+/// balik ke `pm.*` tidak dilakukan, lihat docs/SCRIPTING.md).
+fn export_events(pre: &str, tests: &str) -> Value {
+    let mut events = Vec::new();
+    for (listen, script) in [("prerequest", pre), ("test", tests)] {
+        if !script.trim().is_empty() {
+            events.push(json!({
+                "listen": listen,
+                "script": { "type": "text/javascript", "exec": script.lines().collect::<Vec<_>>() }
+            }));
+        }
+    }
+    Value::Array(events)
 }
 
 fn parse_request(name: &str, request: &Value) -> ApiRequest {
@@ -310,6 +416,26 @@ pub fn export_postman(collection: &Collection) -> String {
     if let Some(auth) = export_auth(&collection.auth) {
         root["auth"] = auth;
     }
+    let events = export_events(&collection.pre_request_script, &collection.tests_script);
+    if events.as_array().is_some_and(|items| !items.is_empty()) {
+        root["event"] = events;
+    }
+    if !collection.variables.is_empty() {
+        root["variable"] = Value::Array(
+            collection
+                .variables
+                .iter()
+                .map(|var| {
+                    json!({
+                        "key": var.name,
+                        "value": var.value,
+                        "type": if var.secret { "secret" } else { "string" },
+                        "disabled": !var.enabled
+                    })
+                })
+                .collect(),
+        );
+    }
     serde_json::to_string_pretty(&root).unwrap_or_default()
 }
 
@@ -511,7 +637,12 @@ fn export_request(request: &ApiRequest) -> Value {
             });
         }
     }
-    json!({ "name": request.name, "request": req })
+    let mut item = json!({ "name": request.name, "request": req });
+    let events = export_events(&request.pre_request_script, &request.tests_script);
+    if events.as_array().is_some_and(|items| !items.is_empty()) {
+        item["event"] = events;
+    }
+    item
 }
 
 #[cfg(test)]
@@ -562,6 +693,30 @@ mod tests {
             }
             other => panic!("body salah: {other:?}"),
         }
+    }
+
+    #[test]
+    fn import_event_script_dan_variabel() {
+        let text = r#"{
+          "info": { "name": "Scripted" },
+          "variable": [{ "key": "baseUrl", "value": "https://a.b" },
+                       { "key": "token", "value": "x", "type": "secret" }],
+          "event": [{ "listen": "prerequest", "script": { "exec": ["pm.environment.set('a', 1);"] } }],
+          "item": [{ "name": "Folder", "event": [{ "listen": "test", "script": { "exec": ["pm.test('f', () => {});"] } }],
+                     "item": [{ "name": "Satu", "request": { "method": "GET", "url": "{{baseUrl}}/satu" },
+                                "event": [{ "listen": "test", "script": { "exec": ["pm.response.to.have.status(200);"] } }] }] }]
+        }"#;
+        let collection = import_postman(text).expect("import");
+        assert_eq!(collection.variables.len(), 2);
+        assert!(collection.variables[1].secret);
+        assert!(collection.pre_request_script.contains("bru.setEnvVar"));
+        assert_eq!(collection.folders.len(), 1);
+        assert!(collection.folders[0].tests_script.contains("test('f'"));
+        let request = &collection.requests[0];
+        assert_eq!(request.folder.as_deref(), Some("Folder"));
+        assert!(request
+            .tests_script
+            .contains("expect(res.status).to.equal(200)"));
     }
 
     #[test]

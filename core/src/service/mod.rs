@@ -4,4 +4,5 @@
 
 pub mod logging;
 pub mod oauth2;
+pub mod scripting;
 pub mod tls;

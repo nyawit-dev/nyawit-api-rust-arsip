@@ -1,6 +1,8 @@
 //! feature-response: panel response dengan syntax highlighting JSON
-//! custom, toggle pretty/raw, dan log streaming SSE (mulai/berhenti
-//! memakai URL + headers + auth request aktif).
+//! custom, toggle pretty/raw, tab Tests (hasil test/assertion +
+//! log script), tab Preview (`bru.visualize` HTML), dan log
+//! streaming SSE (mulai/berhenti memakai URL + headers + auth
+//! request aktif).
 
 use std::fmt::Write as _;
 
@@ -9,6 +11,7 @@ use ::ui::Icon;
 use ::ui::Theme;
 use domain::highlight::{highlight_json, TokenKind};
 use domain::models::ApiResponse;
+use domain::scripting::TestResult;
 use gpui::{div, prelude::*, Context, EventEmitter, MouseButton, SharedString, Window};
 
 mod ui;
@@ -18,10 +21,21 @@ pub enum ResponseEvent {
     StopSse,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ResponseTab {
+    Body,
+    Tests,
+    Preview,
+}
+
 pub struct ResponseView {
     theme: Theme,
     response: Option<ApiResponse>,
     pretty: bool,
+    tab: ResponseTab,
+    tests: Vec<TestResult>,
+    script_logs: Vec<String>,
+    visualize_html: Option<String>,
     stream_log: Vec<String>,
     streaming: bool,
 }
@@ -32,6 +46,10 @@ impl ResponseView {
             theme,
             response: None,
             pretty: true,
+            tab: ResponseTab::Body,
+            tests: Vec::new(),
+            script_logs: Vec::new(),
+            visualize_html: None,
             stream_log: Vec::new(),
             streaming: false,
         }
@@ -44,6 +62,23 @@ impl ResponseView {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.response = None;
+        self.tests.clear();
+        self.script_logs.clear();
+        self.visualize_html = None;
+        cx.notify();
+    }
+
+    /// Hasil test/assertion + log script + visualize dari runner.
+    pub fn set_script_results(
+        &mut self,
+        tests: Vec<TestResult>,
+        script_logs: Vec<String>,
+        visualize_html: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tests = tests;
+        self.script_logs = script_logs;
+        self.visualize_html = visualize_html;
         cx.notify();
     }
 
@@ -211,34 +246,144 @@ impl Render for ResponseView {
                 ),
         );
 
-        match &self.response {
-            None => {
-                column = column.child(ui::response_viewer(
+        let passed = self.tests.iter().filter(|test| test.passed).count();
+        let tab = self.tab;
+        column = column.child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    components::filter_chip(
+                        &theme,
+                        "response-tab-body",
+                        "Body",
+                        tab == ResponseTab::Body,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.tab = ResponseTab::Body;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    components::filter_chip(
+                        &theme,
+                        "response-tab-tests",
+                        format!("Tests {passed}/{}", self.tests.len()),
+                        tab == ResponseTab::Tests,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.tab = ResponseTab::Tests;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    components::filter_chip(
+                        &theme,
+                        "response-tab-preview",
+                        "Preview",
+                        tab == ResponseTab::Preview,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.tab = ResponseTab::Preview;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        );
+        if tab == ResponseTab::Tests {
+            let mut panel = components::panel(&theme).flex().flex_col().gap_1();
+            if self.tests.is_empty() && self.script_logs.is_empty() {
+                panel = panel.child(ui::response_viewer(
                     &theme,
-                    SharedString::from("(belum ada response — tekan Kirim)"),
+                    SharedString::from("(belum ada test — isi tab Tests/Assertions lalu Kirim)"),
                 ));
             }
-            Some(response) => {
-                let mut headers = String::new();
-                for header in &response.headers {
-                    let _ = writeln!(headers, "{}: {}", header.name, header.value);
+            for test in &self.tests {
+                let line = if test.detail.is_empty() {
+                    format!(
+                        "[{}] {}",
+                        if test.passed { "LULUS" } else { "GAGAL" },
+                        test.name
+                    )
+                } else {
+                    format!(
+                        "[{}] {} ({})",
+                        if test.passed { "LULUS" } else { "GAGAL" },
+                        test.name,
+                        test.detail
+                    )
+                };
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .font_family(::ui::theme::font::MONO)
+                        .text_color(if test.passed {
+                            theme.success
+                        } else {
+                            theme.error
+                        })
+                        .child(SharedString::from(line)),
+                );
+            }
+            for line in &self.script_logs {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .font_family(::ui::theme::font::MONO)
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(format!("[script] {line}"))),
+                );
+            }
+            column = column.child(panel);
+        } else if tab == ResponseTab::Preview {
+            // GPUI tanpa webview: HTML visualize ditampilkan sebagai
+            // teks (render HTML penuh menyusul batch response pane).
+            column = column.child(ui::response_viewer(
+                &theme,
+                SharedString::from(
+                    self.visualize_html
+                        .clone()
+                        .unwrap_or_else(|| "(belum ada bru.visualize(html))".to_string()),
+                ),
+            ));
+        } else {
+            match &self.response {
+                None => {
+                    column = column.child(ui::response_viewer(
+                        &theme,
+                        SharedString::from("(belum ada response — tekan Kirim)"),
+                    ));
                 }
-                column = column.child(ui::response_viewer(
-                    &theme,
-                    SharedString::from(headers.trim_end().to_string()),
-                ));
-                let mut body = components::panel(&theme).flex_1().flex().flex_col();
-                for line in self.body_lines() {
-                    let mut row = div().flex().flex_row();
-                    if line.is_empty() {
-                        row = row.child(SharedString::from(" "));
+                Some(response) => {
+                    let mut headers = String::new();
+                    for header in &response.headers {
+                        let _ = writeln!(headers, "{}: {}", header.name, header.value);
                     }
-                    for (text, kind) in line {
-                        row = row.child(ui::token_span(&theme, text, kind));
+                    column = column.child(ui::response_viewer(
+                        &theme,
+                        SharedString::from(headers.trim_end().to_string()),
+                    ));
+                    let mut body = components::panel(&theme).flex_1().flex().flex_col();
+                    for line in self.body_lines() {
+                        let mut row = div().flex().flex_row();
+                        if line.is_empty() {
+                            row = row.child(SharedString::from(" "));
+                        }
+                        for (text, kind) in line {
+                            row = row.child(ui::token_span(&theme, text, kind));
+                        }
+                        body = body.child(row);
                     }
-                    body = body.child(row);
+                    column = column.child(body);
                 }
-                column = column.child(body);
             }
         }
         if self.streaming || !self.stream_log.is_empty() {
