@@ -104,6 +104,7 @@ pub trait WebSocketTransport {
     fn connect(
         &self,
         config: &WsConfig,
+        settings: &Settings,
     ) -> impl Future<Output = Result<(Self::Session, Self::LogReceiver), TransportError>> + Send;
 }
 
@@ -125,6 +126,7 @@ pub trait GrpcTransport {
         metadata_headers: &[Header],
         auth: &Auth,
         timeout: Duration,
+        settings: &Settings,
     ) -> impl Future<Output = Result<Self::CallResult, Self::Error>> + Send;
 }
 

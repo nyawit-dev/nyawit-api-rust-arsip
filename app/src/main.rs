@@ -163,6 +163,8 @@ impl PrefSection {
 enum SettingField {
     ProxyUrl,
     ProxyBypass,
+    ProxyPac,
+    DotEnv,
     CustomCa,
     ClientCerts,
     GlobalVars,
@@ -201,6 +203,13 @@ fn theme_style_of(id: StyleId) -> ThemeStyle {
         StyleId::Terminal => ThemeStyle::Terminal,
         StyleId::MinimalLight => ThemeStyle::MinimalLight,
     }
+}
+
+/// Splitter yang sedang di-drag (sidebar / panel response).
+#[derive(Clone, Copy, PartialEq)]
+enum SplitDrag {
+    Sidebar,
+    Response,
 }
 
 #[allow(clippy::struct_excessive_bools)] // state panel shell
@@ -258,6 +267,14 @@ struct Shell {
     prompt_vars_text: String,
     proxy_url_text: String,
     proxy_bypass_text: String,
+    proxy_pac_text: String,
+    dotenv_text: String,
+    split_drag: Option<(SplitDrag, f32, u16)>,
+    import_loading: bool,
+    import_error: Option<String>,
+    last_import_path: String,
+    runner_running: bool,
+    focus_cycle: usize,
     custom_ca_text: String,
     client_certs_text: String,
     active_setting: Option<SettingField>,
@@ -300,7 +317,8 @@ impl Shell {
             .unwrap_or_default();
         // Style tema dari settings.yaml (default Material 3);
         // tema ini disalurkan ke semua fitur sebagai state shell.
-        let theme = Theme::for_style(style_id_of(settings.theme_style));
+        let theme = Theme::for_style(style_id_of(settings.theme_style))
+            .with_scale(settings.font_size, settings.zoom_percent);
 
         let session = container
             .storage
@@ -338,7 +356,7 @@ impl Shell {
         let environments = cx.new(|cx| {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
-        let history = cx.new(|_| HistoryView::new(theme, stored_history));
+        let history = cx.new(|cx| HistoryView::new(theme, stored_history, cx));
         let stored_cookies = container
             .manage_cookies
             .as_ref()
@@ -355,6 +373,7 @@ impl Shell {
                 this.persist_session(cx);
             }
             CollectionsEvent::ImportCollection(path) => this.import_collection(path, cx),
+            CollectionsEvent::PickImportFile => Shell::pick_import_file(cx),
             CollectionsEvent::ExportCollection(name) => this.export_collection(name, cx),
             CollectionsEvent::Changed {
                 collection,
@@ -501,6 +520,11 @@ impl Shell {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
+        let dotenv_text = container
+            .storage
+            .as_ref()
+            .and_then(|storage| std::fs::read_to_string(storage.dotenv_path()).ok())
+            .unwrap_or_default();
         let global_vars_text = variables_to_text(&settings.global_variables);
         let prompt_vars_text = variables_to_text(&settings.prompt_variables);
         let mut shell = Self {
@@ -561,6 +585,14 @@ impl Shell {
             prompt_vars_text,
             proxy_url_text: settings.proxy_url.clone(),
             proxy_bypass_text: settings.proxy_bypass.clone(),
+            proxy_pac_text: settings.proxy_pac_url.clone(),
+            dotenv_text,
+            split_drag: None,
+            import_loading: false,
+            import_error: None,
+            last_import_path: String::new(),
+            runner_running: false,
+            focus_cycle: 0,
             custom_ca_text: settings.custom_ca_path.clone(),
             client_certs_text,
             active_setting: None,
@@ -636,6 +668,11 @@ impl Shell {
             EditorEvent::Introspect(request) => {
                 this.graphql_introspect(editor.clone(), request, cx);
             }
+            EditorEvent::PickBodyFile => {
+                if let Some(index) = this.tab_index_of_editor(&editor) {
+                    Shell::pick_body_file(index, cx);
+                }
+            }
         });
         let sub_response = cx.subscribe(&response, |this, response, event, cx| match event {
             ResponseEvent::StartSse => {
@@ -672,6 +709,17 @@ impl Shell {
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
                     this.save_example(index, "bookmark".to_string(), cx);
+                }
+            }
+            ResponseEvent::Retry => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.response.entity_id() == response.entity_id())
+                {
+                    this.active_tab = index;
+                    let request = this.tabs[index].editor.read(cx).build_request();
+                    this.send_request(&request, cx);
                 }
             }
             ResponseEvent::Download => {
@@ -752,6 +800,15 @@ impl Shell {
                     .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
                 {
                     this.grpc_call(index, config, true, cx);
+                }
+            }
+            GrpcEvent::PickProtoFile => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
+                {
+                    Shell::pick_proto_file(index, cx);
                 }
             }
         });
@@ -920,6 +977,7 @@ impl Shell {
         self.status_left = "mengirim...".into();
         if let Some(tab) = self.tabs.get(self.active_tab) {
             let view = tab.response.clone();
+            view.update(cx, |view, cx| view.set_loading(true, cx));
             let entry = TimelineEntry {
                 label: format!("kirim {} {}", request.method, request.name),
                 detail: request.url.clone(),
@@ -1112,6 +1170,11 @@ impl Shell {
     /// WSDL/YAML/cURL) lewat `pkg/migration`; hasil disimpan
     /// sebagai YAML `*.nyawit.yaml` + environment ikut terbawa.
     fn import_collection(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.import_loading = true;
+        self.import_error = None;
+        self.last_import_path = path.to_string();
+        self.status_left = format!("mengimport {path}...").into();
+        cx.notify();
         let path_ref = std::path::Path::new(path);
         let result = match &self.container.import_collection {
             Some(uc) => uc.execute_path_and_save(path_ref),
@@ -1140,9 +1203,11 @@ impl Shell {
                 .into();
             }
             Err(error) => {
+                self.import_error = Some(format!("Import gagal: {error}"));
                 self.status_left = format!("import gagal: {error}").into();
             }
         }
+        self.import_loading = false;
         cx.notify();
     }
 
@@ -2392,18 +2457,21 @@ impl Shell {
             AppAction::ZoomIn => {
                 self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(200);
                 self.persist_settings();
+                self.refresh_theme_scale(cx);
                 self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
                 cx.notify();
             }
             AppAction::ZoomOut => {
                 self.settings.zoom_percent = self.settings.zoom_percent.saturating_sub(10).max(50);
                 self.persist_settings();
+                self.refresh_theme_scale(cx);
                 self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
                 cx.notify();
             }
             AppAction::ZoomReset => {
                 self.settings.zoom_percent = 100;
                 self.persist_settings();
+                self.refresh_theme_scale(cx);
                 self.status_left = "zoom 100%".into();
                 cx.notify();
             }
@@ -2514,6 +2582,50 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        // F6: siklus fokus editor -> collections -> response
+        // -> history (urutan Tab antar panel, putaran poles A).
+        if event.keystroke.key == "f6" {
+            self.focus_cycle = (self.focus_cycle + 1) % 4;
+            let handle = match self.focus_cycle {
+                0 => self
+                    .tabs
+                    .get(self.active_tab)
+                    .map(|tab| tab.editor.read(cx).focus_handle()),
+                1 => Some(self.collections.read(cx).focus_handle()),
+                2 => self
+                    .tabs
+                    .get(self.active_tab)
+                    .map(|tab| tab.response.read(cx).focus_handle()),
+                _ => Some(self.history.read(cx).focus_handle()),
+            };
+            if let Some(handle) = handle {
+                window.focus(&handle, cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Esc menutup dialog/panel teratas (putaran poles A).
+        if event.keystroke.key == "escape" && !modifiers.control && !modifiers.platform {
+            if self.about_open {
+                self.about_open = false;
+            } else if self.changelog_open {
+                self.changelog_open = false;
+            } else if self.notifications_open {
+                self.notifications_open = false;
+            } else if self.terminal_open {
+                self.terminal_open = false;
+            } else if self.settings_open {
+                self.settings_open = false;
+            } else if self.active_setting.is_some() {
+                self.active_setting = None;
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // Field settings/terminal yang aktif ditangani
         // on_settings_key; chord modifier tetap global.
         let Some(chord) = chord_from_parts(
@@ -2618,6 +2730,7 @@ impl Shell {
     /// dijembatani per request, stop lewat `AtomicBool`.
     #[allow(clippy::too_many_lines)]
     fn start_runner(&mut self, config: &domain::RunnerConfig, cx: &mut Context<Self>) {
+        self.runner_running = true;
         let collections = self
             .container
             .manage_collections
@@ -2769,6 +2882,7 @@ impl Shell {
                     this.status_left = line.into();
                 }
                 if done {
+                    this.runner_running = false;
                     view.update(cx, |view, cx| view.set_running(false, cx));
                     this.refresh_history(cx);
                 }
@@ -2866,6 +2980,8 @@ impl Shell {
         match field {
             SettingField::ProxyUrl => &mut self.proxy_url_text,
             SettingField::ProxyBypass => &mut self.proxy_bypass_text,
+            SettingField::ProxyPac => &mut self.proxy_pac_text,
+            SettingField::DotEnv => &mut self.dotenv_text,
             SettingField::CustomCa => &mut self.custom_ca_text,
             SettingField::ClientCerts => &mut self.client_certs_text,
             SettingField::GlobalVars => &mut self.global_vars_text,
@@ -2892,6 +3008,15 @@ impl Shell {
         let Some(field) = self.active_setting else {
             return;
         };
+        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
+            && event.keystroke.key == "v"
+        {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                self.setting_text_mut(field).push_str(&pasted);
+            }
+            cx.notify();
+            return;
+        }
         match event.keystroke.key.as_str() {
             "backspace" => {
                 self.setting_text_mut(field).pop();
@@ -2913,6 +3038,7 @@ impl Shell {
                         | SettingField::Keybindings
                         | SettingField::WorkspaceDocs
                         | SettingField::WorkspaceVars
+                        | SettingField::DotEnv
                 ) {
                     self.setting_text_mut(field).push('\n');
                 } else {
@@ -2935,6 +3061,7 @@ impl Shell {
     fn apply_settings_texts(&mut self) {
         self.settings.proxy_url = self.proxy_url_text.trim().to_string();
         self.settings.proxy_bypass = self.proxy_bypass_text.trim().to_string();
+        self.settings.proxy_pac_url = self.proxy_pac_text.trim().to_string();
         self.settings.custom_ca_path = self.custom_ca_text.trim().to_string();
         self.settings.client_certs = self
             .client_certs_text
@@ -3011,7 +3138,8 @@ impl Shell {
     /// menerima tema baru, pilihan tersimpan ke settings.yaml.
     fn apply_style(&mut self, id: StyleId, cx: &mut Context<Self>) {
         self.settings.theme_style = theme_style_of(id);
-        self.theme = Theme::for_style(id);
+        self.theme =
+            Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
         let theme = self.theme;
         self.collections
             .update(cx, |view, cx| view.set_theme(theme, cx));
@@ -3046,6 +3174,150 @@ impl Shell {
     /// Hubungkan sesi WebSocket tab: thread latar menjalankan
     /// runtime tokio + sesi core, log dijembatani ke GPUI.
     #[allow(clippy::too_many_lines)]
+    /// Settings efektif: proxy/certs/CA collection konteks
+    /// menimpa global (dipakai HTTP/WS/gRPC/runner).
+    fn effective_settings(&self) -> Settings {
+        self.collection_context.as_ref().map_or_else(
+            || self.settings.clone(),
+            |collection| collection.effective_settings(&self.settings),
+        )
+    }
+
+    /// Pemilih file native GPUI (`prompt_for_paths`, dialog OS —
+    /// setara rfd tanpa dependensi tambahan). Hasil pertama
+    /// diteruskan ke `apply`.
+    fn pick_path(
+        directories: bool,
+        prompt: &'static str,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, String, &mut Context<Self>) + 'static,
+    ) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let picked = receiver.await;
+            let () = entity.update(cx, |this, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        apply(this, path.display().to_string(), cx);
+                    }
+                }
+                Ok(Ok(None)) => {
+                    this.status_left = "pemilihan file dibatalkan".into();
+                    cx.notify();
+                }
+                Ok(Err(error)) => {
+                    this.status_left = format!("pemilih file gagal: {error}").into();
+                    cx.notify();
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    fn pick_import_file(cx: &mut Context<Self>) {
+        Self::pick_path(true, "Import collection", cx, |this, path, cx| {
+            this.import_collection(&path, cx);
+        });
+    }
+
+    fn pick_body_file(index: usize, cx: &mut Context<Self>) {
+        Self::pick_path(false, "Pilih file upload", cx, move |this, path, cx| {
+            if let Some(tab) = this.tabs.get(index) {
+                let editor = tab.editor.clone();
+                editor.update(cx, |view, cx| view.set_body_file_path(path, cx));
+            }
+            cx.notify();
+        });
+    }
+
+    fn pick_proto_file(index: usize, cx: &mut Context<Self>) {
+        Self::pick_path(false, "Pilih file .proto", cx, move |this, path, cx| {
+            if let Some(tab) = this.tabs.get(index) {
+                let grpc = tab.grpc.clone();
+                grpc.update(cx, |view, cx| view.set_proto_path(path, cx));
+            }
+            cx.notify();
+        });
+    }
+
+    /// Pilih file CA kustom / sertifikat klien dari Preferences.
+    fn pick_cert_file(ca: bool, cx: &mut Context<Self>) {
+        Self::pick_path(false, "Pilih file sertifikat", cx, move |this, path, cx| {
+            if ca {
+                this.custom_ca_text = path;
+            } else if this.client_certs_text.trim().is_empty() {
+                this.client_certs_text = format!("*={path}");
+            } else {
+                this.client_certs_text.push_str("\n*=");
+                this.client_certs_text.push_str(&path);
+            }
+            this.apply_settings_texts();
+            cx.notify();
+        });
+    }
+
+    /// Simpan editor .env ke folder data + muat ulang variabel.
+    fn save_dotenv(&mut self, cx: &mut Context<Self>) {
+        let document = domain::DotEnvDocument::parse(&self.dotenv_text);
+        let problems = document.problems();
+        let Some(storage) = &self.container.storage else {
+            self.status_left = "storage tidak tersedia untuk .env".into();
+            cx.notify();
+            return;
+        };
+        match std::fs::write(storage.dotenv_path(), document.render()) {
+            Ok(()) => {
+                self.dotenv_text = document.render();
+                self.apply_dotenv(cx);
+                self.status_left = if problems.is_empty() {
+                    format!(".env tersimpan ({} variabel)", document.entries().len()).into()
+                } else {
+                    format!(".env tersimpan; peringatan: {}", problems.join("; ")).into()
+                };
+            }
+            Err(error) => {
+                self.status_left = format!("gagal menulis .env: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Terapkan ulang skala teks tema (zoom/font) ke semua fitur.
+    fn refresh_theme_scale(&mut self, cx: &mut Context<Self>) {
+        let id = self.theme.style_id;
+        self.theme =
+            Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
+        let theme = self.theme;
+        self.collections
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.runner.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.mock.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.git.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.environments
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.history
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.cookies
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        for tab in &self.tabs {
+            tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.response
+                .update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.websocket
+                .update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.grpc.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn connect_websocket(&mut self, index: usize, config: WsConfig, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
@@ -3060,10 +3332,11 @@ impl Shell {
 
         let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<WsBridge>();
         let websocket_transport = self.container.websocket_transport;
+        let settings = self.effective_settings();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
             runtime.block_on(async move {
-                match websocket_transport.connect(&config).await {
+                match websocket_transport.connect(&config, &settings).await {
                     Ok((handle, mut log_rx)) => {
                         if bridge_tx.send(WsBridge::Connected(handle)).is_err() {
                             return;
@@ -3354,6 +3627,7 @@ impl Shell {
         self.status_left = "gRPC berjalan...".into();
         cx.notify();
         let grpc_transport = self.container.grpc_transport;
+        let settings = self.effective_settings();
 
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| {
@@ -3378,6 +3652,7 @@ impl Shell {
                                 &config.metadata,
                                 &config.auth,
                                 timeout,
+                                &settings,
                             )
                             .await?
                         } else {
@@ -3420,6 +3695,7 @@ impl Shell {
                                 &config.metadata,
                                 &config.auth,
                                 timeout,
+                                &settings,
                             )
                             .await
                         {
@@ -3753,6 +4029,25 @@ impl Shell {
                         domain::mask_secret(&self.ai_api_key_text)
                     ))),
             );
+        if self.ai_chat.is_empty() {
+            panel = panel.child(components::empty_state(
+                &theme,
+                Icon::Bolt,
+                "Belum ada percakapan AI",
+                "Tanya AI, generate script, atau jelaskan script tab aktif.",
+            ));
+        }
+        if self.ai_status.contains("berpikir") || self.ai_status.contains("menguji") {
+            panel = panel.child(components::loading_state(&theme, &self.ai_status.clone()));
+        } else if self.ai_status.contains("gagal") {
+            panel = panel.child(
+                components::error_banner(&theme, "ai-error-retry", &self.ai_status.clone(), true)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.ai_send("chat", cx)),
+                    ),
+            );
+        }
         for message in self.ai_chat.iter().rev().take(12).rev() {
             panel = panel.child(
                 div()
@@ -4148,7 +4443,7 @@ impl Shell {
                 }),
             ),
         );
-        let drawer_width = (300. * f32::from(self.settings.zoom_percent) / 100.).clamp(220., 520.);
+        let drawer_width = f32::from(self.settings.sidebar_width).clamp(220., 560.);
         let mut drawer = div()
             .w(px(drawer_width))
             .h_full()
@@ -4166,7 +4461,7 @@ impl Shell {
                     .child(
                         div()
                             .font_family(theme.tokens().label_font())
-                            .text_size(typography::TITLE_LARGE.size)
+                            .text_size(theme.text(typography::TITLE_LARGE))
                             .font_weight(theme.tokens().label_weight)
                             .text_color(theme.on_surface)
                             .child(SharedString::from(
@@ -4240,7 +4535,33 @@ impl Shell {
             );
         }
         if matches!(section, SidebarSection::All | SidebarSection::Environments) {
-            drawer = drawer.child(self.environments.clone());
+            drawer = drawer.child(self.environments.clone()).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(components::section_title(&theme, Icon::Code, "File .env"))
+                    .child(self.setting_field(
+                        cx,
+                        "dotenv-editor",
+                        ".env folder data (KUNCI=nilai per baris, # komentar)",
+                        &self.dotenv_text.clone(),
+                        SettingField::DotEnv,
+                    ))
+                    .child(
+                        components::button(
+                            &theme,
+                            "dotenv-save",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Save),
+                            "Simpan .env",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.save_dotenv(cx)),
+                        ),
+                    ),
+            );
         }
         if matches!(section, SidebarSection::All | SidebarSection::Collections) {
             drawer = drawer.child(self.collections.clone());
@@ -4270,7 +4591,19 @@ impl Shell {
         if matches!(section, SidebarSection::All | SidebarSection::History) {
             drawer = drawer.child(self.history.clone());
         }
-        div().flex().h_full().child(rail).child(drawer)
+        div().flex().h_full().child(rail).child(drawer).child(
+            components::splitter(&theme, "sidebar-splitter", true).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.split_drag = Some((
+                        SplitDrag::Sidebar,
+                        f32::from(event.position.x),
+                        this.settings.sidebar_width,
+                    ));
+                    cx.notify();
+                }),
+            ),
+        )
     }
 
     #[allow(clippy::too_many_lines)]
@@ -4299,7 +4632,13 @@ impl Shell {
                 ),
             );
             bar = bar.child(
-                components::icon_button(&theme, ("tab-close", index), Icon::Close).on_mouse_down(
+                components::icon_button_tooltip(
+                    &theme,
+                    ("tab-close", index),
+                    Icon::Close,
+                    "Tutup tab (Ctrl+W)",
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.close_tab(index, cx)),
                 ),
@@ -4421,9 +4760,11 @@ impl Shell {
         let theme = self.theme;
         let mut spec = TextField::new(label, value, self.active_setting == Some(field));
         spec.leading = Some(match field {
-            SettingField::ProxyUrl | SettingField::ProxyBypass | SettingField::SpecSource => {
-                Icon::Globe
-            }
+            SettingField::ProxyUrl
+            | SettingField::ProxyBypass
+            | SettingField::ProxyPac
+            | SettingField::SpecSource => Icon::Globe,
+            SettingField::DotEnv => Icon::Code,
             SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
             SettingField::GlobalVars | SettingField::PromptVars | SettingField::Keybindings => {
                 Icon::Code
@@ -4809,7 +5150,7 @@ impl Shell {
                     .child(
                         div()
                             .font_family(theme.tokens().label_font())
-                            .text_size(typography::BODY_SMALL.size)
+                            .text_size(theme.text(typography::BODY_SMALL))
                             .text_color(theme.on_surface_variant)
                             .child(SharedString::from(theme.style_id.description())),
                     )
@@ -4832,6 +5173,7 @@ impl Shell {
                                         this.settings.font_size =
                                             this.settings.font_size.saturating_sub(1).max(10);
                                         this.persist_settings();
+                                        this.refresh_theme_scale(cx);
                                         cx.notify();
                                     }),
                                 ),
@@ -4850,6 +5192,7 @@ impl Shell {
                                         this.settings.font_size =
                                             (this.settings.font_size + 1).min(24);
                                         this.persist_settings();
+                                        this.refresh_theme_scale(cx);
                                         cx.notify();
                                     }),
                                 ),
@@ -4936,7 +5279,7 @@ impl Shell {
                             ButtonVariant::Outlined,
                             Some(Icon::Globe),
                             format!(
-                                "Proxy: {} (klik ganti off/manual/system)",
+                                "Proxy: {} (klik ganti off/manual/system/pac)",
                                 self.settings.proxy_mode.label()
                             ),
                         )
@@ -4962,7 +5305,34 @@ impl Shell {
                         "Proxy bypass (koma: localhost,*.internal)",
                         &self.proxy_bypass_text.clone(),
                         SettingField::ProxyBypass,
-                    ));
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "proxy-pac",
+                        "Sumber PAC (path file .pac / URL http://...)",
+                        &self.proxy_pac_text.clone(),
+                        SettingField::ProxyPac,
+                    ))
+                    .child(
+                        components::button(
+                            &theme,
+                            "proxy-pac-pick",
+                            ButtonVariant::Text,
+                            Some(Icon::FolderOpen),
+                            "Pilih file .pac (native)...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_this, _, _, cx| {
+                                Shell::pick_path(false, "Pilih file PAC", cx, |this, path, cx| {
+                                    this.proxy_pac_text = path;
+                                    this.settings.proxy_mode = domain::models::ProxyMode::Pac;
+                                    this.apply_settings_texts();
+                                    cx.notify();
+                                });
+                            }),
+                        ),
+                    );
             }
             PrefSection::Certs => {
                 panel = panel
@@ -4973,13 +5343,39 @@ impl Shell {
                         &self.custom_ca_text.clone(),
                         SettingField::CustomCa,
                     ))
+                    .child(
+                        components::button(
+                            &theme,
+                            "ca-pick",
+                            ButtonVariant::Text,
+                            Some(Icon::FolderOpen),
+                            "Pilih file CA (native)...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_this, _, _, cx| Shell::pick_cert_file(true, cx)),
+                        ),
+                    )
                     .child(self.setting_field(
                         cx,
                         "client-certs",
                         "Sertifikat klien mTLS per baris: host=path.pem|.p12|passphrase",
                         &self.client_certs_text.clone(),
                         SettingField::ClientCerts,
-                    ));
+                    ))
+                    .child(
+                        components::button(
+                            &theme,
+                            "cert-pick",
+                            ButtonVariant::Text,
+                            Some(Icon::FolderOpen),
+                            "Pilih sertifikat klien (native)...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_this, _, _, cx| Shell::pick_cert_file(false, cx)),
+                        ),
+                    );
             }
             PrefSection::Ai => {
                 let suggestions = domain::model_suggestions(&self.ai_model_text);
@@ -5419,6 +5815,7 @@ impl Shell {
 }
 
 impl Render for Shell {
+    #[allow(clippy::too_many_lines)] // rakitan shell: rail+drawer+main+overlay
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_started = std::time::Instant::now();
         let theme = self.theme;
@@ -5451,6 +5848,29 @@ impl Render for Shell {
         if self.about_open {
             main_column = main_column.child(self.render_about(cx));
         }
+        if self.import_loading {
+            main_column = main_column.child(components::loading_state(
+                &theme,
+                "Mengimport collection...",
+            ));
+        }
+        if let Some(error) = &self.import_error {
+            main_column = main_column.child(
+                components::error_banner(&theme, "import-error-retry", error, true).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        let path = this.last_import_path.clone();
+                        if !path.is_empty() {
+                            this.import_collection(&path, cx);
+                        }
+                    }),
+                ),
+            );
+        }
+        if self.runner_running {
+            main_column =
+                main_column.child(components::loading_state(&theme, "Runner berjalan..."));
+        }
         if self.sidebar_section == SidebarSection::Home {
             main_column = main_column.child(self.render_home(cx));
         } else if self.sidebar_section == SidebarSection::Git {
@@ -5464,12 +5884,27 @@ impl Render for Shell {
         } else if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
             main_column = main_column.child(self.mock.clone());
         } else if let Some(tab) = self.tabs.get(self.active_tab) {
-            main_column = main_column.child(tab.editor.clone());
-            main_column = match tab.kind {
-                RequestKind::WebSocket => main_column.child(tab.websocket.clone()),
-                RequestKind::Grpc => main_column.child(tab.grpc.clone()),
-                RequestKind::Http | RequestKind::GraphQl => main_column.child(tab.response.clone()),
+            main_column = main_column.child(tab.editor.clone()).child(
+                components::splitter(&theme, "response-splitter", false).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.split_drag = Some((
+                            SplitDrag::Response,
+                            f32::from(event.position.y),
+                            this.settings.response_height,
+                        ));
+                        cx.notify();
+                    }),
+                ),
+            );
+            let panel = match tab.kind {
+                RequestKind::WebSocket => div().child(tab.websocket.clone()),
+                RequestKind::Grpc => div().child(tab.grpc.clone()),
+                RequestKind::Http | RequestKind::GraphQl => div().child(tab.response.clone()),
             };
+            main_column = main_column.child(panel.h(px(
+                f32::from(self.settings.response_height).clamp(160., 720.),
+            )));
         }
 
         let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
@@ -5483,8 +5918,46 @@ impl Render for Shell {
         theme
             .style()
             .backdrop(&theme)
+            .text_size(px(f32::from(self.settings.font_size)
+                * f32::from(self.settings.zoom_percent)
+                / 100.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_root_key))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((drag, start, original)) = this.split_drag {
+                    let delta = match drag {
+                        SplitDrag::Sidebar => f32::from(event.position.x) - start,
+                        // Seret splitter ke atas = panel response
+                        // lebih tinggi.
+                        SplitDrag::Response => start - f32::from(event.position.y),
+                    };
+                    let value = (f32::from(original) + delta).round();
+                    match drag {
+                        SplitDrag::Sidebar => {
+                            #[allow(clippy::cast_sign_loss)]
+                            {
+                                this.settings.sidebar_width = value.clamp(220., 560.) as u16;
+                            }
+                        }
+                        SplitDrag::Response => {
+                            #[allow(clippy::cast_sign_loss)]
+                            {
+                                this.settings.response_height = value.clamp(160., 720.) as u16;
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.split_drag.take().is_some() {
+                        this.persist_settings();
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 div()
                     .flex()

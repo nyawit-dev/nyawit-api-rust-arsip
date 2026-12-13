@@ -10,8 +10,9 @@ penting ditulis dalam Bahasa Indonesia.
 ![Editor POST dengan body JSON](docs/screenshots/editor-post.png)
 
 *Pratinjau tampilan style Material 3 obsidian/cyan (mockup PIL
-dari token desain pkg/ui; bukan tangkapan layar asli, jendela
-GPUI asli perlu desktop). Tema adalah sistem style komponen
+diperbarui v0.13.0 dari token desain pkg/ui — splitter panel,
+editor .env, content-type bebas; bukan tangkapan layar asli,
+jendela GPUI asli perlu desktop). Tema adalah sistem style komponen
 seperti launcher-tv — 6 style (Material 3, Glass, Brutalist,
 Soft, Terminal, Minimal Light), tiap style bahasa komponennya
 sendiri, diganti live di Settings dan tersimpan di
@@ -145,7 +146,9 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   cari tipe/field, dokumentasi per tipe, visual builder field
   root yang menggenerate query)
 - **WebSocket** ws/wss: headers handshake + auth subset,
-  connect/kirim teks/ping/close, log pesan berwarna
+  connect/kirim teks/ping/close, log pesan berwarna; proxy
+  (manual/system/PAC + bypass), CA kustom, dan mTLS per host
+  dari Settings/collection ikut dipakai (juga untuk gRPC)
 - **SSE**: stream text/event-stream ke log panel response
   (Mulai/Berhenti), parser event/id/data/retry
 - **gRPC dinamis tanpa protoc**: file .proto dikompilasi protox,
@@ -167,7 +170,8 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
 - **Import/export + migrasi format** (`pkg/migration`, auto-detect):
   import Postman Collection v2.1 + environment, folder Bruno
   (`bruno.json` + `.bru` + `environments/*.bru`, sumber import saja),
-  OpenAPI 3/Swagger 2 (JSON/YAML), Insomnia v4, WSDL (request SOAP),
+  OpenAPI 3/Swagger 2 (JSON/YAML), Insomnia v4 JSON + v5 YAML,
+  WSDL (request SOAP),
   paste cURL, dan YAML kita sendiri; export Postman/YAML/OpenAPI;
   codegen snippet curl/HTTPie/JS fetch/Python requests/Go/Rust
   reqwest, **OpenCollection + ZIP** import/export, **HTML docs**
@@ -182,7 +186,8 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   script/tests/docs Markdown), docs/tags/examples per request,
   settings per-request (timeout/redirect/auth-redirect/encoding).
   File collection yang berubah di disk auto-refresh (`notify`),
-  `.env` folder data dimuat sebagai variabel global, tab
+  `.env` folder data dimuat sebagai variabel global + editor
+  .env GUI (rail Env, komentar dipertahankan), tab
   di-restore dari `session.yaml` (+ reopen closed, save all,
   recent collections)
 - **Runner** GUI + CLI: pilih/urutan request, delay, tag
@@ -223,7 +228,14 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   (rail AI, Preferences > AI, CLI `ai`)
 - **Preferences** per seksi General/Display/Keybindings/Proxy/
   Certs/AI/Beta/Cache/About-Golden: timeout, redirect, TLS,
-  proxy, CA/mTLS, cookie, auto-save + delay, font/zoom,
+  proxy manual/system/PAC (`FindProxyForURL` subset: file .pac
+  lokal / URL http), CA/mTLS, cookie, auto-save + delay,
+  font/zoom menskala semua teks (faktor skala tema), splitter
+  sidebar + panel response bisa di-drag dan persisten, tooltip
+  icon button, empty/loading/error state + coba lagi, pemilih
+  file native OS (import/upload/.proto/sertifikat), editor
+  berkursor + seleksi + clipboard (Ctrl+A/C/X/V, Home/End,
+  panah, Shift+Tab), Esc menutup dialog, F6 siklus fokus panel,
   keybinding kustom, toggle beta, bersihkan cache; onboarding
   pertama, notifikasi, changelog viewer, terminal
   terintegrasi, monitor CPU/RAM proses, devtools console +
@@ -237,7 +249,10 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   environment>workspace>global>dynamic (`{{$randomUUID}}` dst), prompt
   variable `{{?nama}}`, secret dimask, `bru.sendRequest`/
   `runRequest`/`setNextRequest`/`skipRequest`/`visualize`,
-  cookie jar + token OAuth2 dari script, translasi `pm.*`
+  cookie jar + token OAuth2 dari script, library lokal
+  `bru.requireLocal`/`importLocal` (mode developer, CommonJS
+  mini + cache), test async + top-level await + setTimeout,
+  translasi `pm.*`
   Postman saat import. Tab editor Script/Tests/Assertions,
   tab response Tests/Preview. Detail: docs/SCRIPTING.md,
   contoh: examples/scripting-collection.json
@@ -255,7 +270,7 @@ Import (auto-detect dari isi file/folder, GUI + CLI `import`):
 Postman collection/environment, folder Bruno (`bruno.json`,
 `collection.bru`, `folder.bru`, request `.bru`,
 `environments/*.bru` — **sumber import saja**, bukan format
-simpan), OpenAPI 3/Swagger 2, Insomnia export v4, WSDL (SOAP),
+simpan), OpenAPI 3/Swagger 2, Insomnia export v4 JSON/v5 YAML, WSDL (SOAP),
 teks cURL, OpenCollection, ZIP, dan YAML kita. Export:
 `--format postman|yaml|openapi|opencollection|html|zip`.
 Mock tersimpan di `mocks.yaml`.

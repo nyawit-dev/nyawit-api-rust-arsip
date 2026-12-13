@@ -265,6 +265,14 @@ impl Render for GitView {
                         GitCommand::Diff(None, true),
                     )),
             );
+        if self.status.is_none() && self.output.is_empty() {
+            column = column.child(components::empty_state(
+                &theme,
+                Icon::Code,
+                "Git Studio",
+                "Tekan Status untuk memuat keadaan repo folder di atas.",
+            ));
+        }
         if let Some(status) = &self.status {
             column = column.child(
                 div()
@@ -456,6 +464,6 @@ impl Render for GitView {
                     .child(SharedString::from(line.clone())),
             );
         }
-        column
+        components::scroll_area("git-scroll", 640., column)
     }
 }

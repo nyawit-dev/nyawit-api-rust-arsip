@@ -16,5 +16,6 @@ pub use graphql::graphql_introspect;
 pub use grpc::TonicGrpcTransport;
 pub use sse::{collect_sse, sse_request, stream_sse, stream_sse_cancellable, ReqwestSseTransport};
 pub use websocket::{
-    connect_ws, ws_roundtrip, TungsteniteWebSocketTransport, WsCommand, WsSessionHandle,
+    connect_ws, connect_ws_with_settings, ws_roundtrip, ws_roundtrip_with_settings,
+    TungsteniteWebSocketTransport, WsCommand, WsSessionHandle,
 };

@@ -52,6 +52,7 @@ struct Inner {
 }
 
 impl ScriptEngine for RquickJsScriptEngine {
+    #[allow(clippy::too_many_lines)] // boot + drain async + masking
     fn execute(
         &self,
         script: &str,
@@ -118,8 +119,45 @@ impl ScriptEngine for RquickJsScriptEngine {
                 .map_err(|error| error.to_string())?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|error| error_message(&ctx, &error))?;
-            ctx.eval::<(), _>(script)
+            // Top-level await: bungkus script sebagai async IIFE;
+            // error async ditangkap ke __scriptError.
+            let wrapped;
+            let source: &str = if script.contains("await") {
+                wrapped = format!(
+                    "(async () => {{\n{script}\n}})().catch((e) => {{ globalThis.__scriptError = e && e.message ? String(e.message) : String(e); }});"
+                );
+                &wrapped
+            } else {
+                script
+            };
+            ctx.eval::<(), _>(source)
                 .map_err(|error| error_message(&ctx, &error))?;
+            // Drain promise job (test async / top-level await)
+            // + timer antre sampai selesai/macet/deadline.
+            loop {
+                ctx.drain_jobs()
+                    .map_err(|error| format!("job async script gagal: {error:?}"))?;
+                let script_error = ctx
+                    .eval::<String, _>("__scriptError")
+                    .unwrap_or_default();
+                if !script_error.is_empty() {
+                    return Err(script_error);
+                }
+                let timers = ctx.eval::<i32, _>("__runTimers()").unwrap_or(0);
+                if timers > 0 {
+                    if Instant::now() > deadline {
+                        return Err("timeout menunggu test async".to_string());
+                    }
+                    continue;
+                }
+                let pending = ctx.eval::<i32, _>("__pendingTests()").unwrap_or(0);
+                if pending > 0 {
+                    return Err(format!(
+                        "{pending} test async tidak pernah selesai (promise menggantung)"
+                    ));
+                }
+                break;
+            }
             ctx.eval::<String, _>("__finish()")
                 .map_err(|error| error_message(&ctx, &error))
         });
@@ -470,6 +508,26 @@ fn handle_host(inner: &Rc<RefCell<Inner>>, op: &str, arg: &str) -> String {
                 let path = resolve_path(&state.cwd, &arg_str(&args, "path"));
                 json!({ "value": path.exists() })
             }
+            "requireLocal" => {
+                require_developer(&state, "bru.requireLocal")?;
+                let requested = arg_str(&args, "path");
+                let from = arg_str(&args, "from");
+                let base = if from.is_empty() {
+                    state.cwd.clone()
+                } else {
+                    from
+                };
+                let resolved = resolve_module_path(&base, &requested).ok_or_else(|| {
+                    format!("bru.requireLocal: modul tidak ditemukan: {requested}")
+                })?;
+                let source = std::fs::read_to_string(&resolved)
+                    .map_err(|error| format!("bru.requireLocal {}: {error}", resolved.display()))?;
+                json!({
+                    "path": resolved.display().to_string(),
+                    "dir": resolved.parent().map_or_default(|dir| dir.display().to_string()),
+                    "source": source,
+                })
+            }
             "sendRequest" => {
                 let sender = state
                     .host
@@ -541,6 +599,17 @@ fn require_developer(state: &Inner, api: &str) -> Result<(), String> {
             "{api} hanya tersedia di mode developer (Settings > Script mode); mode safe menolak akses file/env proses"
         ))
     }
+}
+
+/// Resolusi modul lokal: path persis, `+.js`, `/index.js`.
+fn resolve_module_path(cwd: &str, path: &str) -> Option<PathBuf> {
+    let base = resolve_path(cwd, path);
+    let candidates = [
+        base.clone(),
+        base.with_extension("js"),
+        base.join("index.js"),
+    ];
+    candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
 fn resolve_path(cwd: &str, path: &str) -> PathBuf {
@@ -671,6 +740,48 @@ mod tests {
             &mut state,
         );
         assert!(outcome.tests[0].passed, "{outcome:?}");
+    }
+
+    #[test]
+    fn require_local_dan_test_async() {
+        let dir = std::env::temp_dir().join(format!("nyawit-lib-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("lib")).expect("dir");
+        std::fs::write(
+            dir.join("lib/helper.js"),
+            "const base = require('./base'); module.exports = { double: (n) => base.add(n, n) };",
+        )
+        .expect("helper");
+        std::fs::write(dir.join("lib/base.js"), "exports.add = (a, b) => a + b;").expect("base");
+        // Safe mode menolak.
+        let mut state = ScriptState {
+            cwd: dir.display().to_string(),
+            ..ScriptState::default()
+        };
+        let outcome = run("bru.requireLocal('./lib/helper');", &mut state);
+        assert!(outcome.error.is_some(), "{outcome:?}");
+        // Developer: requireLocal + cache + require relatif modul.
+        state.mode = ScriptMode::Developer;
+        let outcome = run(
+            "const h = bru.requireLocal('./lib/helper');\n\
+             const h2 = bru.importLocal('./lib/helper.js');\n\
+             test('lib lokal', () => { expect(h.double(21)).to.equal(42); expect(h).to.equal(h2); });\n\
+             test('async await', async () => { const v = await Promise.resolve(7); expect(v).to.equal(7); });\n\
+             test('async timer', () => new Promise((resolve) => setTimeout(() => { expect(res.status).to.equal(200); resolve(); }, 5)));\n\
+             test('async gagal', async () => { await Promise.resolve(); expect(1).to.equal(2); });",
+            &mut state,
+        );
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert_eq!(outcome.tests.len(), 4, "{outcome:?}");
+        for test in &outcome.tests {
+            assert_eq!(test.passed, test.name != "async gagal", "{test:?}");
+        }
+        // Top-level await.
+        let outcome = run(
+            "const v = await Promise.resolve('siap'); bru.setVar('hasil', v);",
+            &mut state,
+        );
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert_eq!(state.scopes.get_runtime("hasil").as_deref(), Some("siap"));
     }
 
     #[test]

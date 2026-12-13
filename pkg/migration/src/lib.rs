@@ -38,7 +38,7 @@ pub use bruno::{import_bruno_dir, parse_bru_environment, parse_bru_request};
 pub use codegen::{generate_code, CodegenTarget};
 pub use curl::parse_curl;
 pub use html_docs::generate_html_docs;
-pub use insomnia::import_insomnia;
+pub use insomnia::{import_insomnia, import_insomnia_any, import_insomnia_v5};
 pub use openapi::{
     export_openapi, import_openapi, mock_from_openapi, spec_endpoints, spec_info,
     sync_collection_from_openapi,
@@ -235,6 +235,13 @@ pub fn detect_format(text: &str, filename_hint: Option<&str>) -> Option<ImportFo
         {
             return Some(ImportFormat::Insomnia);
         }
+        if value
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|kind| kind.contains("insomnia"))
+        {
+            return Some(ImportFormat::Insomnia);
+        }
         if postman::is_postman_environment(&value) {
             return Some(ImportFormat::Postman);
         }
@@ -312,7 +319,7 @@ pub fn import_text_as(
             })
         }
         ImportFormat::OpenApi => import_openapi(text),
-        ImportFormat::Insomnia => import_insomnia(text),
+        ImportFormat::Insomnia => import_insomnia_any(text),
         ImportFormat::Wsdl => import_wsdl(text),
         ImportFormat::Yaml => {
             // Collection kita, atau environment kita bila tidak

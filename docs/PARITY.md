@@ -12,7 +12,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | HTTP request semua method | ✅ | ✅ | ✅ |
 | GraphQL query+variables | ✅ | ✅ | ✅ |
 | GraphQL introspection + docs explorer + visual builder | ✅ | ✅ introspection, cari tipe/field, docs per tipe, builder field root (query/mutation/subscription) | ✅ |
-| gRPC (proto, metadata, streaming, reflection) | ✅ | 🟡 proto dinamis (protox+prost-reflect, tanpa protoc), metadata, unary + server/client/bidi streaming, reflection v1/v1alpha; batas di catatan batch 2 | 🟡 |
+| gRPC (proto, metadata, streaming, reflection) | ✅ | ✅ proto dinamis (protox+prost-reflect, tanpa protoc), metadata, unary + server/client/bidi streaming, reflection v1/v1alpha, proxy/CA/mTLS dari settings (poles A) | ✅ |
 | WebSocket connect/send/log | ✅ | ✅ ws/wss, headers + auth subset, kirim teks, ping/pong, log GUI/CLI | ✅ |
 | SSE streaming | ✅ | ✅ parser event/id/data/retry, log GUI + CLI `--max-events` | ✅ |
 | SOAP via WSDL import | ✅ | ✅ body XML + SOAP + SOAPAction; import WSDL 1.1 (operasi binding, soapAction, skeleton schema) batch 4 | ✅ |
@@ -31,7 +31,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Auth Akamai EdgeGrid (beta) | ✅ | ✅ EG1-HMAC-SHA256 | ✅ |
 | Auth WSSE | ✅ | ✅ UsernameToken PasswordDigest | ✅ |
 | Client certs mTLS per host + custom CA | ✅ | ✅ PEM/P12 modern+legacy per host, CA bundle | ✅ |
-| Proxy manual/PAC/system + bypass | ✅ | 🟡 manual http/socks5 + bypass + system env; PAC belum | 🟡 |
+| Proxy manual/PAC/system + bypass | ✅ | ✅ manual http/socks5 + bypass + system env + PAC subset (file/URL http) untuk HTTP/SSE/WS/gRPC (poles A) | ✅ |
 | Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | ✅ semua termasuk SPARQL + Binary file (editor/CLI/mesin) | ✅ |
 | Prettify JSON/XML, bulk-edit tabel | ✅ | ✅ prettify JSON/XML + tabel/bulk-edit params/headers + data-type selector | ✅ |
 | Format .bru sebagai storage | ✅ | ⛔ keputusan pengguna 2026-12-14: .bru hanya sumber import (✅ batch 4), format simpan YAML kita | ⛔ |
@@ -42,8 +42,8 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Snapshot/session restore tab, reopen closed, save all | ✅ | ✅ session.yaml restore tab, reopen closed, save all, recent collections | ✅ |
 | Command palette Ctrl+K, sidebar search, tags filter | ✅ | ✅ palette fuzzy aksi/request/collection/env/settings + sidebar search + filter tag | ✅ |
 | Share/export ZIP/YAML/Postman, HTML docs | ✅ | ✅ ZIP/OpenCollection/YAML/Postman/OpenAPI/HTML docs (GUI palette + CLI) | ✅ |
-| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>workspace>global>dynamic (`bru.getWorkspaceVar`), env scope global (folder data, semua workspace) vs workspace, secret mask, prompt/dynamic vars; .env dimuat+diawasi, editor .env khusus belum | 🟡 |
-| Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | 🟡 QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap batch 3, test/expect subset chai; external libs/require + async belum | 🟡 |
+| Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>workspace>global>dynamic (`bru.getWorkspaceVar`), env scope global (folder data, semua workspace) vs workspace, secret mask, prompt/dynamic vars; .env dimuat+diawasi + editor .env GUI (poles A) | ✅ |
+| Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | ✅ QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap, test/expect subset chai, `bru.requireLocal` library lokal + test async/top-level await (poles A) | ✅ |
 | Assertions no-code | ✅ | ✅ tab Assertions editor + CLI --assert, warisan folder/collection | ✅ |
 | Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | ✅ GUI runner (pilih/urut/delay/tag/folder/bail/tests-only/data file/config tersimpan/live+timeline/stop) + CLI setara | ✅ |
 | Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | ✅ semua + header status/waktu/ukuran, layout v/h, error card, examples, render cap (preview HTML sebagai teks, GPUI tanpa webview) | ✅ |
@@ -56,7 +56,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | CLI import + docs generate | ✅ | ✅ import auto-detect + export --format (termasuk zip/html/opencollection) + codegen + `docs generate` + `mock serve` | ✅ |
 | Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | 🟡 via git CLI: status/stage/unstage/commit/branch list-switch-create/pull/push (token env `NYAWIT_GIT_TOKEN` via credential helper, tidak di argv/log)/stash+pop+list/log/diff/daftar konflik/clone/init; GUI `pkg/feature/git` + CLI `git ...`; tanpa merge interaktif/penampil konflik 3-arah | 🟡 |
 | AI assistant beta (chat, inline, generate script) | ✅ | ✅ penyedia OpenAI-compatible (endpoint/model/API key masked, tes koneksi, autocomplete model), chat panel, generate script, inline explain/fix script tab + terapkan kode, CLI `ai test/chat/generate-script/explain/fix/models`; key hanya settings.yaml lokal, diredaksi dari log/error, tidak ikut export | ✅ |
-| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 preferences per seksi General/Display/Keybindings/Proxy/Certs/AI/Beta/Cache + keybinding kustom + auto-save; 22 tema warna asli -> 6 style komponen (keputusan pengguna) | 🟡 |
+| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 preferences per seksi General/Display/Keybindings/Proxy/Certs/AI/Beta/Cache + keybinding kustom + auto-save + zoom/font skala semua teks (poles A); 22 tema warna asli -> 6 style komponen (keputusan pengguna) | 🟡 |
 | Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ✅ cek rilis GitHub + notifikasi (tanpa pasang diam-diam), notifikasi, onboarding, changelog, terminal shell sederhana, monitor CPU/RAM proses | ✅ |
 | Shortcut lengkap kustom | ✅ | ✅ set lengkap (tab/sidebar/send/import/env/new/palette/zoom/preferences/quit/prettify/terminal) + kustom tersimpan | ✅ |
 | Multi-tab, history, environments UI, import auto-detect + export YAML GUI | ✅ | ✅ | ✅ |
@@ -457,3 +457,107 @@ dengan alasan, bukan diam-diam dilewati.
   3-arah, .env editor khusus, 22 tema warna -> 6 style
   komponen, zoom/font sebagian teks. Berikutnya putaran
   poles (perintah pengguna: lanjutkan sampai sempurna).
+
+## Catatan putaran poles A (v0.13.0)
+
+- Review ulang semua baris tabel: sisa 🟡 yang feasible
+  dikerjakan. gRPC/WebSocket kini memakai proxy (manual/
+  system/PAC + bypass), CA kustom, dan mTLS per host dari
+  Settings maupun per-collection (`effective_settings`), sama
+  seperti HTTP/SSE/GraphQL: dial TCP sendiri (HTTP CONNECT +
+  auth, SOCKS5 + auth, SOCKS4a) di `core/src/service/net.rs`,
+  TLS rustls sendiri untuk wss (CA bundle + identity PEM/P12 +
+  verify toggle), tonic `connect_with_connector` + 
+  `ClientTlsConfig` (CA + identity) untuk gRPC. CLI `ws` dan
+  `grpc` menerima flag jaringan bersama (`--proxy`,
+  `--proxy-pac`, `--ca`, `--client-cert`, `--insecure`, ...).
+  Batas jujur: `verify_tls=false` untuk gRPC tidak bisa di
+  tonic (tanpa verifier kustom) — pakai CA kustom; proxy
+  `https://` (TLS ke proxy) diperlakukan CONNECT polos.
+- Proxy PAC: evaluator subset murni di domain
+  (`model/pac.rs`, tanpa menjalankan JS bebas):
+  `FindProxyForURL` dengan if/else-if/else, `shExpMatch`,
+  `dnsDomainIs`, `isPlainHostName`, `isInNet` (host IP literal),
+  `localHostOrDomainIs`, `host ==/!=`, `url.indexOf`, `&&/||/!`;
+  hasil `PROXY/HTTPS/SOCKS/SOCKS5/SOCKS4/DIRECT` berurutan.
+  Sumber: path file `.pac` lokal atau URL `http://` (fetch per
+  request); URL `https://` PAC ditolak jelas (unduh ke file).
+  Kondisi tak dikenal = false (jatuh ke cabang berikutnya).
+  Mode `pac` di Preferences > Proxy + pemilih file native,
+  per-collection `proxy-mode=pac` + `proxy-pac=`, CLI
+  `--proxy-pac`. Berlaku HTTP/SSE/OAuth2/WS/gRPC.
+- Scripting: `bru.requireLocal(path)` / `bru.importLocal`
+  (mode developer saja; safe menolak) memuat file JS lokal
+  sebagai modul CommonJS mini (`module.exports`/`exports.x`,
+  `require` relatif folder modul, cache per path, resolusi
+  persis/`.js`/`index.js`, relatif cwd collection). Test async:
+  `test(name, async () => {...})` dan promise apa pun
+  di-drain job QuickJS sampai selesai; top-level `await`
+  didukung (script dibungkus async IIFE); `setTimeout`/
+  `clearTimeout` antrean (callback jalan urut delay tanpa
+  menunggu sungguhan). Promise menggantung = error jelas.
+- `.env` editor GUI di rail Env: parse/render round-trip
+  mempertahankan komentar/baris rusak (model domain
+  `model/dotenv.rs`), validasi nama + peringatan duplikat,
+  simpan menulis file + muat ulang variabel global.
+- Zoom/font: faktor skala tema pkg/ui (`Theme::with_scale`,
+  zoom x font/14) diterapkan ke semua ukuran tipografi
+  eksplisit komponen/style/fitur + teks warisan root shell;
+  berubah live dari Ctrl+=/-/0 dan Preferences > Display.
+- Pemilih file native OS lewat GPUI `prompt_for_paths`
+  (dialog platform yang sama seperti rfd, tanpa dependensi
+  tambahan): import collection (file/folder), upload
+  binary/multipart di editor Body, file .proto gRPC, CA +
+  sertifikat klien + file .pac di Preferences.
+- Body raw/binary: field Content-Type teks bebas di tab Body
+  (selain selector data-type + tebak dari isi).
+- Import Insomnia v5 YAML (`collection.insomnia.rest/5.0`):
+  pohon `collection:` bersarang `children:` -> folder,
+  auth/body/headers/parameters/scripts, `environments:` +
+  `subEnvironments:`; auto-detect dari `type: ...insomnia...`.
+- UI perfection: komponen bersama baru pkg/ui
+  (`empty_state`, `loading_state`, `error_banner` + coba lagi,
+  `splitter`, `scroll_area`, `with_tooltip`/
+  `icon_button_tooltip` tooltip GPUI asli, model edit teks
+  murni `textedit::TextCursor` ber-tes). Empty state di
+  collections/history/environments/cookies/mock/runner/git/
+  AI/response/WebSocket; loading kirim (panel response)/
+  runner/import/AI; banner error + retry response/import/AI;
+  splitter sidebar + panel response draggable, ukuran
+  persisten di settings.yaml (`sidebar_width`,
+  `response_height`); tooltip semua icon button; scroll
+  container daftar/body/log panjang; editor berkursor +
+  seleksi terlihat + clipboard Ctrl+A/C/X/V + Home/End/panah
+  antar baris + Tab/Shift+Tab semua field + Esc; panah
+  atas/bawah + Enter di collections & history; Esc menutup
+  dialog/panel teratas (palette/settings/notifikasi/
+  changelog/terminal/about); F6 siklus fokus
+  editor/collections/response/history; Ctrl+V di field
+  settings/collections. Spacing/alignment: state baru semua
+  memakai token gap/padding/radius style aktif.
+- Screenshot mockup README diperbarui (PIL dari token;
+  tetap bukan tangkapan asli — jendela GPUI perlu desktop).
+
+### Yang benar-benar mustahil / dibatasi platform (jujur)
+
+- ⛔ Webview tertanam (Collection Apps HTML/JS, preview HTML
+  response, OAuth2 browser tertanam): GPUI tidak menyediakan
+  webview. Pengganti yang ada: Collection App dibuka di
+  browser sistem (file sementara), preview HTML sebagai teks
+  terbaca, OAuth2 auth-code/implicit via browser eksternal +
+  tempel code/token. Baris terkait tetap 🟡 karena fungsi
+  tercapai lewat jalur lain, bukan webview.
+- ⛔ Drag-drop pohon collection: GPUI di sini tidak punya
+  drag-drop pohon yang matang; diganti geser naik/turun +
+  menu pindah folder + panah keyboard (fungsi setara).
+- ⛔ Merge/rebase interaktif + penampil konflik 3-arah Git:
+  butuh editor merge; daftar konflik + diff + stage tersedia,
+  penyelesaian di editor pengguna. Baris Git tetap 🟡.
+- ⛔ 22 tema warna asli persis: keputusan pengguna mengganti
+  dengan 6 style komponen yang lebih dalam. Baris Preferences
+  tetap 🟡 atas dasar itu saja.
+- Batas lain yang disadari: PAC bukan JS penuh (subset di
+  atas), sumber PAC https belum, `verify_tls=false` gRPC,
+  setTimeout script tanpa delay sungguhan, kursor editor
+  ditandai di teks (GPUI tanpa shaping kustom di field kita),
+  screenshot mockup bukan tangkapan asli.

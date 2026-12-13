@@ -34,6 +34,8 @@ pub enum CollectionsEvent {
     /// Request terpilih + collection-nya (inheritance untuk runner).
     Selected(Box<ApiRequest>, Box<Collection>),
     ImportCollection(String),
+    /// Minta shell membuka pemilih file native untuk import.
+    PickImportFile,
     ExportCollection(String),
     /// Collection berubah (CRUD/settings); `previous_name` terisi
     /// bila nama berubah agar shell menghapus file lama.
@@ -159,6 +161,10 @@ impl CollectionsView {
         cx.notify();
     }
 
+    pub fn focus_handle(&self) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+
     /// Fokus field pencarian sidebar (Ctrl+F dari shell).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = ActiveField::Search;
@@ -206,6 +212,44 @@ impl CollectionsView {
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        // Panah atas/bawah + Enter: navigasi daftar request
+        // (putaran poles A); Ctrl+V tempel ke field aktif.
+        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform) && key == "v" {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                if let Some(text) = self.active_text_mut() {
+                    text.push_str(&pasted);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if matches!(key, "up" | "down")
+            && matches!(self.active, ActiveField::None | ActiveField::Search)
+        {
+            let nodes: Vec<Node> = self
+                .collections
+                .iter()
+                .enumerate()
+                .flat_map(|(index, collection)| {
+                    (0..collection.requests.len()).map(move |request| Node::Request(index, request))
+                })
+                .collect();
+            if !nodes.is_empty() {
+                let current = self
+                    .selected
+                    .as_ref()
+                    .and_then(|selected| nodes.iter().position(|node| node == selected));
+                let next = match (key, current) {
+                    ("down", Some(index)) => (index + 1).min(nodes.len() - 1),
+                    ("down", None) => 0,
+                    (_, Some(index)) => index.saturating_sub(1),
+                    (_, None) => nodes.len() - 1,
+                };
+                self.selected = Some(nodes[next].clone());
+            }
+            cx.notify();
+            return;
+        }
         match key {
             "escape" => {
                 self.active = ActiveField::None;
@@ -225,7 +269,18 @@ impl CollectionsView {
                     }
                 }
                 ActiveField::Rename => self.apply_rename(cx),
-                ActiveField::Search | ActiveField::None => {}
+                ActiveField::Search | ActiveField::None => {
+                    if let Some(Node::Request(index, request_index)) = self.selected.clone() {
+                        if let Some(collection) = self.collections.get(index).cloned() {
+                            if let Some(request) = collection.requests.get(request_index).cloned() {
+                                cx.emit(CollectionsEvent::Selected(
+                                    Box::new(request),
+                                    Box::new(collection),
+                                ));
+                            }
+                        }
+                    }
+                }
                 _ => {
                     if let Some(text) = self.active_text_mut() {
                         text.push('\n');
@@ -524,6 +579,9 @@ fn advanced_to_text(collection: &Collection) -> String {
         if !proxy.bypass.is_empty() {
             lines.push(format!("proxy-bypass={}", proxy.bypass));
         }
+        if !proxy.pac_url.is_empty() {
+            lines.push(format!("proxy-pac={}", proxy.pac_url));
+        }
     }
     for cert in &collection.client_certs {
         if cert.passphrase.is_empty() {
@@ -570,6 +628,7 @@ fn apply_advanced_text(collection: &mut Collection, text: &str) {
                 let mode = match value.to_ascii_lowercase().as_str() {
                     "manual" => ProxyMode::Manual,
                     "system" => ProxyMode::System,
+                    "pac" => ProxyMode::Pac,
                     _ => ProxyMode::Off,
                 };
                 proxy.get_or_insert_with(CollectionProxy::default).mode = mode;
@@ -579,6 +638,9 @@ fn apply_advanced_text(collection: &mut Collection, text: &str) {
             }
             "proxy-bypass" => {
                 proxy.get_or_insert_with(CollectionProxy::default).bypass = value.to_string();
+            }
+            "proxy-pac" => {
+                proxy.get_or_insert_with(CollectionProxy::default).pac_url = value.to_string();
             }
             "cert" => {
                 if let Some((host, rest)) = value.split_once('=') {
@@ -1209,7 +1271,7 @@ impl CollectionsView {
                     .gap_1()
                     .items_center()
                     .child(
-                        components::icon_button(
+                        components::icon_button_tooltip(
                             &theme,
                             format!("toggle-{index}-{path}"),
                             if expanded {
@@ -1217,6 +1279,7 @@ impl CollectionsView {
                             } else {
                                 Icon::ChevronRight
                             },
+                            "Buka/tutup",
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1438,7 +1501,7 @@ impl CollectionsView {
                             "Protobuf/proxy/certs/OpenAPI (kunci=nilai per baris)",
                             &state.advanced_text.clone(),
                             ActiveField::SettingsAdvanced,
-                            "proto=path.proto, proto-import=dir, proxy-mode=off|manual|system, proxy-url=, proxy-bypass=, cert=host=path|pass, ca=path, openapi=url|file",
+                            "proto=path.proto, proto-import=dir, proxy-mode=off|manual|system|pac, proxy-url=, proxy-bypass=, proxy-pac=path|url, cert=host=path|pass, ca=path, openapi=url|file",
                         ))
                         .child(self.settings_field(
                             cx,
@@ -1739,12 +1802,12 @@ impl Render for CollectionsView {
                 );
         }
         if self.collections.is_empty() {
-            sidebar = sidebar.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("(belum ada collection tersimpan)"),
-            );
+            sidebar = sidebar.child(components::empty_state(
+                &theme,
+                Icon::Folder,
+                "Belum ada collection",
+                "Buat collection baru atau import dari Postman/Bruno/OpenAPI.",
+            ));
         }
         let filtering = self.filtering();
         for index in 0..self.collections.len() {
@@ -1758,7 +1821,7 @@ impl Render for CollectionsView {
                     .gap_1()
                     .items_center()
                     .child(
-                        components::icon_button(
+                        components::icon_button_tooltip(
                             &theme,
                             format!("toggle-collection-{index}"),
                             if expanded {
@@ -1766,6 +1829,7 @@ impl Render for CollectionsView {
                             } else {
                                 Icon::ChevronRight
                             },
+                            "Buka/tutup",
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1862,6 +1926,19 @@ impl Render for CollectionsView {
             .child(
                 components::button(
                     &theme,
+                    "import-pick-file",
+                    ButtonVariant::Outlined,
+                    Some(Icon::FolderOpen),
+                    "Pilih file import (native)...",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(CollectionsEvent::PickImportFile)),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
                     "import-button",
                     ButtonVariant::Filled,
                     Some(Icon::Import),
@@ -1882,6 +1959,6 @@ impl Render for CollectionsView {
                     }),
                 ),
             );
-        sidebar
+        components::scroll_area("collections-scroll", 640., sidebar)
     }
 }

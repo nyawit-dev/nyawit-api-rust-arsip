@@ -10,7 +10,7 @@
 
 use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{TextCursor, Theme};
 use domain::auth::{auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url};
 use std::collections::BTreeSet;
 
@@ -37,6 +37,10 @@ pub enum EditorEvent {
     KindChanged(RequestKind),
     /// Minta shell mengambil introspection GraphQL.
     Introspect(Box<ApiRequest>),
+    /// Minta shell membuka pemilih file native (upload binary /
+    /// multipart); hasil path dimasukkan ke body oleh shell lewat
+    /// `set_body_file_path`.
+    PickBodyFile,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +59,7 @@ enum Field {
     Tags,
     SettingsText,
     RowEdit,
+    RawContentType,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -286,6 +291,7 @@ pub struct EditorView {
     gql_selected: BTreeSet<String>,
     gql_selected_type: Option<String>,
     active: Field,
+    cursor: TextCursor,
     dirty: bool,
     focus: FocusHandle,
 }
@@ -334,6 +340,7 @@ impl EditorView {
             gql_selected: BTreeSet::new(),
             gql_selected_type: None,
             active: Field::Url,
+            cursor: TextCursor::default(),
             dirty: false,
             focus: cx.focus_handle(),
         }
@@ -391,6 +398,36 @@ impl EditorView {
     pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
         self.dirty = false;
         cx.notify();
+    }
+
+    /// Path hasil pemilih file native dari shell: Binary = path
+    /// saja, Multipart = baris `file=@path` ditambahkan.
+    pub fn set_body_file_path(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.body_kind == BodyKind::Multipart {
+            if !self.body_text.is_empty() && !self.body_text.ends_with('\n') {
+                self.body_text.push('\n');
+            }
+            self.body_text.push_str("file=@");
+            self.body_text.push_str(&path);
+        } else {
+            self.body_kind = BodyKind::Binary;
+            self.body_text = path;
+        }
+        self.tab = RequestTab::Body;
+        self.active = Field::Body;
+        self.cursor = TextCursor::at_end(&self.body_text);
+        self.dirty = true;
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
+    }
+
+    /// Nilai tampil field: field aktif menunjukkan kursor/seleksi.
+    fn display_value(&self, field: Field, value: &str) -> String {
+        if self.active == field {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        }
     }
 
     /// Prettify body JSON/XML (Alt+Shift+F dari shell).
@@ -507,54 +544,143 @@ impl EditorView {
             Field::Tags => &mut self.tags_text,
             Field::SettingsText => &mut self.settings_text,
             Field::RowEdit => &mut self.row_edit_text,
+            Field::RawContentType => &mut self.raw_content_type,
         }
     }
 
+    #[allow(clippy::too_many_lines)] // peta tombol editor lengkap
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
-        // Shortcut Ctrl+... ditangani shell (keybinding kustom
-        // batch 6) lewat handler akar jendela; editor tidak
-        // menelan tombol modifier agar tidak dobel.
-        if event.keystroke.modifiers.control
-            || event.keystroke.modifiers.platform
-            || event.keystroke.modifiers.alt
-        {
+        let modifiers = event.keystroke.modifiers;
+        // Clipboard + seleksi semua ditangani editor; chord lain
+        // (Ctrl+S/T/W/K...) milik shell agar tidak dobel.
+        if modifiers.control || modifiers.platform {
+            match key {
+                "a" => {
+                    let text = self.active_text_mut().clone();
+                    self.cursor.select_all(&text);
+                    cx.notify();
+                }
+                "c" => {
+                    let text = self.active_text_mut().clone();
+                    let copied = self
+                        .cursor
+                        .selected_text(&text)
+                        .map_or_else(|| text.clone(), str::to_string);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                }
+                "x" => {
+                    let mut text = self.active_text_mut().clone();
+                    if let Some(cut) = self.cursor.cut(&mut text) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(cut));
+                        *self.active_text_mut() = text;
+                        self.dirty = true;
+                        cx.emit(EditorEvent::Changed);
+                    }
+                    cx.notify();
+                }
+                "v" => {
+                    if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        let mut text = self.active_text_mut().clone();
+                        self.cursor.insert(&mut text, &pasted);
+                        *self.active_text_mut() = text;
+                        self.dirty = true;
+                        cx.emit(EditorEvent::Changed);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
             return;
         }
+        if modifiers.alt {
+            return;
+        }
+        let shift = modifiers.shift;
         match key {
             "backspace" => {
-                self.active_text_mut().pop();
+                let mut text = self.active_text_mut().clone();
+                self.cursor.backspace(&mut text);
+                *self.active_text_mut() = text;
                 self.dirty = true;
+            }
+            "delete" => {
+                let mut text = self.active_text_mut().clone();
+                self.cursor.delete(&mut text);
+                *self.active_text_mut() = text;
+                self.dirty = true;
+            }
+            "left" => {
+                let text = self.active_text_mut().clone();
+                self.cursor.move_left(&text, shift);
+            }
+            "right" => {
+                let text = self.active_text_mut().clone();
+                self.cursor.move_right(&text, shift);
+            }
+            "up" => {
+                let text = self.active_text_mut().clone();
+                if !self.cursor.move_line(&text, false, shift) {
+                    self.cursor.move_home(&text, shift);
+                }
+            }
+            "down" => {
+                let text = self.active_text_mut().clone();
+                if !self.cursor.move_line(&text, true, shift) {
+                    self.cursor.move_end(&text, shift);
+                }
+            }
+            "home" => {
+                let text = self.active_text_mut().clone();
+                self.cursor.move_home(&text, shift);
+            }
+            "end" => {
+                let text = self.active_text_mut().clone();
+                self.cursor.move_end(&text, shift);
             }
             "enter" => {
                 if self.active == Field::Url {
                     cx.emit(EditorEvent::Send(Box::new(self.build_request())));
                 } else {
-                    self.active_text_mut().push('\n');
+                    let mut text = self.active_text_mut().clone();
+                    self.cursor.insert(&mut text, "\n");
+                    *self.active_text_mut() = text;
                     self.dirty = true;
                 }
             }
             "tab" => {
-                self.active = match self.active {
-                    Field::Url => Field::Params,
-                    Field::Params => Field::Headers,
-                    Field::Headers => Field::Auth,
-                    Field::Auth => Field::Body,
-                    Field::Body => Field::PreScript,
-                    Field::PreScript => Field::PostScript,
-                    Field::PostScript => Field::TestsScript,
-                    Field::TestsScript => Field::Assertions,
-                    Field::Assertions => Field::GraphQlSearch,
-                    Field::GraphQlSearch => Field::Docs,
-                    Field::Docs => Field::Tags,
-                    Field::Tags => Field::SettingsText,
-                    Field::SettingsText | Field::RowEdit => Field::Url,
+                // Urutan Tab lengkap semua field; Shift+Tab mundur.
+                let order = [
+                    Field::Url,
+                    Field::Params,
+                    Field::Headers,
+                    Field::Auth,
+                    Field::Body,
+                    Field::RawContentType,
+                    Field::PreScript,
+                    Field::PostScript,
+                    Field::TestsScript,
+                    Field::Assertions,
+                    Field::GraphQlSearch,
+                    Field::Docs,
+                    Field::Tags,
+                    Field::SettingsText,
+                ];
+                let index = order
+                    .iter()
+                    .position(|field| *field == self.active)
+                    .unwrap_or(0);
+                let next = if shift {
+                    (index + order.len() - 1) % order.len()
+                } else {
+                    (index + 1) % order.len()
                 };
+                self.active = order[next];
                 self.tab = match self.active {
                     Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
                     Field::Headers => RequestTab::Headers,
                     Field::Auth => RequestTab::Auth,
-                    Field::Body => RequestTab::Body,
+                    Field::Body | Field::RawContentType => RequestTab::Body,
                     Field::PreScript | Field::PostScript => RequestTab::Script,
                     Field::TestsScript => RequestTab::Tests,
                     Field::Assertions => RequestTab::Assertions,
@@ -562,10 +688,18 @@ impl EditorView {
                     Field::Docs => RequestTab::Docs,
                     Field::Tags | Field::SettingsText => RequestTab::Settings,
                 };
+                let text = self.active_text_mut().clone();
+                self.cursor = TextCursor::at_end(&text);
+            }
+            "escape" => {
+                self.method_menu_open = false;
+                self.cursor.anchor = None;
             }
             _ => {
                 if let Some(text) = &event.keystroke.key_char {
-                    self.active_text_mut().push_str(text);
+                    let mut current = self.active_text_mut().clone();
+                    self.cursor.insert(&mut current, text);
+                    *self.active_text_mut() = current;
                     self.dirty = true;
                 }
             }
@@ -917,6 +1051,28 @@ impl EditorView {
                     )
                     .child(self.text_area(
                         cx,
+                        "raw-content-type-field",
+                        "Content-Type raw/binary (teks bebas, mis. application/vnd.api+json)",
+                        &self.raw_content_type.clone(),
+                        Field::RawContentType,
+                    ))
+                    .child(
+                        components::button(
+                            &theme,
+                            "body-pick-file",
+                            ButtonVariant::Text,
+                            Some(Icon::Layers),
+                            "Pilih file upload (native)...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.emit(EditorEvent::PickBodyFile);
+                            }),
+                        ),
+                    )
+                    .child(self.text_area(
+                        cx,
                         "body-field",
                         "Isi body (Binary: path file)",
                         &self.body_text.clone(),
@@ -1181,10 +1337,11 @@ impl EditorView {
                             ),
                     )
                     .child(
-                        components::icon_button(
+                        components::icon_button_tooltip(
                             &theme,
                             format!("kv-delete-{params}-{index}"),
                             Icon::Trash,
+                            "Hapus baris",
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1491,7 +1648,8 @@ impl EditorView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let shown = self.display_value(field, value);
+        let mut spec = TextField::new(label, &shown, self.active == field);
         spec.leading = Some(match id {
             "auth-field" => Icon::Key,
             "headers-field" => Icon::Terminal,
@@ -1507,6 +1665,8 @@ impl EditorView {
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    let text = this.active_text_mut().clone();
+                    this.cursor = TextCursor::at_end(&text);
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),
@@ -1546,7 +1706,7 @@ impl EventEmitter<EditorEvent> for EditorView {}
 impl Render for EditorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let url = self.url.clone();
+        let url = self.display_value(Field::Url, &self.url.clone());
         let active = self.active;
         let kind = self.kind;
         let method_picker = self.render_method_picker(cx);
@@ -1614,6 +1774,7 @@ impl Render for EditorView {
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
                                 this.active = Field::Url;
+                                this.cursor = TextCursor::at_end(&this.url.clone());
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                             }),

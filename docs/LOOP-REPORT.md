@@ -267,3 +267,33 @@ Batas batch ini: Collection Apps tanpa webview tertanam
 (browser sistem), Git tanpa merge interaktif/konflik 3-arah
 + pull ff-only, AI butuh penyedia OpenAI-compatible
 pengguna sendiri, .env editor khusus belum.
+
+## Putaran 13 — Poles A paritas + UI perfection v0.13.0
+Diubah: review ulang PARITY; gRPC/WebSocket memakai
+proxy/CA/mTLS settings + per-collection (dial CONNECT/SOCKS
+sendiri, rustls/tonic TLS, CLI ws/grpc flag jaringan), proxy
+PAC subset FindProxyForURL (domain model/pac, file/URL http,
+GUI + per-collection + CLI --proxy-pac) untuk HTTP/SSE/WS/
+gRPC, scripting bru.requireLocal/importLocal developer +
+test async/top-level await/setTimeout, editor .env GUI
+(model dotenv round-trip), zoom/font skala semua teks
+(Theme::with_scale), pemilih file native GPUI
+import/upload/proto/CA/cert/PAC, field Content-Type bebas
+raw/binary, import Insomnia v5 YAML. UI perfection:
+komponen empty/loading/error+retry/tooltip/splitter/
+scroll-area pkg/ui, empty state semua panel utama, loading
+kirim/runner/import/AI, banner error+retry, splitter
+sidebar/response draggable persisten, tooltip icon button,
+scroll daftar/body panjang, editor kursor/seleksi/clipboard
++ Tab/Shift+Tab, panah+Enter collections/history, Esc tutup
+dialog, F6 siklus fokus. Screenshot mockup README
+diperbarui. Tes baru: PAC, dotenv, net dial CONNECT lokal,
+requireLocal+async, Insomnia v5, skala tema, TextCursor.
+Berikutnya: putaran poles berikutnya (performa/sanity/docs
+lanjutan) sesuai perintah pengguna.
+Batas: webview tertanam mustahil di GPUI (Collection Apps/
+preview/OAuth2 via browser sistem/eksternal), drag-drop
+pohon diganti geser+menu+panah, Git tanpa merge interaktif/
+konflik 3-arah, 22 tema warna -> 6 style (keputusan
+pengguna), PAC subset bukan JS penuh + sumber https belum,
+verify_tls=false gRPC tidak bisa di tonic.

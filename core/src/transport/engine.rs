@@ -23,7 +23,7 @@ use domain::models::{
 };
 
 use crate::storage::Storage;
-use crate::tls::build_client;
+use crate::tls::build_client_for_url;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -84,7 +84,8 @@ async fn send_inner(
         .unwrap_or(settings.follow_redirects);
     let max_redirects = effective.settings.max_redirects.unwrap_or(10);
     let host = domain::cookies::split_url(&effective.url).map(|(_, host, _)| host);
-    let client = build_client(settings, host.as_deref())?;
+    let client = build_client_for_url(settings, &effective.url)?;
+    let _ = &host;
 
     let mut current_url = join_query(&effective.url, &effective.query_params);
     if effective.settings.url_encoding {

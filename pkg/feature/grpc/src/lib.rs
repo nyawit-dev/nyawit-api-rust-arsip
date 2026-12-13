@@ -31,6 +31,8 @@ pub struct GrpcCallConfig {
 pub enum GrpcEvent {
     Call(Box<GrpcCallConfig>),
     ListMethods(Box<GrpcCallConfig>),
+    /// Minta shell membuka pemilih file native untuk .proto.
+    PickProtoFile,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -140,6 +142,13 @@ impl GrpcView {
             method: self.method.trim().to_string(),
             use_reflection: self.use_reflection,
         }
+    }
+
+    /// Path .proto hasil pemilih file native dari shell.
+    pub fn set_proto_path(&mut self, path: String, cx: &mut Context<Self>) {
+        self.proto_path = path;
+        self.use_reflection = false;
+        cx.notify();
     }
 
     pub fn set_methods(&mut self, methods: Vec<String>, cx: &mut Context<Self>) {
@@ -287,6 +296,7 @@ impl GrpcView {
 impl EventEmitter<GrpcEvent> for GrpcView {}
 
 impl Render for GrpcView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let methods_column = self.render_methods(cx);
@@ -335,6 +345,19 @@ impl Render for GrpcView {
                         &self.proto_path.clone(),
                         Field::ProtoPath,
                     )))
+                    .child(
+                        components::button(
+                            &theme,
+                            "grpc-pick-proto",
+                            ButtonVariant::Text,
+                            Some(Icon::FolderOpen),
+                            "Pilih .proto...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.emit(GrpcEvent::PickProtoFile)),
+                        ),
+                    )
                     .child(
                         components::filter_chip(
                             &theme,

@@ -35,7 +35,7 @@ pub fn method_row(
         .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .font_family(font::MONO)
-        .text_size(typography::BODY_MEDIUM.size)
+        .text_size(theme.text(typography::BODY_MEDIUM))
         .text_color(fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))

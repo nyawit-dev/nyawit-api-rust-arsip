@@ -37,9 +37,14 @@ memori 32 MB, stack 512 KB.
 - **Developer**: tambahan akses file/env proses **hanya lewat
   `bru.*`**: `bru.getProcessEnv(nama)`, `bru.cwd()`,
   `bru.fs.readFile(path)`, `bru.fs.writeFile(path, isi)`,
-  `bru.fs.exists(path)` (path relatif terhadap cwd collection).
-  Tetap tidak ada `require`/`process` mentah — ini beda sadar dari
-  Bruno yang membuka Node API penuh di developer mode.
+  `bru.fs.exists(path)` (path relatif terhadap cwd collection),
+  dan library lokal `bru.requireLocal(path)` /
+  `bru.importLocal(path)`: memuat file JS dari disk sebagai
+  modul CommonJS mini (`module.exports`/`exports.x`, `require`
+  relatif folder modul, cache per path; resolusi path persis,
+  `+.js`, `/index.js`). Tetap tidak ada `require`/`process`
+  mentah di script utama — ini beda sadar dari Bruno yang
+  membuka Node API penuh di developer mode.
 
 ## API `bru.*`
 
@@ -192,8 +197,12 @@ ikut terimpor.
 
 ## Batas yang disadari
 
-- Script sinkron; `async/await` dan library eksternal
-  (`require`) tidak didukung.
+- Test async didukung sejak v0.13.0: `test(name, async () =>
+  {...})`, top-level `await`, dan `setTimeout`/`clearTimeout`
+  antrean (callback jalan urut delay tanpa menunggu sungguhan;
+  promise yang menggantung = error jelas). Library eksternal
+  hanya lokal via `bru.requireLocal` (developer); paket npm/
+  `require` mentah tidak didukung.
 - `bru.visualize` HTML ditampilkan sebagai teks di tab Preview
   (GPUI tanpa webview); render HTML penuh menyusul batch
   response pane.

@@ -192,9 +192,11 @@ impl Render for WebSocketView {
         let state = self.state.clone();
         let mut log_column = div().flex().flex_col().gap_1().flex_1();
         if self.log.entries.is_empty() {
-            log_column = log_column.child(ui::log_row(
+            log_column = log_column.child(components::empty_state(
                 &theme,
-                &WsLogEntry::system("(belum ada pesan — tekan Hubungkan)"),
+                Icon::Plug,
+                "Belum ada pesan",
+                "Tekan Hubungkan untuk memulai sesi WebSocket.",
             ));
         }
         for entry in self.log.entries.iter().rev().take(50).rev() {
@@ -312,6 +314,6 @@ impl Render for WebSocketView {
                             ),
                     ),
             )
-            .child(log_column)
+            .child(components::scroll_area("ws-log-scroll", 320., log_column))
     }
 }

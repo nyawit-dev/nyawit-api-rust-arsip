@@ -26,7 +26,7 @@ pub fn status_bar(
         theme.outline_variant,
     )
     .font_family(theme.tokens().label_font())
-    .text_size(typography::LABEL_MEDIUM.size)
+    .text_size(theme.text(typography::LABEL_MEDIUM))
     .text_color(theme.on_surface_variant)
     .child(
         div()
@@ -64,7 +64,7 @@ pub fn request_tab(
         .bg(bg)
         .text_color(fg)
         .font_family(theme.tokens().label_font())
-        .text_size(typography::LABEL_LARGE.size)
+        .text_size(theme.text(typography::LABEL_LARGE))
         .font_weight(theme.tokens().label_weight)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
@@ -119,7 +119,7 @@ pub fn toggle_row(
         .child(
             div()
                 .font_family(theme.tokens().label_font())
-                .text_size(typography::BODY_LARGE.size)
+                .text_size(theme.text(typography::BODY_LARGE))
                 .text_color(theme.on_surface)
                 .child(SharedString::from(theme.tokens().transform_label(&label))),
         )
@@ -142,7 +142,7 @@ pub fn settings_panel(theme: &Theme, timeout_secs: u64) -> Div {
                 .child(
                     div()
                         .font_family(theme.tokens().label_font())
-                        .text_size(typography::BODY_MEDIUM.size)
+                        .text_size(theme.text(typography::BODY_MEDIUM))
                         .text_color(theme.on_surface_variant)
                         .child(SharedString::from(format!(
                             "Timeout {timeout_secs} detik (tombol -/+ untuk ubah)"

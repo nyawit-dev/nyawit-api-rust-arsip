@@ -34,6 +34,8 @@ pub enum ResponseEvent {
     Download,
     /// Bookmark response (shell menyimpan sebagai example).
     Bookmark,
+    /// Kirim ulang request tab ini (banner error).
+    Retry,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,6 +84,7 @@ pub struct ResponseView {
     horizontal: bool,
     bookmarked: bool,
     error: Option<String>,
+    loading: bool,
     examples: Vec<ResponseExample>,
     timeline: Vec<TimelineEntry>,
     focus: FocusHandle,
@@ -90,6 +93,10 @@ pub struct ResponseView {
 impl ResponseView {
     /// Ganti style tema live dari shell (Settings): tema baru
     /// membawa palet + kontrak komponen style terpilih.
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme;
         cx.notify();
@@ -111,21 +118,33 @@ impl ResponseView {
             horizontal: false,
             bookmarked: false,
             error: None,
+            loading: false,
             examples: Vec::new(),
             timeline: Vec::new(),
             focus: cx.focus_handle(),
         }
     }
 
+    /// Keadaan memuat saat request berjalan (shell).
+    pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
+        self.loading = loading;
+        if loading {
+            self.error = None;
+        }
+        cx.notify();
+    }
+
     pub fn set_response(&mut self, response: &ApiResponse, cx: &mut Context<Self>) {
         self.response = Some(response.clone());
         self.error = None;
+        self.loading = false;
         self.bookmarked = false;
         cx.notify();
     }
 
     pub fn set_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error);
+        self.loading = false;
         cx.notify();
     }
 
@@ -280,9 +299,11 @@ impl ResponseView {
 
     fn body_panel(&self, theme: &Theme) -> gpui::Div {
         let Some(response) = &self.response else {
-            return ui::response_viewer(
+            return components::empty_state(
                 theme,
-                SharedString::from("(belum ada response — tekan Kirim)"),
+                Icon::Send,
+                "Belum ada response",
+                "Tekan Kirim (Ctrl+Enter) untuk menjalankan request.",
             );
         };
         let mut headers = String::new();
@@ -564,24 +585,21 @@ impl Render for ResponseView {
                     )),
             );
         }
+        if self.loading {
+            column = column.child(components::loading_state(&theme, "Mengirim request..."));
+        }
         if let Some(error) = &self.error {
             column = column.child(
-                components::card(&theme, components::CardVariant::Outlined)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_color(theme.error)
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Request gagal"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.text)
-                            .child(SharedString::from(error.clone())),
-                    ),
+                components::error_banner(
+                    &theme,
+                    "response-error-retry",
+                    &format!("Request gagal: {error}"),
+                    true,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Retry)),
+                ),
             );
         }
         column = column.child(toolbar).child(
@@ -750,7 +768,11 @@ impl Render for ResponseView {
                 }
                 column.child(panel)
             }
-            ResponseTab::Body => column.child(self.body_panel(&theme)),
+            ResponseTab::Body => column.child(components::scroll_area(
+                "response-body-scroll",
+                420.,
+                self.body_panel(&theme),
+            )),
         };
         if self.streaming || !self.stream_log.is_empty() {
             column = column.child(self.stream_panel(&theme));

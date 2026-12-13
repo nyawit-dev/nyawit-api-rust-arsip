@@ -291,11 +291,15 @@ impl Render for RunnerView {
             .on_key_down(cx.listener(Self::on_key))
             .child(components::section_title(&theme, Icon::Play, "Runner"));
         if self.collections.is_empty() {
-            return column.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("(belum ada collection untuk dijalankan)"),
+            return components::scroll_area(
+                "runner-scroll",
+                640.,
+                column.child(components::empty_state(
+                    &theme,
+                    Icon::Play,
+                    "Belum ada collection",
+                    "Runner menjalankan collection; buat/import dulu di sidebar.",
+                )),
             );
         }
         // Pemilih collection.
@@ -391,10 +395,11 @@ impl Render for RunnerView {
                             )),
                         ))
                         .child(
-                            components::icon_button(
+                            components::icon_button_tooltip(
                                 &theme,
                                 format!("runner-up-{request_index}"),
                                 Icon::ChevronDown,
+                                "Geser naik",
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -407,10 +412,11 @@ impl Render for RunnerView {
                             ),
                         )
                         .child(
-                            components::icon_button(
+                            components::icon_button_tooltip(
                                 &theme,
                                 format!("runner-down-{request_index}"),
                                 Icon::ChevronDown,
+                                "Geser turun",
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -608,6 +614,6 @@ impl Render for RunnerView {
             }
             column = column.child(panel);
         }
-        column
+        components::scroll_area("runner-scroll", 640., column)
     }
 }

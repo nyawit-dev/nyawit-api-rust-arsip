@@ -2,6 +2,40 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.13.0] - 2026-12-14
+
+### Added
+- Putaran poles A — paritas: proxy/CA/mTLS Settings +
+  per-collection kini dipakai WebSocket dan gRPC (dial
+  CONNECT/SOCKS5/SOCKS4 sendiri, rustls CA kustom + mTLS;
+  CLI `ws`/`grpc` menerima flag jaringan yang sama), proxy PAC
+  (`FindProxyForURL` subset: shExpMatch/dnsDomainIs/isPlainHostName/
+  isInNet/host==/url.indexOf, hasil PROXY/SOCKS/HTTPS/DIRECT;
+  sumber file .pac lokal / URL http, GUI Preferences > Proxy +
+  per-collection `proxy-pac=`, CLI `--proxy-pac`), scripting
+  library lokal `bru.requireLocal`/`importLocal` (mode developer,
+  CommonJS mini + cache + require relatif), test async +
+  top-level await + setTimeout/clearTimeout, editor .env GUI
+  (rail Env, round-trip komentar, validasi duplikat), zoom/font
+  menskala semua teks (faktor skala tema pkg/ui), pemilih file
+  native OS GPUI untuk import/upload binary-multipart/.proto/
+  CA/sertifikat/.pac, field Content-Type teks bebas untuk body
+  raw/binary, import Insomnia v5 YAML (collection bersarang +
+  environments/subEnvironments).
+- Putaran poles A — UI perfection: komponen bersama empty/
+  loading/error-banner+retry/tooltip GPUI/splitter/scroll-area
+  di pkg/ui, empty state collections/history/env/cookies/mock/
+  runner/git/AI/response/WebSocket, loading kirim/runner/
+  import/AI, banner error + coba lagi (response/import/AI),
+  splitter sidebar + panel response draggable persisten
+  (settings.yaml), tooltip semua icon button, scroll container
+  daftar/body panjang, editor berkursor + seleksi + clipboard
+  (Ctrl+A/C/X/V, Home/End/panah antar baris, Tab/Shift+Tab
+  semua field), panah atas/bawah + Enter di collections &
+  history, Esc menutup dialog/panel, F6 siklus fokus panel.
+- Screenshot mockup README diperbarui (splitter, editor .env,
+  content-type bebas).
+
 ## [0.12.0] - 2026-12-14
 
 ### Added

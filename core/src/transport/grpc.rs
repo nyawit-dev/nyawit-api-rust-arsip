@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use domain::auth::apply_auth;
 use domain::contract::GrpcTransport;
-use domain::models::{ApiRequest, Auth, Header, Method};
+use domain::models::{ApiRequest, Auth, Header, Method, Settings};
 use futures_util::TryStreamExt;
 use prost::Message as _;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, MethodDescriptor};
@@ -19,7 +19,7 @@ use serde::de::DeserializeSeed as _;
 use serde_json::Value;
 use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::metadata::{MetadataKey, MetadataValue};
-use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
 use tonic::{Code, Request, Status, Streaming};
 
 /// Informasi satu method untuk GUI/CLI.
@@ -342,19 +342,120 @@ pub fn normalize_grpc_url(url: &str) -> String {
     }
 }
 
-async fn connect_channel(url: &str, timeout: Duration) -> Result<Channel, String> {
+/// Connector tonic yang dial TCP lewat proxy Settings
+/// (CONNECT/SOCKS via `crate::net`); TLS (bila https) dibungkus
+/// tonic di atas stream ini.
+#[derive(Clone)]
+struct ProxyConnector {
+    proxy: Option<String>,
+}
+
+impl tower::Service<tonic::transport::Uri> for ProxyConnector {
+    type Response = hyper_util::rt::TokioIo<tokio::net::TcpStream>;
+    type Error = std::io::Error;
+    type Future = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::Response, Self::Error>> + Send>,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, uri: tonic::transport::Uri) -> Self::Future {
+        let proxy = self.proxy.clone();
+        Box::pin(async move {
+            let host = uri.host().unwrap_or_default().to_string();
+            let port = uri
+                .port_u16()
+                .unwrap_or(if uri.scheme_str() == Some("https") {
+                    443
+                } else {
+                    80
+                });
+            let stream = crate::net::dial(proxy.as_deref(), &host, port)
+                .await
+                .map_err(std::io::Error::other)?;
+            Ok(hyper_util::rt::TokioIo::new(stream))
+        })
+    }
+}
+
+/// TLS gRPC dari Settings: webpki roots + CA kustom + mTLS per
+/// host. `verify_tls=false` tidak bisa di tonic (tanpa verifier
+/// kustom) — dicatat jujur di PARITY; CA kustom adalah jalurnya.
+fn grpc_tls_config(settings: &Settings, host: &str) -> Result<ClientTlsConfig, String> {
+    let mut tls = ClientTlsConfig::new()
+        .with_webpki_roots()
+        .domain_name(host.to_string());
+    if !settings.custom_ca_path.trim().is_empty() {
+        let path = settings.custom_ca_path.trim();
+        let pem = std::fs::read(path)
+            .map_err(|error| format!("CA kustom {path} tidak terbaca: {error}"))?;
+        tls = tls.ca_certificate(Certificate::from_pem(pem));
+    }
+    if let Some(entry) = settings
+        .client_certs
+        .iter()
+        .find(|entry| entry.matches_host(host) && !entry.cert_path.trim().is_empty())
+    {
+        let pem = crate::tls::identity_pem_bytes(&entry.cert_path, &entry.passphrase)
+            .map_err(|error| error.to_string())?;
+        let text = String::from_utf8_lossy(&pem);
+        let (cert_pem, key_pem) = split_identity_pem(&text)
+            .ok_or_else(|| format!("cert/key mTLS tidak lengkap di {}", entry.cert_path))?;
+        tls = tls.identity(Identity::from_pem(cert_pem, key_pem));
+    }
+    Ok(tls)
+}
+
+fn split_identity_pem(pem: &str) -> Option<(String, String)> {
+    let mut certs = String::new();
+    let mut key = String::new();
+    let mut current: Option<&mut String> = None;
+    for line in pem.lines() {
+        if line.contains("BEGIN CERTIFICATE") {
+            current = Some(&mut certs);
+        } else if line.contains("PRIVATE KEY") && line.contains("BEGIN") {
+            current = Some(&mut key);
+        }
+        if let Some(target) = current.as_deref_mut() {
+            target.push_str(line);
+            target.push('\n');
+        }
+        if line.contains("END ") {
+            current = None;
+        }
+    }
+    if certs.is_empty() || key.is_empty() {
+        None
+    } else {
+        Some((certs, key))
+    }
+}
+
+async fn connect_channel(
+    url: &str,
+    timeout: Duration,
+    settings: &Settings,
+) -> Result<Channel, String> {
     let normalized = normalize_grpc_url(url);
     let mut endpoint = Endpoint::from_shared(normalized.clone())
         .map_err(|error| format!("URL gRPC tidak valid {normalized}: {error}"))?
         .connect_timeout(timeout)
         .timeout(timeout);
+    let (_, host, _) = crate::net::target_host_port(&normalized)
+        .ok_or_else(|| format!("URL gRPC tidak valid {normalized}"))?;
     if normalized.starts_with("https://") {
         endpoint = endpoint
-            .tls_config(ClientTlsConfig::new().with_webpki_roots())
+            .tls_config(grpc_tls_config(settings, &host)?)
             .map_err(|error| format!("konfigurasi TLS gRPC gagal: {error}"))?;
     }
+    let proxy = crate::net::resolve_proxy(settings, &normalized)?;
     endpoint
-        .connect()
+        .connect_with_connector(ProxyConnector { proxy })
         .await
         .map_err(|error| format!("gagal terhubung ke {normalized}: {error}"))
 }
@@ -405,6 +506,7 @@ fn build_metadata(headers: &[Header], auth: &Auth) -> Result<tonic::metadata::Me
 /// Panggil method gRPC dinamis. `inputs` satu pesan untuk
 /// unary/server-streaming, banyak untuk client/bidi-streaming.
 /// Semua pesan respons dikumpulkan (maks 1000).
+#[allow(clippy::too_many_arguments)] // parameter panggilan dinamis
 pub async fn grpc_call(
     url: &str,
     schema: &GrpcSchema,
@@ -413,6 +515,7 @@ pub async fn grpc_call(
     metadata_headers: &[Header],
     auth: &Auth,
     timeout: Duration,
+    settings: &Settings,
 ) -> Result<GrpcCallResult, GrpcError> {
     let method = schema
         .find_method(method_spec)
@@ -440,7 +543,7 @@ pub async fn grpc_call(
         message,
         metadata: Vec::new(),
     })?;
-    let channel = connect_channel(url, timeout)
+    let channel = connect_channel(url, timeout, settings)
         .await
         .map_err(|message| GrpcError {
             code: Code::Unavailable,
@@ -651,9 +754,10 @@ pub async fn grpc_reflection_schema(
     metadata_headers: &[Header],
     auth: &Auth,
     timeout: Duration,
+    settings: &Settings,
 ) -> Result<GrpcSchema, String> {
     let metadata = build_metadata(metadata_headers, auth)?;
-    let channel = connect_channel(url, timeout).await?;
+    let channel = connect_channel(url, timeout, settings).await?;
 
     // Coba v1, fallback v1alpha (server lama).
     let mut last_error = String::new();
@@ -769,6 +873,7 @@ impl GrpcTransport for TonicGrpcTransport {
         metadata_headers: &[Header],
         auth: &Auth,
         timeout: Duration,
+        settings: &Settings,
     ) -> Result<Self::CallResult, Self::Error> {
         grpc_call(
             url,
@@ -778,6 +883,7 @@ impl GrpcTransport for TonicGrpcTransport {
             metadata_headers,
             auth,
             timeout,
+            settings,
         )
         .await
     }
@@ -1129,6 +1235,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn panggilan_unary_streaming_dan_reflection() {
         let (url, schema) = start_server().await;
         let auth = Auth::Bearer {
@@ -1145,6 +1252,7 @@ mod tests {
             &[],
             &Auth::None,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect_err("harus ditolak");
@@ -1158,6 +1266,7 @@ mod tests {
             &[Header::new("x-client", "nyawit")],
             &auth,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect("unary");
@@ -1178,6 +1287,7 @@ mod tests {
             &[],
             &Auth::None,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect("server streaming");
@@ -1195,6 +1305,7 @@ mod tests {
             &[],
             &Auth::None,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect("client streaming");
@@ -1214,6 +1325,7 @@ mod tests {
             &[],
             &Auth::None,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect("bidi streaming");
@@ -1221,9 +1333,10 @@ mod tests {
         assert_eq!(chat.messages[0]["message"], "balas: satu");
 
         // Reflection: skema diambil dari server, lalu dipakai call.
-        let reflected = grpc_reflection_schema(&url, None, &[], &Auth::None, timeout)
-            .await
-            .expect("reflection");
+        let reflected =
+            grpc_reflection_schema(&url, None, &[], &Auth::None, timeout, &Settings::default())
+                .await
+                .expect("reflection");
         assert_eq!(reflected.methods().len(), 4);
         let via_reflection = grpc_call(
             &url,
@@ -1233,6 +1346,7 @@ mod tests {
             &[],
             &auth,
             timeout,
+            &Settings::default(),
         )
         .await
         .expect("call via reflection");

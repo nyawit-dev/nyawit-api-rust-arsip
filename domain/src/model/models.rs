@@ -1203,6 +1203,9 @@ pub struct CollectionProxy {
     pub url: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bypass: String,
+    /// Sumber PAC khusus collection (path file / URL http).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pac_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1328,6 +1331,7 @@ impl Collection {
             settings.proxy_mode = proxy.mode;
             settings.proxy_url.clone_from(&proxy.url);
             settings.proxy_bypass.clone_from(&proxy.bypass);
+            settings.proxy_pac_url.clone_from(&proxy.pac_url);
         }
         for cert in &self.client_certs {
             settings
@@ -1463,6 +1467,9 @@ pub enum ProxyMode {
     Manual,
     /// Ikuti proxy sistem dari env `HTTP_PROXY/HTTPS_PROXY/NO_PROXY`.
     System,
+    /// Proxy Auto-Config: evaluasi `FindProxyForURL` subset dasar
+    /// dari `proxy_pac_url` (path file lokal / URL http) per request.
+    Pac,
 }
 
 impl ProxyMode {
@@ -1471,6 +1478,7 @@ impl ProxyMode {
             ProxyMode::Off => "off",
             ProxyMode::Manual => "manual",
             ProxyMode::System => "system",
+            ProxyMode::Pac => "pac",
         }
     }
 
@@ -1479,7 +1487,8 @@ impl ProxyMode {
         match self {
             ProxyMode::Off => ProxyMode::Manual,
             ProxyMode::Manual => ProxyMode::System,
-            ProxyMode::System => ProxyMode::Off,
+            ProxyMode::System => ProxyMode::Pac,
+            ProxyMode::Pac => ProxyMode::Off,
         }
     }
 }
@@ -1593,6 +1602,10 @@ pub struct Settings {
     /// Daftar bypass proxy dipisah koma, mis. `localhost,*.internal`.
     #[serde(default)]
     pub proxy_bypass: String,
+    /// Sumber PAC (mode `pac`): path file `.pac` lokal atau URL
+    /// `http://...` yang diambil per request.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proxy_pac_url: String,
     /// Path file PEM CA kustom tambahan (boleh bundle banyak CA).
     #[serde(default)]
     pub custom_ca_path: String,
@@ -1629,9 +1642,16 @@ pub struct Settings {
     /// Ukuran font dasar UI (Preferences > Display).
     #[serde(default = "default_font_size")]
     pub font_size: u16,
-    /// Zoom UI persen 50..=200 (Ctrl+= / Ctrl+-).
+    /// Zoom UI persen 50..=200 (Ctrl+= / Ctrl+-); menskala semua
+    /// teks lewat faktor skala tema (putaran poles A).
     #[serde(default = "default_zoom")]
     pub zoom_percent: u16,
+    /// Lebar drawer sidebar hasil drag splitter (px, persisten).
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: u16,
+    /// Tinggi panel response hasil drag splitter (px, persisten).
+    #[serde(default = "default_response_height")]
+    pub response_height: u16,
     /// Dialog onboarding pertama sudah ditutup.
     #[serde(default)]
     pub onboarding_done: bool,
@@ -1671,6 +1691,14 @@ fn default_zoom() -> u16 {
     100
 }
 
+fn default_sidebar_width() -> u16 {
+    300
+}
+
+fn default_response_height() -> u16 {
+    320
+}
+
 fn default_script_timeout() -> u64 {
     10
 }
@@ -1708,6 +1736,7 @@ impl Default for Settings {
             proxy_mode: ProxyMode::Off,
             proxy_url: String::new(),
             proxy_bypass: String::new(),
+            proxy_pac_url: String::new(),
             custom_ca_path: String::new(),
             client_certs: Vec::new(),
             cookies_enabled: true,
@@ -1721,6 +1750,8 @@ impl Default for Settings {
             auto_save_delay_secs: default_auto_save_delay(),
             font_size: default_font_size(),
             zoom_percent: default_zoom(),
+            sidebar_width: default_sidebar_width(),
+            response_height: default_response_height(),
             onboarding_done: false,
             notifications_enabled: true,
             check_updates_on_start: true,

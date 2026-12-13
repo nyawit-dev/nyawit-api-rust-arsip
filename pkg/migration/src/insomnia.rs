@@ -1,7 +1,8 @@
-//! Import Insomnia (export JSON v4: `{_type: "export",
-//! resources: [...]}` berisi workspace, `request_group`, request,
-//! environment). Export Insomnia v5 (YAML) belum didukung dan
-//! dicatat di PARITY.
+//! Import Insomnia: export JSON v4 (`{_type: "export",
+//! resources: [...]}`) dan export YAML v5
+//! (`type: collection.insomnia.rest/5.0`, pohon `collection:`
+//! bersarang `children:`, `environments:` + `subEnvironments:`)
+//! sejak putaran poles A.
 
 use std::collections::BTreeMap;
 
@@ -305,6 +306,177 @@ pub fn import_insomnia(text_input: &str) -> Result<ImportedCollection, String> {
     })
 }
 
+/// Import export Insomnia v5 (YAML). Struktur: `collection:`
+/// pohon request/folder (`children:`), `environments:` dengan
+/// `data:` + `subEnvironments:`.
+pub fn import_insomnia_v5(text_input: &str) -> Result<ImportedCollection, String> {
+    let yaml: serde_yaml::Value = serde_yaml::from_str(text_input)
+        .map_err(|e| format!("YAML Insomnia v5 tidak valid: {e}"))?;
+    let root: Value = serde_json::to_value(yaml)
+        .map_err(|e| format!("YAML Insomnia v5 tidak bisa dibaca: {e}"))?;
+    let mut collection = Collection {
+        name: {
+            let name = text(&root, "name");
+            if name.is_empty() {
+                "Import Insomnia".to_string()
+            } else {
+                name.to_string()
+            }
+        },
+        docs: text(&root, "description").to_string(),
+        ..Collection::default()
+    };
+    if let Some(items) = root.get("collection").and_then(Value::as_array) {
+        for item in items {
+            import_v5_item(item, None, &mut collection);
+        }
+    }
+    // Export satu request (type request.insomnia.rest/5.0).
+    if collection.requests.is_empty() && !text(&root, "url").is_empty() {
+        import_v5_item(&root, None, &mut collection);
+    }
+    let mut environments = Vec::new();
+    match root.get("environments") {
+        Some(Value::Object(_)) => {
+            if let Some(envs) = root.get("environments") {
+                import_v5_environment(envs, &mut environments);
+            }
+        }
+        Some(Value::Array(items)) => {
+            for item in items {
+                import_v5_environment(item, &mut environments);
+            }
+        }
+        _ => {}
+    }
+    if collection.requests.is_empty() && environments.is_empty() {
+        return Err("tidak ada request/environment di export Insomnia v5 ini".to_string());
+    }
+    Ok(ImportedCollection {
+        collection,
+        environments,
+        format: crate::ImportFormat::Insomnia,
+    })
+}
+
+fn import_v5_item(item: &Value, folder: Option<String>, collection: &mut Collection) {
+    let name = text(item, "name");
+    if let Some(children) = item.get("children").and_then(Value::as_array) {
+        let path = match &folder {
+            Some(parent) if !name.is_empty() => format!("{parent} / {name}"),
+            _ => name.to_string(),
+        };
+        if !path.is_empty() && !collection.folders.iter().any(|f| f.name == path) {
+            collection.folders.push(Folder {
+                name: path.clone(),
+                docs: text(item, "description").to_string(),
+                auth: parse_auth(item.get("authentication")),
+                ..Folder::default()
+            });
+        }
+        for child in children {
+            import_v5_item(
+                child,
+                if path.is_empty() {
+                    None
+                } else {
+                    Some(path.clone())
+                },
+                collection,
+            );
+        }
+        return;
+    }
+    if text(item, "url").is_empty() && text(item, "method").is_empty() {
+        return;
+    }
+    let (url, mut query_params) = split_query(text(item, "url"));
+    for param in enabled_rows(item.get("parameters"), "name") {
+        if let Some(existing) = query_params.iter_mut().find(|p| p.key == param.key) {
+            *existing = param;
+        } else {
+            query_params.push(param);
+        }
+    }
+    let headers = item
+        .get("headers")
+        .and_then(Value::as_array)
+        .map_or_default(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    !text(row, "name").is_empty()
+                        && !row
+                            .get("disabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                })
+                .map(|row| Header::new(text(row, "name"), text(row, "value")))
+                .collect()
+        });
+    let scripts = item.get("scripts");
+    let mut request = ApiRequest {
+        name: if name.is_empty() {
+            "request".to_string()
+        } else {
+            name.to_string()
+        },
+        method: text(item, "method")
+            .parse::<Method>()
+            .unwrap_or(Method::Get),
+        url,
+        headers,
+        query_params,
+        auth: parse_auth(item.get("authentication")),
+        body: parse_body(item.get("body")),
+        folder,
+        docs: text(item, "description").to_string(),
+        pre_request_script: scripts.map_or_default(|s| text(s, "preRequest").to_string()),
+        post_response_script: scripts.map_or_default(|s| text(s, "afterResponse").to_string()),
+        ..ApiRequest::new("", Method::Get, "")
+    };
+    if matches!(request.body, RequestBody::GraphQl { .. }) {
+        request.kind = domain::models::RequestKind::GraphQl;
+    }
+    collection.requests.push(request);
+}
+
+fn import_v5_environment(item: &Value, environments: &mut Vec<Environment>) {
+    let name = text(item, "name");
+    let mut env = Environment::new(if name.is_empty() {
+        "environment".to_string()
+    } else {
+        name.to_string()
+    });
+    if let Some(data) = item.get("data").and_then(Value::as_object) {
+        for (key, value) in data {
+            env.variables.insert(
+                key.clone(),
+                match value {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                },
+            );
+        }
+    }
+    if !env.variables.is_empty() || item.get("subEnvironments").is_none() {
+        environments.push(env);
+    }
+    if let Some(subs) = item.get("subEnvironments").and_then(Value::as_array) {
+        for sub in subs {
+            import_v5_environment(sub, environments);
+        }
+    }
+}
+
+/// Import Insomnia format apa pun (v4 JSON / v5 YAML) dari isi.
+pub fn import_insomnia_any(text_input: &str) -> Result<ImportedCollection, String> {
+    if text_input.trim_start().starts_with('{') {
+        import_insomnia(text_input)
+    } else {
+        import_insomnia_v5(text_input)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +499,65 @@ mod tests {
          "data": {"baseUrl": "http://localhost:3000", "port": 3000}}
       ]
     }"#;
+
+    #[test]
+    fn import_insomnia_v5_yaml() {
+        let yaml = r#"
+type: collection.insomnia.rest/5.0
+name: API Toko v5
+collection:
+  - name: Produk
+    children:
+      - name: Daftar
+        url: "{{ baseUrl }}/produk"
+        method: GET
+        headers:
+          - name: Accept
+            value: application/json
+        parameters:
+          - name: page
+            value: "1"
+        authentication:
+          type: bearer
+          token: "{{ token }}"
+      - name: Buat
+        url: "{{ baseUrl }}/produk"
+        method: POST
+        body:
+          mimeType: application/json
+          text: '{"nama":"sawit"}'
+  - name: Health
+    url: "{{ baseUrl }}/health"
+    method: GET
+environments:
+  name: Base Environment
+  data:
+    baseUrl: http://localhost:3000
+  subEnvironments:
+    - name: staging
+      data:
+        baseUrl: https://staging.example.com
+"#;
+        let imported = import_insomnia_any(yaml).expect("import v5");
+        assert_eq!(imported.collection.name, "API Toko v5");
+        assert_eq!(imported.collection.requests.len(), 3);
+        assert_eq!(
+            imported.collection.requests[0].folder.as_deref(),
+            Some("Produk")
+        );
+        assert!(matches!(
+            imported.collection.requests[1].body,
+            RequestBody::Json(_)
+        ));
+        assert_eq!(imported.environments.len(), 2);
+        assert_eq!(
+            imported.environments[1]
+                .variables
+                .get("baseUrl")
+                .map(String::as_str),
+            Some("https://staging.example.com")
+        );
+    }
 
     #[test]
     fn import_insomnia_v4() {

@@ -175,6 +175,19 @@ dialog/section_title) mengikuti token style aktif.
 | `dialog_surface(theme, judul, isi)` | permukaan dialog | radius XL, surface-container-high |
 | `section_title(theme, icon, label)` | judul seksi | ikon primary + title-small |
 | `primary_button` / `ghost_button` / `text_field` / `panel` | alias kompatibilitas lama | jangan dipakai di kode baru — wajib berikon |
+| `empty_state(theme, icon, judul, detail)` | keadaan kosong panel | ikon + title-small + body-small, kartu low |
+| `loading_state(theme, label)` | keadaan memuat | titik primary/secondary/tertiary + label |
+| `error_banner(theme, id, pesan, retry)` | banner error + coba lagi | error-container, klik = retry pemanggil |
+| `splitter(theme, id, vertical)` | pegangan drag panel | garis 8px + kursor resize |
+| `scroll_area(id, max_h, child)` | kontainer scroll vertikal | overflow_y_scroll GPUI |
+| `with_tooltip(el, theme, teks)` / `icon_button_tooltip` | tooltip GPUI asli | inverse-surface, label-medium |
+
+Skala teks: `Theme::with_scale(font_size, zoom_percent)`
+(v0.13.0) — `theme.text(style)`/`theme.line(style)`/
+`theme.space(px)` mengalikan faktor skala; semua komponen dan
+teks warisan root shell ikut zoom/font. Model edit teks murni
+`pkg/ui/src/textedit.rs` (`TextCursor`: kursor/seleksi/clipboard
+logika, Home/End/panah antar baris) dipakai editor.
 
 ## Pemakaian di aplikasi
 

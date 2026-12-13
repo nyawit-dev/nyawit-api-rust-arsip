@@ -10,7 +10,7 @@ use domain::sse::{SseEvent, SseParser};
 use futures_util::StreamExt;
 
 use crate::engine::auth_context;
-use crate::tls::build_client;
+use crate::tls::build_client_for_url;
 
 /// Stream SSE dan panggil `on_event` untuk tiap event.
 /// Berhenti setelah `max_events` (bila diisi) atau stream selesai.
@@ -39,8 +39,7 @@ pub async fn stream_sse_cancellable<F>(
 where
     F: FnMut(&SseEvent),
 {
-    let host = domain::cookies::split_url(&request.url).map(|(_, host, _)| host);
-    let client = build_client(settings, host.as_deref()).map_err(|e| e.to_string())?;
+    let client = build_client_for_url(settings, &request.url).map_err(|e| e.to_string())?;
     let applied = apply_auth_with_context(request, &auth_context());
     let mut builder = client
         .request(reqwest::Method::GET, &applied.url)

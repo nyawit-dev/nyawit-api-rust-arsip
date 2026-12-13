@@ -23,7 +23,7 @@ pub fn cookie_row(theme: &Theme, label: String, flags: &str) -> gpui::Div {
             div()
                 .flex_1()
                 .font_family(font::MONO)
-                .text_size(typography::BODY_SMALL.size)
+                .text_size(theme.text(typography::BODY_SMALL))
                 .text_color(theme.on_surface)
                 .child(SharedString::from(label)),
         );

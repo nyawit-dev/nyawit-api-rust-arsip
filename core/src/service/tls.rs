@@ -23,6 +23,19 @@ pub fn build_client(
     settings: &Settings,
     host: Option<&str>,
 ) -> Result<reqwest::Client, EngineError> {
+    let url = host.map_or_else(String::new, |host| format!("https://{host}/"));
+    build_client_for_url(settings, &url)
+}
+
+/// Client reqwest untuk URL target tertentu: proxy diresolusi
+/// per URL (manual/system/PAC + bypass lewat `crate::net`),
+/// CA kustom + mTLS per host dari Settings.
+pub fn build_client_for_url(
+    settings: &Settings,
+    target_url: &str,
+) -> Result<reqwest::Client, EngineError> {
+    let host = crate::net::target_host_port(target_url).map(|(_, host, _)| host);
+    let host = host.as_deref();
     let mut builder = reqwest::Client::builder()
         .user_agent("nyawit-api/0.3")
         .timeout(Duration::from_secs(settings.timeout_secs.max(1)))
@@ -30,21 +43,17 @@ pub fn build_client(
         .redirect(reqwest::redirect::Policy::none());
 
     match settings.proxy_mode {
-        ProxyMode::Off => {
+        ProxyMode::System => {}
+        ProxyMode::Off | ProxyMode::Manual | ProxyMode::Pac => {
             builder = builder.no_proxy();
-        }
-        ProxyMode::Manual => {
-            if !settings.proxy_url.trim().is_empty() {
-                let mut proxy = reqwest::Proxy::all(settings.proxy_url.trim())
+            if let Some(proxy_url) =
+                crate::net::resolve_proxy(settings, target_url).map_err(EngineError::Config)?
+            {
+                let proxy = reqwest::Proxy::all(proxy_url.trim())
                     .map_err(|e| EngineError::Config(format!("proxy tidak valid: {e}")))?;
-                if !settings.proxy_bypass.trim().is_empty() {
-                    proxy =
-                        proxy.no_proxy(reqwest::NoProxy::from_string(settings.proxy_bypass.trim()));
-                }
                 builder = builder.proxy(proxy);
             }
         }
-        ProxyMode::System => {}
     }
 
     if !settings.custom_ca_path.trim().is_empty() {
@@ -78,6 +87,14 @@ pub fn build_client(
 
 /// Muat identity mTLS dari file PEM atau PKCS#12 (`.p12`/`.pfx`).
 pub fn load_identity(path: &str, passphrase: &str) -> Result<reqwest::Identity, EngineError> {
+    let pem = identity_pem_bytes(path, passphrase)?;
+    reqwest::Identity::from_pem(&pem)
+        .map_err(|e| EngineError::Config(format!("identity {path} tidak valid: {e}")))
+}
+
+/// Byte PEM identity (cert chain + private key tak terenkripsi)
+/// dari PEM/P12 — dipakai reqwest maupun rustls WS/gRPC.
+pub fn identity_pem_bytes(path: &str, passphrase: &str) -> Result<Vec<u8>, EngineError> {
     let bytes = std::fs::read(path).map_err(|source| EngineError::ReadFile {
         path: path.to_string(),
         source,
@@ -86,15 +103,13 @@ pub fn load_identity(path: &str, passphrase: &str) -> Result<reqwest::Identity, 
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
-    let pem = if extension.eq_ignore_ascii_case("p12") || extension.eq_ignore_ascii_case("pfx") {
+    if extension.eq_ignore_ascii_case("p12") || extension.eq_ignore_ascii_case("pfx") {
         pkcs12_to_pem(&bytes, passphrase)
-            .map_err(|message| EngineError::Config(format!("PKCS#12 {path}: {message}")))?
+            .map_err(|message| EngineError::Config(format!("PKCS#12 {path}: {message}")))
     } else {
         pem_identity_bytes(&bytes, passphrase)
-            .map_err(|message| EngineError::Config(format!("PEM {path}: {message}")))?
-    };
-    reqwest::Identity::from_pem(&pem)
-        .map_err(|e| EngineError::Config(format!("identity {path} tidak valid: {e}")))
+            .map_err(|message| EngineError::Config(format!("PEM {path}: {message}")))
+    }
 }
 
 /// PEM cert+key; bila key terenkripsi PKCS#8, dekripsi dulu.

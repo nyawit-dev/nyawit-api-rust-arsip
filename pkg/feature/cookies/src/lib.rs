@@ -126,12 +126,12 @@ impl Render for CookiesView {
                     ),
             );
         if self.jar.cookies.is_empty() {
-            column = column.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("(tidak ada cookie)"),
-            );
+            column = column.child(components::empty_state(
+                &theme,
+                Icon::Cookie,
+                "Tidak ada cookie",
+                "Cookie dari response tersimpan otomatis per domain.",
+            ));
         }
         for (index, cookie) in self.jar.cookies.iter().enumerate() {
             let label = format!(
@@ -153,17 +153,22 @@ impl Render for CookiesView {
                     .items_center()
                     .child(div().flex_1().child(ui::cookie_row(&theme, label, &flags)))
                     .child(
-                        components::icon_button(&theme, ("cookie-delete", index), Icon::Trash)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if index < this.jar.cookies.len() {
-                                        this.jar.cookies.remove(index);
-                                        this.emit_changed(cx);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
+                        components::icon_button_tooltip(
+                            &theme,
+                            ("cookie-delete", index),
+                            Icon::Trash,
+                            "Hapus cookie",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if index < this.jar.cookies.len() {
+                                    this.jar.cookies.remove(index);
+                                    this.emit_changed(cx);
+                                }
+                                cx.notify();
+                            }),
+                        ),
                     ),
             );
         }

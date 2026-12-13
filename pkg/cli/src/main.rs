@@ -222,6 +222,11 @@ fn parse_network_flag(
             settings.proxy_mode = ProxyMode::System;
             1
         }
+        "--proxy-pac" => {
+            settings.proxy_mode = ProxyMode::Pac;
+            settings.proxy_pac_url = value_at(args, i, flag)?;
+            2
+        }
         "--ca" => {
             settings.custom_ca_path = value_at(args, i, flag)?;
             2
@@ -1455,6 +1460,7 @@ async fn cmd_ws(args: &[String]) -> Result<bool, String> {
     let url = args.first().ok_or("URL WebSocket wajib diisi")?.clone();
     let mut config = domain::WsConfig::new(url);
     let mut messages: Vec<String> = Vec::new();
+    let mut settings = Settings::default();
     let mut expect: Option<usize> = None;
     let mut timeout_secs = 10u64;
     let mut i = 1;
@@ -1465,6 +1471,10 @@ async fn cmd_ws(args: &[String]) -> Result<bool, String> {
             continue;
         }
         if let Some(consumed) = parse_simple_auth_flag(args, i, &mut config.auth)? {
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
             i += consumed;
             continue;
         }
@@ -1494,7 +1504,7 @@ async fn cmd_ws(args: &[String]) -> Result<bool, String> {
     if messages.is_empty() && expect.is_none() {
         // Mode dengar: tampilkan pesan sampai timeout.
         let (handle, mut log_rx) = TungsteniteWebSocketTransport
-            .connect(&config)
+            .connect(&config, &settings)
             .await
             .map_err(|e| e.to_string())?;
         let deadline = tokio::time::Instant::now() + timeout;
@@ -1505,7 +1515,9 @@ async fn cmd_ws(args: &[String]) -> Result<bool, String> {
         return Ok(true);
     }
     let expect = expect.unwrap_or(messages.len());
-    let entries = nyawit_core::ws_roundtrip(&config, &messages, expect, timeout).await?;
+    let entries =
+        nyawit_core::ws_roundtrip_with_settings(&config, &messages, expect, timeout, &settings)
+            .await?;
     for entry in &entries {
         println!("{}", entry.render());
     }
@@ -1646,7 +1658,7 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
     let mut metadata: Vec<Header> = Vec::new();
     let mut auth = Auth::None;
     let mut list_only = false;
-    let mut timeout_secs = 30u64;
+    let mut settings = Settings::default();
     let mut i = 0;
     while i < args.len() {
         if let Some((header, consumed)) = parse_header_flag(args, i)? {
@@ -1655,6 +1667,10 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
             continue;
         }
         if let Some(consumed) = parse_simple_auth_flag(args, i, &mut auth)? {
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
             i += consumed;
             continue;
         }
@@ -1685,12 +1701,6 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
                 list_only = true;
                 i += 1;
             }
-            "--timeout" => {
-                timeout_secs = value_at(args, i, "--timeout")?
-                    .parse()
-                    .map_err(|_| "--timeout harus angka detik")?;
-                i += 2;
-            }
             flag if flag.starts_with("--") => {
                 return Err(format!("opsi grpc tidak dikenal: {flag}"));
             }
@@ -1703,7 +1713,7 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
             }
         }
     }
-    let timeout = std::time::Duration::from_secs(timeout_secs);
+    let timeout = std::time::Duration::from_secs(settings.timeout_secs.max(1));
     let schema = if use_reflection {
         let url = url.as_deref().ok_or("URL gRPC wajib untuk --reflection")?;
         let symbol = method.as_ref().map(|method| {
@@ -1711,8 +1721,15 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
                 .rsplit_once('/')
                 .map_or_else(|| method.clone(), |(service, _)| service.to_string())
         });
-        nyawit_core::grpc::grpc_reflection_schema(url, symbol.as_deref(), &metadata, &auth, timeout)
-            .await?
+        nyawit_core::grpc::grpc_reflection_schema(
+            url,
+            symbol.as_deref(),
+            &metadata,
+            &auth,
+            timeout,
+            &settings,
+        )
+        .await?
     } else {
         let proto_path = proto_path.ok_or("--proto file.proto atau --reflection wajib diisi")?;
         // Ringkasan parser domain (tanpa kompilasi) untuk --list cepat.
@@ -1745,7 +1762,9 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
         inputs.push(serde_json::json!({}));
     }
     match TonicGrpcTransport
-        .call(&url, &schema, &method, &inputs, &metadata, &auth, timeout)
+        .call(
+            &url, &schema, &method, &inputs, &metadata, &auth, timeout, &settings,
+        )
         .await
     {
         Ok(result) => {

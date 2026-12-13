@@ -20,7 +20,7 @@ pub fn method_badge(theme: &Theme, method: &str) -> gpui::Div {
         .bg(mix(theme.surface_container_low, color, 0.18))
         .text_color(color)
         .font_family(font::MONO)
-        .text_size(typography::LABEL_MEDIUM.size)
+        .text_size(theme.text(typography::LABEL_MEDIUM))
         .font_weight(typography::LABEL_MEDIUM.weight)
         .child(SharedString::from(method.to_string()))
 }
@@ -52,7 +52,7 @@ pub fn tree_item(
         .bg(bg)
         .text_color(fg)
         .font_family(theme.tokens().label_font())
-        .text_size(typography::LABEL_LARGE.size)
+        .text_size(theme.text(typography::LABEL_LARGE))
         .cursor_pointer()
         .hover(move |s| s.bg(hover));
     row = row.child(icon(

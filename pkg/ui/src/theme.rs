@@ -17,6 +17,10 @@ pub struct Theme {
     /// bawah adalah milik style ini. Fitur menerima `Theme` dari
     /// shell dan merender lewat kontrak, bukan komponen M3 langsung.
     pub style_id: StyleId,
+    /// Faktor skala teks UI (zoom x `font_size`/14, putaran poles
+    /// A): semua ukuran tipografi eksplisit + teks warisan root
+    /// dikalikan faktor ini.
+    pub scale: f32,
     pub bg: Rgba,
     pub mantle: Rgba,
     pub surface: Rgba,
@@ -67,6 +71,7 @@ impl Theme {
     pub fn obsidian() -> Self {
         Self {
             style_id: StyleId::Material3,
+            scale: 1.0,
             bg: rgb(0x0d_11_17),
             mantle: rgb(0x16_1b_22),
             surface: rgb(0x21_26_2d),
@@ -117,6 +122,30 @@ impl Theme {
     /// Tema lengkap (palet + bahasa komponen) untuk satu style.
     pub fn for_style(style_id: StyleId) -> Self {
         style_of(style_id).tokens().palette
+    }
+
+    /// Tema dengan skala teks dari Preferences: zoom persen +
+    /// ukuran font dasar (14 = 1.0).
+    #[must_use]
+    pub fn with_scale(mut self, font_size: u16, zoom_percent: u16) -> Self {
+        self.scale =
+            (f32::from(zoom_percent) / 100.0 * f32::from(font_size.max(8)) / 14.0).clamp(0.5, 2.5);
+        self
+    }
+
+    /// Ukuran teks tipografi terskala.
+    pub fn text(&self, style: TypeStyle) -> Pixels {
+        px(f32::from(style.size) * self.scale)
+    }
+
+    /// Tinggi baris tipografi terskala.
+    pub fn line(&self, style: TypeStyle) -> Pixels {
+        px(f32::from(style.line_height) * self.scale)
+    }
+
+    /// Spacing terskala (ritme 4px ikut zoom).
+    pub fn space(&self, base: f32) -> Pixels {
+        px(base * self.scale)
     }
 
     /// Kontrak komponen style aktif.
@@ -261,6 +290,15 @@ mod tests {
         assert_ne!(theme.surface_container_low, theme.surface_container_high);
         assert_ne!(theme.outline, theme.outline_variant);
         assert_ne!(theme.error, theme.on_error);
+    }
+
+    #[test]
+    fn skala_teks_dari_zoom_dan_font() {
+        let theme = Theme::obsidian().with_scale(14, 100);
+        assert_eq!(theme.scale, 1.0);
+        let big = Theme::obsidian().with_scale(16, 150);
+        assert!(big.text(typography::BODY_MEDIUM) > theme.text(typography::BODY_MEDIUM));
+        assert!(Theme::obsidian().with_scale(14, 1000).scale <= 2.5);
     }
 
     #[test]

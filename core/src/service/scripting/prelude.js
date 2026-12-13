@@ -110,6 +110,21 @@
     },
   };
 
+  const moduleCache = {};
+  function requireLocal(path, fromDir) {
+    const data = call("requireLocal", { path: String(path), from: fromDir || "" });
+    if (moduleCache[data.path]) return moduleCache[data.path].exports;
+    const module = { exports: {} };
+    moduleCache[data.path] = module;
+    const localRequire = function (child) { return requireLocal(child, data.dir); };
+    const factory = new Function(
+      "module", "exports", "require", "bru", "console",
+      data.source + "\n//# sourceURL=" + data.path
+    );
+    factory(module, module.exports, localRequire, bru, consoleShim);
+    return module.exports;
+  }
+
   const bru = {
     getVar: function (name) { return getter("getVar", name); },
     setVar: function (name, value) { call("setVar", { name: String(name), value: stringifyValue(value) }); },
@@ -178,6 +193,12 @@
       },
       exists: function (path) { return call("fsExists", { path: String(path) }).value; },
     },
+    // External libs lokal (mode developer): muat file JS dari disk
+    // sebagai modul CommonJS mini (module.exports / exports.x),
+    // dengan cache per path ter-resolve. require di dalam modul
+    // relatif terhadap folder modul itu.
+    requireLocal: requireLocal,
+    importLocal: requireLocal,
   };
 
   function log(level, args) {
@@ -192,19 +213,32 @@
     debug: function () { log("debug", arguments); },
   };
 
+  // Test async: fn boleh async / mengembalikan Promise; hasil
+  // dicatat saat promise selesai, host men-drain job QuickJS
+  // sampai semua pending selesai atau timeout script.
+  let pendingTests = 0;
+  function recordTest(name, passed, detail) {
+    call("test", { name: String(name), passed: passed, detail: detail || "" });
+  }
   function test(name, fn) {
     try {
       const result = fn();
       if (result && typeof result.then === "function") {
-        throw new Error("test async tidak didukung (script sinkron)");
+        pendingTests += 1;
+        result.then(
+          function () { pendingTests -= 1; recordTest(name, true, ""); },
+          function (error) {
+            pendingTests -= 1;
+            recordTest(name, false,
+              error && error.message ? String(error.message) : String(error));
+          }
+        );
+        return;
       }
-      call("test", { name: String(name), passed: true, detail: "" });
+      recordTest(name, true, "");
     } catch (error) {
-      call("test", {
-        name: String(name),
-        passed: false,
-        detail: error && error.message ? String(error.message) : String(error),
-      });
+      recordTest(name, false,
+        error && error.message ? String(error.message) : String(error));
     }
   }
 
@@ -356,6 +390,29 @@
     response: globalThis.res,
     request: req,
   };
+  // setTimeout/clearTimeout sederhana: callback diantre dan
+  // dijalankan host saat drain (tanpa menunggu delay sungguhan,
+  // urutan delay menaik) agar test async berbasis timer selesai.
+  const timers = [];
+  let timerSeq = 0;
+  globalThis.setTimeout = function (fn, ms) {
+    timerSeq += 1;
+    timers.push({ id: timerSeq, ms: Number(ms) || 0, fn: fn });
+    return timerSeq;
+  };
+  globalThis.clearTimeout = function (id) {
+    const index = timers.findIndex(function (t) { return t.id === id; });
+    if (index !== -1) timers.splice(index, 1);
+  };
+  globalThis.__runTimers = function () {
+    if (timers.length === 0) return 0;
+    timers.sort(function (a, b) { return a.ms - b.ms; });
+    const due = timers.splice(0, timers.length);
+    due.forEach(function (t) { t.fn(); });
+    return due.length;
+  };
+  globalThis.__pendingTests = function () { return pendingTests; };
+  globalThis.__scriptError = "";
   globalThis.__finish = function () {
     return JSON.stringify({
       url: req.url, method: req.method, headers: req.headers, body: req.body,

@@ -788,20 +788,20 @@ fn transparent() -> Rgba {
     }
 }
 
-fn label_div(tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
+fn label_div(scale: f32, tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
     div()
-        .text_size(style.size)
-        .line_height(style.line_height)
+        .text_size(px(f32::from(style.size) * scale))
+        .line_height(px(f32::from(style.line_height) * scale))
         .font_weight(tokens.label_weight)
         .font_family(tokens.label_font())
         .text_color(color)
         .child(SharedString::from(tokens.transform_label(text)))
 }
 
-fn body_div(tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
+fn body_div(scale: f32, tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
     div()
-        .text_size(style.size)
-        .line_height(style.line_height)
+        .text_size(px(f32::from(style.size) * scale))
+        .line_height(px(f32::from(style.line_height) * scale))
         .font_weight(style.weight)
         .font_family(tokens.label_font())
         .text_color(color)
@@ -1002,7 +1002,13 @@ fn render_button(
     if let Some(icon_kind) = icon_kind {
         element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
     }
-    element.child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+    element.child(label_div(
+        theme.scale,
+        tokens,
+        text,
+        typography::LABEL_LARGE,
+        fg,
+    ))
 }
 
 fn render_icon_button(
@@ -1093,7 +1099,13 @@ fn render_fab(
     element = apply_shadow(element, tokens, theme, 2);
     element
         .child(icon(icon_kind, icon_size::LARGE, fg))
-        .child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+        .child(label_div(
+            theme.scale,
+            tokens,
+            text,
+            typography::LABEL_LARGE,
+            fg,
+        ))
 }
 
 fn render_chip(
@@ -1141,7 +1153,13 @@ fn render_chip(
     } else if let Some(icon_kind) = icon_kind {
         element = element.child(icon(icon_kind, icon_size::SMALL, fg));
     }
-    element.child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+    element.child(label_div(
+        theme.scale,
+        tokens,
+        text,
+        typography::LABEL_LARGE,
+        fg,
+    ))
 }
 
 fn render_card(tokens: &StyleTokens, theme: &Theme, variant: CardVariant) -> Div {
@@ -1214,8 +1232,8 @@ fn render_text_field(
         } else {
             font::SANS
         })
-        .text_size(typography::BODY_LARGE.size)
-        .line_height(typography::BODY_LARGE.line_height);
+        .text_size(theme.text(typography::BODY_LARGE))
+        .line_height(theme.line(typography::BODY_LARGE));
     field = match tokens.field {
         FieldKind::Outlined => {
             if filled {
@@ -1297,6 +1315,7 @@ fn render_text_field(
         .flex_col()
         .gap_1()
         .child(label_div(
+            theme.scale,
             tokens,
             &label_text,
             typography::LABEL_MEDIUM,
@@ -1306,6 +1325,7 @@ fn render_text_field(
     if let Some(supporting) = spec.supporting {
         column = column.child(
             body_div(
+                theme.scale,
                 tokens,
                 supporting,
                 typography::BODY_SMALL,
@@ -1342,7 +1362,13 @@ fn render_tab(
             if let Some(icon_kind) = icon_kind {
                 row = row.child(icon(icon_kind, icon_size::MEDIUM, fg));
             }
-            row = row.child(label_div(tokens, text, typography::TITLE_SMALL, fg));
+            row = row.child(label_div(
+                theme.scale,
+                tokens,
+                text,
+                typography::TITLE_SMALL,
+                fg,
+            ));
             let bar_height = if tokens.tab == TabKind::Underline {
                 2.
             } else {
@@ -1406,7 +1432,13 @@ fn render_tab(
             if let Some(icon_kind) = icon_kind {
                 element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
             }
-            element.child(label_div(tokens, text, typography::TITLE_SMALL, fg))
+            element.child(label_div(
+                theme.scale,
+                tokens,
+                text,
+                typography::TITLE_SMALL,
+                fg,
+            ))
         }
         TabKind::Bracket => {
             let fg = if selected {
@@ -1437,7 +1469,7 @@ fn render_tab(
             element.child(
                 div()
                     .font_family(font::MONO)
-                    .text_size(typography::TITLE_SMALL.size)
+                    .text_size(theme.text(typography::TITLE_SMALL))
                     .font_weight(if selected {
                         FontWeight::BOLD
                     } else {
@@ -1510,7 +1542,13 @@ fn render_nav_item(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .child(indicator.child(icon(icon_kind, icon_size::LARGE, fg)))
-                .child(label_div(tokens, text, typography::LABEL_MEDIUM, fg))
+                .child(label_div(
+                    theme.scale,
+                    tokens,
+                    text,
+                    typography::LABEL_MEDIUM,
+                    fg,
+                ))
         }
         NavPlacement::Drawer => {
             let mut element = div()
@@ -1555,6 +1593,7 @@ fn render_nav_item(
             };
             if tokens.nav == NavKind::PromptBar {
                 element = element.child(label_div(
+                    theme.scale,
                     tokens,
                     if active { ">" } else { " " },
                     typography::LABEL_LARGE,
@@ -1563,7 +1602,13 @@ fn render_nav_item(
             }
             element
                 .child(icon(icon_kind, icon_size::LARGE, fg))
-                .child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+                .child(label_div(
+                    theme.scale,
+                    tokens,
+                    text,
+                    typography::LABEL_LARGE,
+                    fg,
+                ))
         }
     }
 }

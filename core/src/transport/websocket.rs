@@ -1,4 +1,7 @@
 //! Klien WebSocket berbasis tokio-tungstenite (ws + wss rustls).
+//! Putaran poles A: proxy (manual/system/PAC + bypass), CA kustom,
+//! dan mTLS per host dari Settings ikut dipakai (dial TCP sendiri
+//! lewat `crate::net`, TLS rustls sendiri untuk wss).
 //!
 //! Sesi dijalankan task tokio: perintah masuk lewat channel,
 //! pesan keluar sebagai `WsLogEntry` lewat channel, sehingga GUI
@@ -7,6 +10,7 @@
 use std::time::Duration;
 
 use domain::contract::{TransportError, WebSocketTransport};
+use domain::models::Settings;
 use domain::websocket::{WsConfig, WsDirection, WsLogEntry, WsMessageKind};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -71,10 +75,18 @@ fn binary_preview(bytes: &[u8]) -> String {
     }
 }
 
-/// Hubungkan dan mulai sesi. Mengembalikan handle perintah dan
-/// penerima log (termasuk entri sistem terhubung/tertutup/error).
+/// Hubungkan dan mulai sesi (settings default).
 pub async fn connect_ws(
     config: &WsConfig,
+) -> Result<(WsSessionHandle, mpsc::UnboundedReceiver<WsLogEntry>), String> {
+    connect_ws_with_settings(config, &Settings::default()).await
+}
+
+/// Hubungkan dengan Settings jaringan: proxy manual/system/PAC +
+/// bypass, CA kustom, mTLS per host, verify TLS (putaran poles A).
+pub async fn connect_ws_with_settings(
+    config: &WsConfig,
+    settings: &Settings,
 ) -> Result<(WsSessionHandle, mpsc::UnboundedReceiver<WsLogEntry>), String> {
     let headers = config.handshake_headers()?;
     let url = config.handshake_url();
@@ -91,7 +103,25 @@ pub async fn connect_ws(
             .map_err(|_| format!("nilai header {} tidak valid", header.name))?;
         request.headers_mut().insert(name, value);
     }
-    let (stream, response) = tokio_tungstenite::connect_async(request)
+    let (scheme, host, port) = crate::net::target_host_port(&url)
+        .ok_or_else(|| format!("URL WebSocket tidak valid: {url}"))?;
+    let proxy = crate::net::resolve_proxy(settings, &url)?;
+    let tcp = crate::net::dial(proxy.as_deref(), &host, port).await?;
+    let boxed: Box<dyn crate::net::AsyncReadWrite> = if scheme == "wss" {
+        let mut tls_config = (*crate::net::rustls_client_config(settings, &host)?).clone();
+        tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls_config));
+        let server_name = rustls::pki_types::ServerName::try_from(host.clone())
+            .map_err(|_| format!("nama host TLS tidak valid: {host}"))?;
+        let tls = connector
+            .connect(server_name, tcp)
+            .await
+            .map_err(|error| format!("handshake TLS WebSocket gagal: {error}"))?;
+        Box::new(tls)
+    } else {
+        Box::new(tcp)
+    };
+    let (stream, response) = tokio_tungstenite::client_async(request, boxed)
         .await
         .map_err(|error| format!("gagal menghubungkan WebSocket: {error}"))?;
     let status = response.status().as_u16();
@@ -119,16 +149,17 @@ impl WebSocketTransport for TungsteniteWebSocketTransport {
     async fn connect(
         &self,
         config: &WsConfig,
+        settings: &Settings,
     ) -> Result<(Self::Session, Self::LogReceiver), TransportError> {
-        connect_ws(config).await.map_err(TransportError)
+        connect_ws_with_settings(config, settings)
+            .await
+            .map_err(TransportError)
     }
 }
 
 /// Loop sesi: perintah keluar dan pesan masuk bergantian.
 async fn run_session(
-    stream: tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    stream: tokio_tungstenite::WebSocketStream<Box<dyn crate::net::AsyncReadWrite>>,
     mut command_rx: mpsc::UnboundedReceiver<WsCommand>,
     log_tx: mpsc::UnboundedSender<WsLogEntry>,
 ) {
@@ -262,7 +293,18 @@ pub async fn ws_roundtrip(
     expect: usize,
     timeout: Duration,
 ) -> Result<Vec<WsLogEntry>, String> {
-    let (handle, mut log_rx) = connect_ws(config).await?;
+    ws_roundtrip_with_settings(config, messages, expect, timeout, &Settings::default()).await
+}
+
+/// `ws_roundtrip` dengan Settings jaringan (proxy/CA/mTLS).
+pub async fn ws_roundtrip_with_settings(
+    config: &WsConfig,
+    messages: &[String],
+    expect: usize,
+    timeout: Duration,
+    settings: &Settings,
+) -> Result<Vec<WsLogEntry>, String> {
+    let (handle, mut log_rx) = connect_ws_with_settings(config, settings).await?;
     let mut entries = Vec::new();
     for message in messages {
         handle.send_text(message.clone())?;

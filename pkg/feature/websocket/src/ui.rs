@@ -30,7 +30,7 @@ pub fn state_badge(theme: &Theme, state: &WsState) -> gpui::Div {
         .border_1()
         .border_color(color)
         .font_family(font::MONO)
-        .text_size(typography::LABEL_LARGE.size)
+        .text_size(theme.text(typography::LABEL_LARGE))
         .text_color(color)
         .child(components::dot_badge(color))
         .child(SharedString::from(state.label()))
@@ -56,7 +56,7 @@ pub fn log_row(theme: &Theme, entry: &WsLogEntry) -> gpui::Div {
             div()
                 .flex_1()
                 .font_family(font::MONO)
-                .text_size(typography::BODY_SMALL.size)
+                .text_size(theme.text(typography::BODY_SMALL))
                 .text_color(color)
                 .child(SharedString::from(entry.render())),
         )

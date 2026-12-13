@@ -12,7 +12,7 @@ use domain::models::{Auth, OAuth2Grant, Settings};
 
 use crate::engine::EngineError;
 use crate::storage::Storage;
-use crate::tls::build_client;
+use crate::tls::build_client_for_url;
 
 /// POST ke token endpoint. `code` untuk tukar authorization code,
 /// `refresh_token` untuk refresh; selain itu grant dari field auth.
@@ -34,8 +34,7 @@ pub async fn fetch_token(
     if token_url.is_empty() {
         return Err(EngineError::Config("OAuth2: token_url kosong".to_string()));
     }
-    let host = domain::cookies::split_url(token_url).map(|(_, host, _)| host);
-    let client = build_client(settings, host.as_deref())?;
+    let client = build_client_for_url(settings, token_url)?;
     let mut builder = client
         .post(token_url)
         .header("Content-Type", "application/x-www-form-urlencoded")

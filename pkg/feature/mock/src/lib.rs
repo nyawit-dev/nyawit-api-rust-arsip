@@ -574,11 +574,15 @@ impl Render for MockView {
                 ),
             );
         let Some(mock) = self.selected_mock().cloned() else {
-            return column.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("(belum ada mock — buat baru atau dari collection/OpenAPI)"),
+            return components::scroll_area(
+                "mock-scroll",
+                640.,
+                column.child(components::empty_state(
+                    &theme,
+                    Icon::Plug,
+                    "Belum ada mock server",
+                    "Buat baru atau generate dari collection/OpenAPI.",
+                )),
             );
         };
         // Dashboard mock terpilih.
@@ -873,6 +877,6 @@ impl Render for MockView {
                 ));
             }
         }
-        column
+        components::scroll_area("mock-scroll", 640., column)
     }
 }

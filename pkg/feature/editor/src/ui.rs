@@ -69,7 +69,7 @@ pub fn method_option(
         .border_color(color)
         .text_color(color)
         .font_family(font::MONO)
-        .text_size(typography::LABEL_LARGE.size)
+        .text_size(theme.text(typography::LABEL_LARGE))
         .cursor_pointer()
         .hover(move |s| s.bg(hover));
     if selected {
@@ -96,7 +96,7 @@ pub fn json_indicator(theme: &Theme, status: &Result<(), String>) -> gpui::Div {
         .child(
             div()
                 .font_family(font::MONO)
-                .text_size(typography::BODY_SMALL.size)
+                .text_size(theme.text(typography::BODY_SMALL))
                 .text_color(color)
                 .child(SharedString::from(text)),
         )

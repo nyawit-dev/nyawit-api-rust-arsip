@@ -32,7 +32,7 @@ pub use service::system::{
     ProcessStats, TerminalResult, UpdateInfo,
 };
 pub use service::watch::{load_dotenv, parse_dotenv, DataWatcher, WatchEvent};
-pub use service::{ai, git, logging, mock_server, oauth2, scripting, system, tls, watch};
+pub use service::{ai, git, logging, mock_server, net, oauth2, scripting, system, tls, watch};
 pub use transport::{engine, graphql, grpc, sse, websocket};
 
 pub use repository::{
@@ -43,10 +43,10 @@ pub use repository::{
     YamlOAuthTokenRepository, YamlSettingsRepository,
 };
 pub use transport::{
-    auth_context, collect_sse, connect_ws, graphql_introspect, send, send_with_settings,
-    sse_request, stream_sse, stream_sse_cancellable, ws_roundtrip, EngineError, HttpEngine,
-    ReqwestHttpTransport, ReqwestSseTransport, TonicGrpcTransport, TungsteniteWebSocketTransport,
-    WsCommand, WsSessionHandle,
+    auth_context, collect_sse, connect_ws, connect_ws_with_settings, graphql_introspect, send,
+    send_with_settings, sse_request, stream_sse, stream_sse_cancellable, ws_roundtrip,
+    ws_roundtrip_with_settings, EngineError, HttpEngine, ReqwestHttpTransport, ReqwestSseTransport,
+    TonicGrpcTransport, TungsteniteWebSocketTransport, WsCommand, WsSessionHandle,
 };
 
 /// Stempel waktu lokal untuk riwayat (domain tidak membaca jam).

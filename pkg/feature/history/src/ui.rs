@@ -52,7 +52,7 @@ pub fn history_row(
                 .rounded(gpui::px(theme.tokens().radius_chip))
                 .bg(mix(bg, method_color, 0.18))
                 .font_family(font::MONO)
-                .text_size(typography::LABEL_MEDIUM.size)
+                .text_size(theme.text(typography::LABEL_MEDIUM))
                 .text_color(method_color)
                 .child(SharedString::from(method.to_string())),
         )
@@ -60,7 +60,7 @@ pub fn history_row(
             div()
                 .flex_1()
                 .font_family(theme.tokens().label_font())
-                .text_size(typography::BODY_MEDIUM.size)
+                .text_size(theme.text(typography::BODY_MEDIUM))
                 .text_color(theme.on_surface)
                 .child(SharedString::from(label)),
         )
@@ -71,7 +71,7 @@ pub fn history_row(
                 .rounded(gpui::px(theme.tokens().radius_nav))
                 .bg(mix(bg, status_color, 0.18))
                 .font_family(font::MONO)
-                .text_size(typography::LABEL_MEDIUM.size)
+                .text_size(theme.text(typography::LABEL_MEDIUM))
                 .text_color(status_color)
                 .child(SharedString::from(status.to_string())),
         )

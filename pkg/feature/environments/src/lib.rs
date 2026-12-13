@@ -225,10 +225,18 @@ impl Render for EnvironmentsView {
             );
         }
 
+        if self.environments.is_empty() && !self.editing {
+            column = column.child(components::empty_state(
+                &theme,
+                Icon::Globe,
+                "Belum ada environment",
+                "Buat environment untuk variabel {{baseUrl}} dan secret.",
+            ));
+        }
         if self.editing {
             column = column.child(self.render_edit_panel(cx));
         }
-        column
+        components::scroll_area("env-scroll", 560., column)
     }
 }
 

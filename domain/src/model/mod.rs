@@ -6,11 +6,13 @@
 pub mod actions;
 pub mod ai;
 pub mod cookies;
+pub mod dotenv;
 pub mod git;
 pub mod graphql;
 pub mod grpc;
 pub mod mock;
 pub mod models;
+pub mod pac;
 pub mod scripting;
 pub mod session;
 pub mod spec;
