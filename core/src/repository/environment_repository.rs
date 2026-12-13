@@ -1,6 +1,6 @@
-//! `JsonEnvironmentRepository`: implementasi contract domain `EnvironmentRepository`
-//! (setara `class JsonEnvironmentRepository : EnvironmentRepository` di Kotlin) di atas
-//! penyimpanan JSON lokal bersama (`super::storage::Storage`).
+//! `YamlEnvironmentRepository`: implementasi contract domain `EnvironmentRepository`
+//! (setara `class YamlEnvironmentRepository : EnvironmentRepository` di Kotlin) di atas
+//! penyimpanan YAML lokal bersama (`super::storage::Storage`).
 
 use domain::contract::{EnvironmentRepository, RepositoryError};
 use domain::model::models::Environment;
@@ -8,24 +8,24 @@ use domain::model::models::Environment;
 use super::storage::Storage;
 
 #[derive(Debug, Clone)]
-pub struct JsonEnvironmentRepository {
+pub struct YamlEnvironmentRepository {
     storage: Storage,
 }
 
-impl JsonEnvironmentRepository {
+impl YamlEnvironmentRepository {
     #[must_use]
     pub fn new(storage: Storage) -> Self {
         Self { storage }
     }
 
-    /// Penyimpanan JSON bersama di bawahnya.
+    /// Penyimpanan YAML bersama di bawahnya.
     #[must_use]
     pub fn storage(&self) -> &Storage {
         &self.storage
     }
 }
 
-impl EnvironmentRepository for JsonEnvironmentRepository {
+impl EnvironmentRepository for YamlEnvironmentRepository {
     fn save_environment(&self, env: &Environment) -> Result<(), RepositoryError> {
         self.storage
             .save_environment(env)

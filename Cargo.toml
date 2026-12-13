@@ -6,6 +6,7 @@ members = [
     "domain",
     "pkg/ui",
     "pkg/cli",
+    "pkg/migration",
     "pkg/feature/collections",
     "pkg/feature/editor",
     "pkg/feature/response",
@@ -19,7 +20,7 @@ members = [
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "0.7.0"
+version = "0.8.0"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

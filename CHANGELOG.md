@@ -2,6 +2,50 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.8.0] - 2026-12-14
+
+### Added
+- Modul baru `pkg/migration` (crate `migration`): konverter
+  format saja, hanya bergantung model domain. App/CLI/core
+  memakainya untuk import/export dan baca/tulis YAML:
+  - Import auto-detect: Postman collection + environment,
+    folder Bruno (`bruno.json` + `collection.bru`/`folder.bru`/
+    request `.bru` bersarang + `environments/*.bru` termasuk
+    `vars:secret`; blok meta/method/params/headers/auth/body/
+    script/tests/assert/vars), OpenAPI 3/Swagger 2 (JSON/YAML),
+    Insomnia export v4, WSDL 1.1 (request SOAP + skeleton
+    schema), paste cURL, YAML Nyawit.
+  - Export Postman/YAML/OpenAPI 3.0 + environment YAML/Postman.
+  - Codegen snippet curl/HTTPie/JS fetch/Python requests/Go/
+    Rust reqwest.
+  - CLI `import <file|folder-bruno> [--format ...] [--save]`,
+    `import --curl ...`, `export --format postman|yaml|openapi`,
+    `codegen <target> <collection|--curl ...>`; `run`/`--env`
+    menerima YAML kita, JSON lama, dan format import lain.
+  - GUI: field import sidebar auto-detect path file/folder,
+    tombol Export YAML per collection
+    (`exports/<nama>.nyawit.yaml`).
+  - Contoh `examples/collection.nyawit.yaml`,
+    `examples/environment.nyawit-env.yaml`,
+    `examples/bruno-collection/`.
+
+### Changed
+- Storage sendiri sekarang **YAML** (keputusan pengguna
+  2026-12-14): collection `collections/<nama>.nyawit.yaml`,
+  environment `environments/<nama>.nyawit-env.yaml`,
+  `settings.yaml`, `history.yaml`, `cookies.yaml`,
+  `oauth2-tokens.yaml`. File JSON lama tetap dibaca dan
+  dimigrasi otomatis ke YAML saat dimuat/disimpan (JSON lama
+  dihapus). `.bru` hanya sumber import, bukan format simpan.
+- Postman import/export + use case import/export pindah dari
+  domain ke `pkg/migration`; repository core
+  `Json*Repository` -> `Yaml*Repository` (alias nama lama ada).
+
+### Fixed
+- `Assertion::ResponseTimeBelow.max_ms` u128 -> u64: u128 di
+  enum bertag tidak bisa di-deserialize serde, jadi assertion
+  response-time dulu tidak terbaca balik dari JSON/YAML.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

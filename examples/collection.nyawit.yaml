@@ -1,0 +1,38 @@
+name: Contoh httpbin
+auth:
+  type: none
+requests:
+- name: ambil data
+  method: GET
+  url: '{{baseUrl}}/get'
+  headers: []
+  query_params: []
+  auth:
+    type: none
+  body: null
+  assertions:
+  - type: status
+    expected: 200
+  - type: json_path_equals
+    path: url
+    expected: https://httpbin.org/get
+  kind: http
+- name: kirim json
+  method: POST
+  url: '{{baseUrl}}/post'
+  headers:
+  - name: Content-Type
+    value: application/json
+  query_params: []
+  auth:
+    type: none
+  body:
+    type: json
+    text: '{"nama":"nyawit"}'
+  assertions:
+  - type: status
+    expected: 200
+  - type: json_path_equals
+    path: json.nama
+    expected: nyawit
+  kind: http

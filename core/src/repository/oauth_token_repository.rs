@@ -1,6 +1,6 @@
-//! `JsonOAuthTokenRepository`: implementasi contract domain `OAuth2TokenRepository`
-//! (setara `class JsonOAuthTokenRepository : OAuth2TokenRepository` di Kotlin) di atas
-//! penyimpanan JSON lokal bersama (`super::storage::Storage`).
+//! `YamlOAuthTokenRepository`: implementasi contract domain `OAuth2TokenRepository`
+//! (setara `class YamlOAuthTokenRepository : OAuth2TokenRepository` di Kotlin) di atas
+//! penyimpanan YAML lokal bersama (`super::storage::Storage`).
 
 use domain::contract::{OAuth2TokenRepository, RepositoryError};
 use domain::service::auth::OAuth2TokenRecord;
@@ -8,27 +8,27 @@ use domain::service::auth::OAuth2TokenRecord;
 use super::storage::Storage;
 
 #[derive(Debug, Clone)]
-pub struct JsonOAuthTokenRepository {
+pub struct YamlOAuthTokenRepository {
     storage: Storage,
 }
 
 /// Alias nama tanpa angka versi.
-pub type JsonOAuth2TokenRepository = JsonOAuthTokenRepository;
+pub type YamlOAuth2TokenRepository = YamlOAuthTokenRepository;
 
-impl JsonOAuthTokenRepository {
+impl YamlOAuthTokenRepository {
     #[must_use]
     pub fn new(storage: Storage) -> Self {
         Self { storage }
     }
 
-    /// Penyimpanan JSON bersama di bawahnya.
+    /// Penyimpanan YAML bersama di bawahnya.
     #[must_use]
     pub fn storage(&self) -> &Storage {
         &self.storage
     }
 }
 
-impl OAuth2TokenRepository for JsonOAuthTokenRepository {
+impl OAuth2TokenRepository for YamlOAuthTokenRepository {
     fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, RepositoryError> {
         self.storage
             .load_oauth2_tokens()

@@ -1,0 +1,21 @@
+meta {
+  name: Daftar
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/get
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test('status 200', function() {
+    expect(res.status).to.equal(200);
+  });
+}

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 domain = { path = "../domain" }
 nyawit-core = { path = "../core" }
+migration = { path = "../pkg/migration" }
 ui = { path = "../pkg/ui" }
 feature-collections = { path = "../pkg/feature/collections" }
 feature-editor = { path = "../pkg/feature/editor" }

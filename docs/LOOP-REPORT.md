@@ -110,3 +110,28 @@ Berikutnya: batch 4 import/export OpenAPI/Insomnia/cURL/WSDL/
 Diubah: collections `nama.nyawit.yaml`, environments `nama.nyawit-env.yaml`,
 data aplikasi `settings.yaml`/`history.yaml`; didokumentasikan di README
 pada batch migrasi+YAML.
+
+## Putaran 8 — Batch 4 migrasi+YAML v0.8.0
+Diubah: modul baru pkg/migration (konverter saja, hanya model
+domain): Postman import/export+environment dipindah dari domain
+(perilaku sama), import Bruno folder .bru (bruno.json/
+collection.bru/folder.bru/environments, .bru sumber import saja
+sesuai keputusan pengguna), Insomnia v4, OpenAPI 3/Swagger 2,
+WSDL SOAP, paste cURL, YAML kita, export Postman/YAML/OpenAPI,
+codegen curl/httpie/JS/Python/Go/Rust; use case import/export
+pindah ke pkg/migration. Storage YAML: collections
+<slug>.nyawit.yaml, environments <slug>.nyawit-env.yaml,
+settings/history/cookies/oauth2-tokens .yaml; JSON lama dibaca +
+dimigrasi saat muat/simpan; repository Json* -> Yaml* (alias
+lama ada). CLI import auto-detect/--format/--curl, export
+--format, codegen, run dari YAML; GUI import auto-detect +
+tombol Export YAML. Bug lama: max_ms assertion u128->u64 (tidak
+terbaca serde). 100 test lulus (migration 25), clippy pedantic
+bersih, smoke CLI import Bruno/Postman/OpenAPI/cURL --save,
+export YAML/OpenAPI, codegen, run collection YAML vs server
+lokal 200.
+Berikutnya: batch 5 collections folder CRUD/search/tags + runner
+UI/CLI reporter + response pane lengkap, lalu batch 6-7.
+Batas batch ini: Insomnia v5 YAML, OpenCollection/ZIP/HTML docs,
+OpenAPI sync/specs viewer, docs .bru + headers collection/folder
+Bruno (lihat catatan batch 4 di PARITY.md).

@@ -1,6 +1,6 @@
-//! `JsonCollectionRepository`: implementasi contract domain `CollectionRepository`
-//! (setara `class JsonCollectionRepository : CollectionRepository` di Kotlin) di atas
-//! penyimpanan JSON lokal bersama (`super::storage::Storage`).
+//! `YamlCollectionRepository`: implementasi contract domain `CollectionRepository`
+//! (setara `class YamlCollectionRepository : CollectionRepository` di Kotlin) di atas
+//! penyimpanan YAML lokal bersama (`super::storage::Storage`).
 
 use domain::contract::{CollectionRepository, RepositoryError};
 use domain::model::models::Collection;
@@ -8,24 +8,24 @@ use domain::model::models::Collection;
 use super::storage::Storage;
 
 #[derive(Debug, Clone)]
-pub struct JsonCollectionRepository {
+pub struct YamlCollectionRepository {
     storage: Storage,
 }
 
-impl JsonCollectionRepository {
+impl YamlCollectionRepository {
     #[must_use]
     pub fn new(storage: Storage) -> Self {
         Self { storage }
     }
 
-    /// Penyimpanan JSON bersama di bawahnya.
+    /// Penyimpanan YAML bersama di bawahnya.
     #[must_use]
     pub fn storage(&self) -> &Storage {
         &self.storage
     }
 }
 
-impl CollectionRepository for JsonCollectionRepository {
+impl CollectionRepository for YamlCollectionRepository {
     fn save_collection(&self, collection: &Collection) -> Result<(), RepositoryError> {
         self.storage
             .save_collection(collection)

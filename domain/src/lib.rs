@@ -11,16 +11,19 @@
 //!   `SettingsRepository`, `OAuthTokenRepository`).
 //! - `service/`  — domain service (`AuthService` signing,
 //!   `VariableService`, `AssertionService`) + aturan murni
-//!   (encoding, Postman, tokenizer JSON, NTLM).
+//!   (encoding, tokenizer JSON, NTLM).
 //! - `usecase/`  — struct use case dengan `execute()`
 //!   (`SendRequestUseCase`, `RunCollectionUseCase`,
-//!   `ImportCollectionUseCase`, `ExportCollectionUseCase`,
 //!   `ManageCookiesUseCase`, dst), dependensi contract diinjeksi
 //!   lewat `new()` (constructor injection).
 //!
 //! Crate ini TIDAK bergantung reqwest/tokio/GPUI — aturan bisnis
 //! bisa dites tanpa jaringan. Crypto (sha1/sha2/md-5/hmac) boleh
 //! di sini karena signing adalah aturan murni.
+//!
+//! Konverter format (Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL/
+//! YAML + codegen) ada di crate `pkg/migration`, yang hanya
+//! bergantung model domain ini.
 //!
 //! Alias modul lama (`domain::models`, `domain::auth`,
 //! `domain::ports`, `domain::usecases`, ...) dipertahankan sebagai
@@ -35,7 +38,7 @@ pub mod usecase;
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use contract as ports;
 pub use model::{cookies, graphql, grpc, models, scripting, sse, websocket};
-pub use service::{assertions, auth, encoding, highlight, ntlm, postman};
+pub use service::{assertions, auth, encoding, highlight, ntlm};
 pub use usecase as usecases;
 
 pub use assertions::{
@@ -57,19 +60,16 @@ pub use models::{
     FormValue, GrpcConfig, Header, HistoryEntry, KeyValue, Method, OAuth2Grant, ProxyMode,
     RequestBody, RequestKind, Settings,
 };
-pub use postman::{export_postman, import_postman};
 pub use scripting::{
     PromptFn, RunRequestFn, RunRequestOutcome, ScriptHost, ScriptMode, ScriptOutcome, ScriptPhase,
     ScriptState, SendRequestFn, TestResult, Variable, VariableScopes,
 };
-pub use service::postman_script::translate_postman_script;
 pub use service::variable_service::dynamic_variable;
 pub use service::{AssertionService, AuthService, VariableService};
 pub use sse::{parse_sse, SseEvent, SseParser};
 pub use usecase::{
-    CookieCommand, CookieOutcome, ExecuteScriptUseCase, ExportCollectionUseCase,
-    ImportCollectionUseCase, ManageCollectionsUseCase, ManageCookiesUseCase,
-    ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase,
-    SendRequestUseCase,
+    CookieCommand, CookieOutcome, ExecuteScriptUseCase, ManageCollectionsUseCase,
+    ManageCookiesUseCase, ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase,
+    RunCollectionUseCase, SendRequestUseCase,
 };
 pub use websocket::{WsConfig, WsDirection, WsLog, WsLogEntry, WsMessageKind, WsState};

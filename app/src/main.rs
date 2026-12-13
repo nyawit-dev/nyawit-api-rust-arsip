@@ -163,7 +163,8 @@ impl Shell {
                 this.collection_context = Some((**collection).clone());
                 this.load_into_active_tab(request, cx);
             }
-            CollectionsEvent::ImportPostman(path) => this.import_postman(path, cx),
+            CollectionsEvent::ImportCollection(path) => this.import_collection(path, cx),
+            CollectionsEvent::ExportCollection(name) => this.export_collection(name, cx),
             CollectionsEvent::SetAuth(name, auth) => {
                 if let Some(uc) = &this.container.manage_collections {
                     let mut collections = uc.execute_list().unwrap_or_default();
@@ -684,23 +685,79 @@ impl Shell {
         cx.notify();
     }
 
-    fn import_postman(&mut self, path: &str, cx: &mut Context<Self>) {
-        let result = std::fs::read_to_string(path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| match &self.container.import_collection {
-                Some(uc) => uc.execute_and_save(&text),
-                None => domain::import_postman(&text),
-            });
+    /// Import auto-detect (Postman/Bruno folder/OpenAPI/Insomnia/
+    /// WSDL/YAML/cURL) lewat `pkg/migration`; hasil disimpan
+    /// sebagai YAML `*.nyawit.yaml` + environment ikut terbawa.
+    fn import_collection(&mut self, path: &str, cx: &mut Context<Self>) {
+        let path_ref = std::path::Path::new(path);
+        let result = match &self.container.import_collection {
+            Some(uc) => uc.execute_path_and_save(path_ref),
+            None => migration::import_path(path_ref),
+        };
         match result {
-            Ok(collection) => {
-                let count = collection.requests.len();
+            Ok(imported) => {
+                let count = imported.collection.requests.len();
+                let env_count = imported.environments.len();
                 self.refresh_collections(cx);
-                self.status_left = format!("import {}: {count} request", collection.name).into();
+                self.refresh_environments(cx);
+                self.status_left = format!(
+                    "import {} {}: {count} request, {env_count} environment",
+                    imported.format.label(),
+                    imported.collection.name
+                )
+                .into();
             }
             Err(error) => {
                 self.status_left = format!("import gagal: {error}").into();
             }
         }
+        cx.notify();
+    }
+
+    /// Export collection ke YAML di folder data
+    /// `exports/<slug>.nyawit.yaml` (format simpan kita).
+    fn export_collection(&mut self, name: &str, cx: &mut Context<Self>) {
+        let result = (|| -> Result<String, String> {
+            let collections = self
+                .container
+                .manage_collections
+                .as_ref()
+                .ok_or("storage tidak tersedia")?
+                .execute_list()
+                .map_err(|e| e.to_string())?;
+            let collection = collections
+                .iter()
+                .find(|collection| collection.name == name)
+                .ok_or_else(|| format!("collection {name} tidak ditemukan"))?;
+            let text = self
+                .container
+                .export_collection
+                .execute(collection, migration::ExportFormat::Yaml)?;
+            let storage = self
+                .container
+                .storage
+                .as_ref()
+                .ok_or("storage tidak tersedia")?;
+            let dir = storage.root().join("exports");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let slug: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let path = dir.join(format!("{slug}.nyawit.yaml"));
+            std::fs::write(&path, text).map_err(|e| e.to_string())?;
+            Ok(path.display().to_string())
+        })();
+        self.status_left = match result {
+            Ok(path) => format!("export YAML ditulis ke {path}").into(),
+            Err(error) => format!("export gagal: {error}").into(),
+        };
         cx.notify();
     }
 

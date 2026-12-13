@@ -1,7 +1,7 @@
 //! Pengambilan token `OAuth2` di core: client-credentials dan password
 //! langsung ke token endpoint, authorization-code ditukar dari code
 //! hasil paste browser, implicit memakai access token hasil paste.
-//! Token disimpan di token store lokal (`oauth2-tokens.json`) dan
+//! Token disimpan di token store lokal (`oauth2-tokens.yaml`) dan
 //! di-refresh otomatis saat kedaluwarsa atau ditolak (401).
 
 use domain::auth::{

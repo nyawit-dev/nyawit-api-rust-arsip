@@ -15,8 +15,8 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | gRPC (proto, metadata, streaming, reflection) | ✅ | 🟡 proto dinamis (protox+prost-reflect, tanpa protoc), metadata, unary + server/client/bidi streaming, reflection v1/v1alpha; batas di catatan batch 2 | 🟡 |
 | WebSocket connect/send/log | ✅ | ✅ ws/wss, headers + auth subset, kirim teks, ping/pong, log GUI/CLI | ✅ |
 | SSE streaming | ✅ | ✅ parser event/id/data/retry, log GUI + CLI `--max-events` | ✅ |
-| SOAP via WSDL import | ✅ | 🟡 body XML + SOAP + header SOAPAction (GUI/CLI); WSDL import batch 4 | 🟡 |
-| Paste cURL jadi request | ✅ | ❌ | ❌ |
+| SOAP via WSDL import | ✅ | ✅ body XML + SOAP + SOAPAction; import WSDL 1.1 (operasi binding, soapAction, skeleton schema) batch 4 | ✅ |
+| Paste cURL jadi request | ✅ | ✅ parser cURL (opsi umum, auth/body/form/multipart) CLI `import --curl` + auto-detect teks | ✅ |
 | Per-request settings (encoding, redirect auth, max redirect, timeout, tags) | ✅ | 🟡 global saja | 🟡 |
 | Docs Markdown request/folder/collection | ✅ | ❌ | ❌ |
 | Response examples tersimpan | ✅ | ❌ | ❌ |
@@ -34,43 +34,47 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Proxy manual/PAC/system + bypass | ✅ | 🟡 manual http/socks5 + bypass + system env; PAC belum | 🟡 |
 | Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | 🟡 XML + SOAP ada; SPARQL/binary khusus belum | 🟡 |
 | Prettify JSON/XML, bulk-edit tabel | ✅ | 🟡 JSON saja | 🟡 |
-| Format .bru | ✅ | ⛔ tidak diperlukan atas keputusan pengguna 2026-12-14 | ⛔ |
-| YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 JSON datar | 🟡 |
+| Format .bru sebagai storage | ✅ | ⛔ keputusan pengguna 2026-12-14: .bru hanya sumber import (✅ batch 4), format simpan YAML kita | ⛔ |
+| YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 YAML kita ✅ (`*.nyawit.yaml`/`*.nyawit-env.yaml`, JSON lama dimigrasi); OpenCollection + folder CRUD/drag-drop/clone batch 5 | 🟡 |
 | Multi-workspace | ✅ | ❌ | ❌ |
 | Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | 🟡 auth+vars+script/tests/assertions collection & folder (edit via JSON/import); headers/docs/presets/protobuf/proxy/certs belum | 🟡 |
 | File-watching auto-refresh + dotenv watcher | ✅ | ❌ | ❌ |
 | Snapshot/session restore tab, reopen closed, save all | ✅ | ❌ | ❌ |
 | Command palette Ctrl+K, sidebar search, tags filter | ✅ | ❌ | ❌ |
-| Share/export ZIP/YAML/Postman, HTML docs | ✅ | 🟡 Postman saja | 🟡 |
+| Share/export ZIP/YAML/Postman, HTML docs | ✅ | 🟡 YAML/Postman/OpenAPI ✅; ZIP + HTML docs belum | 🟡 |
 | Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>global>dynamic, secret mask log/UI, prompt vars CLI/GUI, dynamic vars; env workspace + .env editor belum | 🟡 |
 | Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | 🟡 QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap batch 3, test/expect subset chai; external libs/require + async belum | 🟡 |
 | Assertions no-code | ✅ | ✅ tab Assertions editor + CLI --assert, warisan folder/collection | ✅ |
 | Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | 🟡 CLI run + setNextRequest/skip/stop/runRequest dari script; pilih/delay/tags/UI runner belum | 🟡 |
 | Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | 🟡 pretty/raw + tab Tests + Preview visualize (HTML sebagai teks, tanpa webview) | 🟡 |
 | Cookie jar CRUD per domain + script access | ✅ | ✅ CRUD GUI/CLI + otomatis + bru.cookies jar get/set/delete | ✅ |
-| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Postman saja | 🟡 |
-| Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | 🟡 Postman saja | 🟡 |
-| Code generation snippet (curl dll) | ✅ | ❌ | ❌ |
+| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Bruno folder/Postman+env/Insomnia v4/OpenAPI3/Swagger2/WSDL/cURL/YAML ✅ auto-detect; OpenCollection/ZIP/OpenAPI sync/specs viewer belum | 🟡 |
+| Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | 🟡 Postman/YAML/OpenAPI/env (YAML+Postman) ✅; OpenCollection/HTML docs belum | 🟡 |
+| Code generation snippet (curl dll) | ✅ | ✅ curl/httpie/JS fetch/Python requests/Go/Rust reqwest (CLI `codegen`) | ✅ |
 | Mock server beta (examples/OpenAPI, matcher, log) | ✅ | ❌ | ❌ |
 | CLI run lengkap (reporter json/junit/html, tags, bail, delay, certs, Docker) | ✅ | 🟡 dasar | 🟡 |
-| CLI import + docs generate | ✅ | 🟡 import Postman | 🟡 |
+| CLI import + docs generate | ✅ | 🟡 import auto-detect + export --format + codegen ✅; docs generate belum | 🟡 |
 | Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | ❌ | ❌ |
 | AI assistant beta (chat, inline, generate script) | ✅ | ❌ | ❌ |
 | Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar, 1 tema Material 3 obsidian/cyan (v0.5.0) | 🟡 |
 | Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ❌ | ❌ |
 | Shortcut lengkap kustom | ✅ | 🟡 4 shortcut | 🟡 |
-| Multi-tab, history, environments UI, import Postman | ✅ | ✅ | ✅ |
+| Multi-tab, history, environments UI, import auto-detect + export YAML GUI | ✅ | ✅ | ✅ |
 | CLI send/run/import/export/history | ✅ | ✅ | ✅ |
 
-Keputusan pengguna 2026-12-14: storage sendiri **YAML**; import/migrasi
-**Postman + Bruno** wajib (.bru hanya sumber import, bukan format simpan).
+Keputusan pengguna 2026-12-14: storage sendiri **YAML**
+(`nama.nyawit.yaml`/`nama.nyawit-env.yaml`/`settings.yaml`/
+`history.yaml`, JSON lama dibaca + dimigrasi); import/migrasi
+**Postman + Bruno** wajib (.bru hanya sumber import, bukan format
+simpan); konverter di modul sendiri `pkg/migration`. Terlaksana
+batch 4 v0.8.0.
 
 ## Rencana batch loop
 
 1. ~~Auth lengkap + cookie jar + proxy/mTLS/CA + inherit~~ ✅ v0.3.0
 2. ~~Protokol: WebSocket, SSE, GraphQL introspection, gRPC~~ ✅ v0.4.0 (gRPC sebagian, lihat catatan)
 3. ~~Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel~~ ✅ v0.7.0 (batas di catatan batch 3)
-4. Import/export OpenAPI/Insomnia/cURL/WSDL/.bru + codegen + env import/export
+4. ~~Migrasi+YAML: pkg/migration, import Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL, storage YAML, export, codegen~~ ✅ v0.8.0 (batas di catatan batch 4)
 5. Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap
 6. Mock server + tema banyak + command palette + shortcut + session restore
 7. Workspace + docs/examples + Git dasar + AI assist (endpoint OpenAI-compatible) + preferences
@@ -194,7 +198,7 @@ dengan alasan, bukan diam-diam dilewati.
   request>folder>collection. Folder adalah model baru
   (`folders` di collection, `folder` di request) — folder
   bersarang/drag-drop tetap batch 5. Script collection/folder
-  diedit via JSON/import Postman, belum editor GUI khusus.
+  diedit via YAML/import, belum editor GUI khusus.
 - Scope runtime>folder>collection>environment>global>dynamic;
   dynamic `$randomUUID/$guid/$randomInt/$randomIP/
   $isoTimestamp/$timestamp/$randomString`; prompt `{{?nama}}`
@@ -208,3 +212,56 @@ dengan alasan, bukan diam-diam dilewati.
   (terbukti smoke lokal). Import Postman menerjemahkan
   `pm.*` -> `bru.*` (tabel docs/SCRIPTING.md); export menulis
   script apa adanya sebagai event.
+
+## Catatan batch 4 migrasi+YAML (v0.8.0)
+
+- Modul baru `pkg/migration` (crate `migration`): konverter format
+  saja, hanya bergantung model domain. Postman import/export +
+  environment dipindah dari `domain/src/service/postman.rs`
+  (perilaku sama, translasi `pm.*` ikut); use case import/export
+  pindah dari domain ke `pkg/migration/src/usecase.rs` karena
+  domain tidak boleh bergantung konverter (siklus). App/CLI/core
+  memakai `pkg/migration`; repository core berganti nama
+  `Json*Repository` -> `Yaml*Repository` (alias nama lama ada).
+- Storage YAML (keputusan pengguna): collection
+  `collections/<slug>.nyawit.yaml`, environment
+  `environments/<slug>.nyawit-env.yaml`, `settings.yaml`,
+  `history.yaml`, `cookies.yaml`, `oauth2-tokens.yaml`. JSON lama
+  dibaca-mundur dan dimigrasi saat muat/simpan (tulis YAML, hapus
+  JSON); YAML menang bila keduanya ada. Bug lama sekalian
+  diperbaiki: `Assertion::ResponseTimeBelow.max_ms` u128 -> u64
+  (u128 di enum bertag tidak bisa di-deserialize serde sama
+  sekali, jadi assertion itu dulu tidak terbaca dari JSON).
+- Import Bruno: folder `bruno.json` + `collection.bru` +
+  `folder.bru` + request `.bru` bersarang + `environments/*.bru`
+  (termasuk `vars:secret`); blok meta/method/params/headers/
+  auth:*/body:*/script:*/tests/assert/vars:pre-request;
+  `vars:post-response` diterjemahkan jadi script `bru.setVar`.
+  Batas jujur: `docs` markdown dan headers tingkat
+  collection/folder dilewati (model belum punya field-nya,
+  batch 7 docs), `.bru` bukan format simpan (⛔ keputusan
+  pengguna) dan tidak ada export .bru.
+- Import lain: Insomnia export v4 JSON (v5 YAML belum), OpenAPI
+  3/Swagger 2 JSON+YAML (server/host, parameter, requestBody
+  contoh/skeleton schema, security bearer/basic/apiKey/oauth2,
+  tag -> folder; `$ref` lokal), WSDL 1.1 (operasi binding,
+  soapAction, alamat service, skeleton element schema; parser
+  XML kecil sendiri), paste cURL (tokenizer shell + opsi umum;
+  auth signing dari header tidak diangkat), YAML kita, Postman
+  environment. Auto-detect dari isi + nama file; folder = Bruno.
+- Export: Postman v2.1, YAML kita, OpenAPI 3.0 YAML (origin ->
+  servers, `{{var}}` -> `{var}`, auth -> securitySchemes;
+  gRPC/WebSocket dilewati, path+method duplikat terakhir menang),
+  environment YAML/Postman. Codegen: curl/httpie/JS fetch/Python
+  requests/Go/Rust reqwest; auth signing/challenge diberi
+  komentar, multipart Go/Rust berupa kerangka berkomentar.
+- CLI: `import <file|folder> [--format ...] [--save]`,
+  `import --curl ...`, `export <collection> --format
+  postman|yaml|openapi [keluaran]`, `codegen <target>
+  <collection|--curl ...>`; `run`/`--env` menerima YAML kita,
+  JSON lama, dan format import lain. GUI: field import sidebar
+  auto-detect path file/folder, tombol Export YAML per collection
+  (`exports/<slug>.nyawit.yaml` di folder data). Contoh:
+  `examples/collection.nyawit.yaml`,
+  `examples/environment.nyawit-env.yaml`,
+  `examples/bruno-collection/`.

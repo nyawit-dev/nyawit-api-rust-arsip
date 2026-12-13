@@ -30,7 +30,9 @@ pub use transport::{engine, graphql, grpc, sse, websocket};
 pub use repository::{
     JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
     JsonHistoryRepository, JsonOAuth2TokenRepository, JsonOAuthTokenRepository,
-    JsonSettingsRepository, Storage, StorageError,
+    JsonSettingsRepository, Storage, StorageError, YamlCollectionRepository, YamlCookieRepository,
+    YamlEnvironmentRepository, YamlHistoryRepository, YamlOAuth2TokenRepository,
+    YamlOAuthTokenRepository, YamlSettingsRepository,
 };
 pub use transport::{
     auth_context, collect_sse, connect_ws, graphql_introspect, send, send_with_settings,

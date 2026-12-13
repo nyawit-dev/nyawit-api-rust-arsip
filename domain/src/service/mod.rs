@@ -1,6 +1,6 @@
 //! Domain service: aturan bisnis murni yang tidak melekat pada satu
 //! model (signing auth, substitusi variabel, assertion, encoding,
-//! import/export Postman, tokenizer JSON).
+//! tokenizer JSON).
 //!
 //! Setara kelas `*Service` di Kotlin. Karena tidak punya state,
 //! service di sini unit struct (`AuthService`, `VariableService`,
@@ -15,8 +15,6 @@ pub mod auth_service;
 pub mod encoding;
 pub mod highlight;
 pub mod ntlm;
-pub mod postman;
-pub mod postman_script;
 pub mod variable_service;
 
 pub use assertion_service::AssertionService;

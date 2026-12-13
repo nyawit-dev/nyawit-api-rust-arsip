@@ -81,7 +81,7 @@ impl Cookie {
     }
 }
 
-/// Kumpulan cookie persisten (`~/.nyawit-api/cookies.json` di core).
+/// Kumpulan cookie persisten (`~/.nyawit-api/cookies.yaml` di core).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CookieJar {
     #[serde(default)]

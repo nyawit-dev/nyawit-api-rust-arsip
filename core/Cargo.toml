@@ -1,12 +1,13 @@
 [package]
 name = "nyawit-core"
-description = "Infrastruktur Nyawit API: repository JSON, transport HTTP/WS/gRPC/SSE, service"
+description = "Infrastruktur Nyawit API: repository YAML, transport HTTP/WS/gRPC/SSE, service"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 domain = { path = "../domain" }
+migration = { path = "../pkg/migration" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks", "stream"] }

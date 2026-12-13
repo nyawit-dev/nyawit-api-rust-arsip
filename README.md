@@ -27,12 +27,13 @@ nyawit-api-rust/
 │       └── usecase/      SendRequestUseCase, RunCollectionUseCase, Manage*UseCase, ...
 ├── core/                 Infrastruktur: implementasi contract domain
 │   └── src/
-│       ├── repository/   Json*Repository di atas file JSON lokal
+│       ├── repository/   Yaml*Repository di atas file YAML lokal
 │       ├── transport/    ReqwestHttpTransport, TungsteniteWebSocketTransport,
 │       │                 TonicGrpcTransport, ReqwestSseTransport
 │       └── service/      token OAuth2, TLS (proxy/CA/mTLS), logging, scripting bru.* (QuickJS)
 └── pkg/
     ├── ui/               Token M3 + ikon vektor + komponen generik
+    ├── migration/        Konverter format: Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL/YAML + codegen
     ├── cli/              CLI terminal + src/di.rs (composition root / DI)
     └── feature/
         ├── collections/  Fitur sidebar collection + auth collection
@@ -54,7 +55,7 @@ ke idiom Rust (tanpa container DI runtime/reflection):
 | Pola Kotlin (Hilt/Koin) | Rust di sini | Di mana |
 |---|---|---|
 | `interface CollectionRepository` | `trait CollectionRepository` | `domain/src/contract/` |
-| `class JsonCollectionRepository : CollectionRepository` | `struct JsonCollectionRepository` + `impl CollectionRepository for ...` | `core/src/repository/` |
+| `class YamlCollectionRepository : CollectionRepository` | `struct YamlCollectionRepository` + `impl CollectionRepository for ...` | `core/src/repository/` |
 | `interface HttpTransport` / implementasi OkHttp | `trait HttpTransport` / `ReqwestHttpTransport` (juga `TungsteniteWebSocketTransport`, `TonicGrpcTransport`, `ReqwestSseTransport`) | `domain/src/contract/`, `core/src/transport/` |
 | `class SendRequestUseCase @Inject constructor(transport)` | `struct SendRequestUseCase<T: HttpTransport>` + `SendRequestUseCase::new(transport)` | `domain/src/usecase/` |
 | `suspend operator fun invoke()` | `async fn execute()` | `domain/src/usecase/` |
@@ -76,9 +77,10 @@ app (di.rs) ─┐
 pkg/cli ─────┘        │                              ▲
                       └─> service (domain/service)   │ impl
                       └─> model (domain/model)       │
-core/repository (Json*Repository) ───────────────────┤
+core/repository (Yaml*Repository) ───────────────────┤
 core/transport (Reqwest/Tungstenite/Tonic) ──────────┘
 app -> pkg/feature/* -> pkg/ui + domain
+app/cli/core -> pkg/migration -> domain (model saja)
 domain -> (tidak ada modul internal, tanpa reqwest/tokio/GPUI)
 pkg/ui -> (tidak ada modul internal)
 ```
@@ -90,14 +92,15 @@ sebenarnya adalah layout di atas.
 
 | Modul | Isi | Konsep Rust yang dipelajari |
 |---|---|---|
-| `domain/` | `model/` (Request/Response/Collection/Environment, model WS/SSE, skema GraphQL, parser .proto), `contract/` (trait transport + repository), `service/` (signing auth, substitusi `{{variabel}}`, assertion, encoding, Postman), `usecase/` (struct + `execute()`). Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai interface, generics untuk DI, serde, unit test |
-| `core/` (paket `nyawit-core`) | Implementasi contract domain: `repository/` Json*Repository file JSON lokal, `transport/` HTTP reqwest + WebSocket tokio-tungstenite + SSE + GraphQL introspection + gRPC tonic/protox/prost-reflect, `service/` token OAuth2 + TLS proxy/CA/mTLS + logging | async/await, `Result` + `?`, implementasi trait crate lain, associated type |
+| `domain/` | `model/` (Request/Response/Collection/Environment, model WS/SSE, skema GraphQL, parser .proto), `contract/` (trait transport + repository), `service/` (signing auth, substitusi `{{variabel}}`, assertion, encoding), `usecase/` (struct + `execute()`). Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai interface, generics untuk DI, serde, unit test |
+| `core/` (paket `nyawit-core`) | Implementasi contract domain: `repository/` Yaml*Repository file YAML lokal, `transport/` HTTP reqwest + WebSocket tokio-tungstenite + SSE + GraphQL introspection + gRPC tonic/protox/prost-reflect, `service/` token OAuth2 + TLS proxy/CA/mTLS + logging | async/await, `Result` + `?`, implementasi trait crate lain, associated type |
 | `pkg/ui/` | Desain Material 3 obsidian/cyan: role warna, tipografi, state layer, ikon vektor SVG (33), komponen generik berikon (tombol, chip, kartu, field, tab, rail/drawer, switch) — katalog di docs/COMPONENTS.md | memisahkan desain bersama dari fitur |
 | `pkg/feature/collections/` | Sidebar pohon collection, badge method, item tree — UI-nya sendiri di `src/ui.rs` | entity GPUI, `EventEmitter` |
 | `pkg/feature/editor/` | Editor jenis request (HTTP/GraphQL/WebSocket/gRPC), method/URL/headers/auth/body, GraphQL docs explorer + visual builder — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
 | `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/feature/websocket/` | Panel WebSocket connect/kirim/ping/log — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/feature/grpc/` | Panel gRPC proto/reflection, daftar method, data JSON, metadata, hasil — UI-nya sendiri di `src/ui.rs` | render dari state |
+| `pkg/migration/` | Konverter format saja: import Postman/Bruno (`.bru` sumber import)/OpenAPI 3/Swagger 2/Insomnia/WSDL/cURL, YAML milik sendiri, export Postman/YAML/OpenAPI, codegen curl/httpie/JS/Python/Go/Rust; use case import/export. Hanya bergantung model domain | parser teks, serde_yaml/serde_json, deteksi format |
 | `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI; `src/di.rs` composition root-nya | parsing argumen, `ExitCode`, `#[tokio::main]`, DI manual |
 | `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`); `src/di.rs` composition root-nya | composition root, background executor, DI manual |
 
@@ -110,8 +113,15 @@ Setiap feature memiliki `src/ui.rs` sendiri untuk komponen khasnya
 generik (tombol berikon, chip, kartu, text field, tab, switch). Komponen baru masuk `pkg/ui` hanya kalau
 dipakai semua fitur; kalau hanya satu fitur, tinggal di fitur itu.
 
-Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
-`history.json`, `cookies.json`, `oauth2-tokens.json`, `settings.json`). Folder bisa diganti lewat env `NYAWIT_API_HOME`.
+Data tersimpan lokal di `~/.nyawit-api/` sebagai **YAML** (keputusan
+pengguna 2026-12-14): collection `collections/<nama>.nyawit.yaml`,
+environment `environments/<nama>.nyawit-env.yaml`, data aplikasi
+`settings.yaml`, `history.yaml`, `cookies.yaml`, `oauth2-tokens.yaml`.
+Folder bisa diganti lewat env `NYAWIT_API_HOME`. File JSON lama
+(`collections/<nama>.json`, `settings.json`, dst) tetap dibaca dan
+dimigrasi otomatis ke YAML saat dimuat/disimpan, lalu file JSON-nya
+dihapus. Format `.bru` Bruno **bukan** format simpan kita — folder
+Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
 
 ## Fitur
 
@@ -142,8 +152,15 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
   substitusi `{{baseUrl}}`, `{{token}}`, dst. di URL/header/
   params/auth/body
 - **History**: daftar riwayat, klik untuk memuat ulang, bersihkan
-- **Import/export Postman Collection v2.1** (folder, auth, body,
-  query params ikut terbawa)
+- **Import/export + migrasi format** (`pkg/migration`, auto-detect):
+  import Postman Collection v2.1 + environment, folder Bruno
+  (`bruno.json` + `.bru` + `environments/*.bru`, sumber import saja),
+  OpenAPI 3/Swagger 2 (JSON/YAML), Insomnia v4, WSDL (request SOAP),
+  paste cURL, dan YAML kita sendiri; export Postman/YAML/OpenAPI;
+  codegen snippet curl/HTTPie/JS fetch/Python requests/Go/Rust
+  reqwest. GUI: field import di sidebar menerima path file/folder
+  format apa pun, tombol **Export YAML** per collection menulis
+  `exports/<nama>.nyawit.yaml` di folder data
 - Response dengan **syntax highlighting JSON** custom dan
   toggle Pretty/Raw
 - **Auth collection** di sidebar (tombol `auth: ...` per collection);
@@ -153,7 +170,7 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
 - **Settings** persisten: timeout, ikuti redirect, verifikasi TLS,
   proxy manual (http/socks5) + bypass / mode system, CA kustom,
   sertifikat klien mTLS per host (PEM/P12), cookie on/off
-- Collection tersimpan sebagai JSON local-first, assertion
+- Collection tersimpan sebagai YAML local-first (`*.nyawit.yaml`), assertion
   status/body/JSON path, waktu respons dan ukuran
 - **Scripting `bru.*`** (QuickJS, sandbox safe/developer):
   pre-request/post-response/tests script per request dengan
@@ -167,6 +184,23 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
   tab response Tests/Preview. Detail: docs/SCRIPTING.md,
   contoh: examples/scripting-collection.json
 
+## Format file & migrasi
+
+| Data | File kita (YAML) | Baca-mundur |
+|---|---|---|
+| Collection | `collections/<nama>.nyawit.yaml` | `collections/<nama>.json` lama -> dimigrasi ke YAML |
+| Environment | `environments/<nama>.nyawit-env.yaml` | `environments/<nama>.json` lama -> dimigrasi |
+| Settings/history/cookies/token OAuth2 | `settings.yaml`, `history.yaml`, `cookies.yaml`, `oauth2-tokens.yaml` | `*.json` lama -> dimigrasi |
+
+Import (auto-detect dari isi file/folder, GUI + CLI `import`):
+Postman collection/environment, folder Bruno (`bruno.json`,
+`collection.bru`, `folder.bru`, request `.bru`,
+`environments/*.bru` — **sumber import saja**, bukan format
+simpan), OpenAPI 3/Swagger 2, Insomnia export v4, WSDL (SOAP),
+teks cURL, dan YAML kita. Export: `--format postman|yaml|openapi`.
+Contoh: `examples/collection.nyawit.yaml`,
+`examples/environment.nyawit-env.yaml`, `examples/bruno-collection/`.
+
 ## Menjalankan CLI
 
 ```bash
@@ -175,10 +209,13 @@ cargo run -p cli -- send POST https://httpbin.org/post --body '{"a":1}' --bearer
 cargo run -p cli -- send POST https://a.b/login --form email=a@b.id --form password=x
 cargo run -p cli -- send POST https://a.b/upload --multipart berkas=@foto.png
 cargo run -p cli -- send POST https://a.b/graphql --graphql '{ me { id } }'
-cargo run -p cli -- run examples/collection.json --env examples/environment.json
+cargo run -p cli -- run examples/collection.nyawit.yaml --env examples/environment.nyawit-env.yaml
 cargo run -p cli -- run examples/scripting-collection.json --env examples/environment.json --prompt id=42
 cargo run -p cli -- import postman.json --save
-cargo run -p cli -- export examples/collection.json postman-out.json
+cargo run -p cli -- import examples/bruno-collection --save
+cargo run -p cli -- import --curl "curl https://httpbin.org/get" --save
+cargo run -p cli -- export examples/collection.nyawit.yaml --format yaml|postman|openapi [keluaran]
+cargo run -p cli -- codegen curl|httpie|js|python|go|rust examples/collection.nyawit.yaml
 cargo run -p cli -- history
 cargo run -p cli -- send GET https://a.b/terproteksi --digest user:pass
 cargo run -p cli -- send GET https://a.b/data --oauth2-grant client_credentials --oauth2-token-url https://idp/token --oauth2-client-id ID --oauth2-client-secret SECRET
@@ -218,8 +255,9 @@ daftar method, data JSON, dan metadata. Tombol "SSE: Mulai stream"
 di panel response men-stream endpoint request aktif ke log. Shortcut: Ctrl+Enter kirim,
 Ctrl+S simpan ke collection "Tersimpan", Ctrl+T tab baru, Ctrl+W
 tutup tab. Sidebar berisi Environments (klik untuk aktif, klik lagi
-untuk edit variabel), Collections (termasuk import Postman lewat
-path file dan auth per collection), Cookies, dan History (klik
+untuk edit variabel), Collections (termasuk import auto-detect
+Postman/Bruno/OpenAPI/Insomnia/WSDL/YAML lewat path file/folder,
+export YAML per collection, dan auth per collection), Cookies, dan History (klik
 untuk memuat ulang). Tombol Settings membuka timeout/redirect/TLS/
 cookie/proxy/CA/sertifikat klien. Tab Auth men-cycle semua jenis
 auth; untuk OAuth2 authorization-code/implicit, URL otorisasi
@@ -309,7 +347,7 @@ git clone https://github.com/nyawit-dev/nyawit-api-rust.git
 cd nyawit-api-rust
 cargo run -p app                                   # aplikasi GPUI
 cargo run -p cli -- send GET https://httpbin.org/get --assert-status 200
-cargo run -p cli -- run examples/collection.json --env examples/environment.json
+cargo run -p cli -- run examples/collection.nyawit.yaml --env examples/environment.nyawit-env.yaml
 cargo run -p cli -- history
 cargo run -p cli -- send GET https://a.b/terproteksi --digest user:pass
 cargo run -p cli -- send GET https://a.b/data --oauth2-grant client_credentials --oauth2-token-url https://idp/token --oauth2-client-id ID --oauth2-client-secret SECRET

@@ -34,7 +34,11 @@ pub enum Assertion {
         path: String,
     },
     ResponseTimeBelow {
-        max_ms: u128,
+        // u64, bukan u128: enum bertag di-buffer serde
+        // (ContentDeserializer) dan u128 tidak didukung di sana,
+        // jadi assertion ini dulu tidak bisa dibaca balik dari
+        // JSON/YAML sama sekali.
+        max_ms: u64,
     },
 }
 
@@ -102,7 +106,7 @@ fn check_one(assertion: &Assertion, response: &ApiResponse) -> AssertionResult {
         },
         Assertion::ResponseTimeBelow { max_ms } => AssertionResult {
             description: format!("response time < {max_ms} ms"),
-            passed: response.duration_ms < *max_ms,
+            passed: response.duration_ms < u128::from(*max_ms),
             detail: format!("aktual {} ms", response.duration_ms),
         },
     }
@@ -176,7 +180,7 @@ fn parse_assertion_line(line: &str) -> Option<Assertion> {
             .trim()
             .trim_end_matches("ms")
             .trim()
-            .parse::<u128>()
+            .parse::<u64>()
             .ok()
             .map(|max_ms| Assertion::ResponseTimeBelow { max_ms });
     }

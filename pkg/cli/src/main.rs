@@ -10,11 +10,14 @@
 //!   cli send GET <https://a.b/> --proxy <http://proxy:8080> \
 //!       --proxy-bypass localhost,*.internal --ca ca.pem \
 //!       --client-cert a.b=klien.p12 --client-cert-pass rahasia
-//!   cli run examples/collection.json --env examples/environment.json
+//!   cli run examples/collection.nyawit.yaml --env examples/environment.nyawit-env.yaml
 //!   cli cookies list | cli cookies clear [domain]
 //!   cli oauth2 authorize-url --auth-url <https://idp/authorize> --client-id id
 //!   cli import postman.json --save
-//!   cli export collection.json postman-out.json
+//!   cli import folder-bruno/ --save
+//!   cli import --curl "curl <https://a.b/produk>" --save
+//!   cli export collection.nyawit.yaml --format postman|yaml|openapi [keluaran]
+//!   cli codegen curl|httpie|js|python|go|rust collection.nyawit.yaml [--request nama]
 //!   cli history
 //!   cli ws <ws://localhost:9000/echo> --send halo --header 'X-App: nyawit'
 //!   cli sse <https://a.b/events> --max-events 5
@@ -35,12 +38,13 @@ use std::rc::Rc;
 use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::cookies::Cookie;
 use domain::models::{
-    ApiKeyPlacement, ApiRequest, Auth, ClientCert, Collection, Environment, FormField, Header,
-    KeyValue, Method, OAuth2Grant, ProxyMode, RequestBody, Settings,
+    ApiKeyPlacement, ApiRequest, Auth, ClientCert, Environment, FormField, Header, KeyValue,
+    Method, OAuth2Grant, ProxyMode, RequestBody, Settings,
 };
 use domain::scripting::{PromptFn, ScriptMode, Variable};
-use domain::usecase::{CookieCommand, CookieOutcome, ExportCollectionUseCase};
+use domain::usecase::{CookieCommand, CookieOutcome};
 use domain::Assertion;
+use migration::{CodegenTarget, ExportCollectionUseCase, ExportFormat, ImportFormat};
 use nyawit_core::{
     ScriptedResult, ScriptedRunner, TonicGrpcTransport, TungsteniteWebSocketTransport,
 };
@@ -70,6 +74,7 @@ async fn run(args: &[String]) -> Result<bool, String> {
         Some("history") => cmd_history(),
         Some("import") => cmd_import(&args[1..]),
         Some("export") => cmd_export(&args[1..]),
+        Some("codegen") => cmd_codegen(&args[1..]),
         Some("cookies") => cmd_cookies(&args[1..]),
         Some("oauth2") => cmd_oauth2(&args[1..]).await,
         Some("ws") => cmd_ws(&args[1..]).await,
@@ -88,9 +93,12 @@ fn print_help() {
         "cli — penguji API local-first\n\n\
          Perintah:\n  \
          send <METHOD> <URL> [opsi]\n  \
-         run <collection.json> [--env environment.json] [opsi jaringan]\n  \
-         import <postman.json> [--save]\n  \
-         export <collection.json> [keluaran.json]\n  \
+         run <collection.nyawit.yaml> [--env environment.nyawit-env.yaml] [opsi jaringan]\n  \
+         import <file|folder-bruno> [--format postman|bruno|openapi|insomnia|wsdl|yaml|curl] [--save]\n  \
+         import --curl 'curl https://...' [--save]\n  \
+         export <collection> [--format postman|yaml|openapi] [keluaran]\n  \
+         codegen curl|httpie|js|python|go|rust <collection> [--request nama]\n  \
+         codegen <target> --curl 'curl https://...'\n  \
          cookies list|clear [domain]|add <domain> <nama=nilai> [path]|delete <domain> <nama> [path]\n  \
          oauth2 authorize-url|token [opsi oauth2]\n  \
          ws <ws://URL> [--send PESAN]... [--header 'Nama: nilai'] [--expect N] [--timeout DETIK]\n  \
@@ -105,7 +113,7 @@ fn print_help() {
          --graphql QUERY          --graphql-variables JSON\n  \
          --xml TEKS               --soap ENVELOPE [--soap-action ACTION]\n  \
          --assert-status 200      --assert 'status == 200' (no-code, bisa diulang)\n  \
-         --env environment.json   --var kunci=nilai (runtime)  --global-var kunci=nilai\n  \
+         --env environment.nyawit-env.yaml   --var kunci=nilai (runtime)  --global-var kunci=nilai\n  \
          --prompt kunci=nilai     (prompt variable {{?kunci}}; tanpa ini ditanya di stdin)\n  \
          --pre-script JS|@file    --post-script JS|@file  --tests-script JS|@file\n  \
          --script-mode safe|developer  --script-timeout DETIK\n\n\
@@ -511,8 +519,9 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
                 i += 2;
             }
             "--env" => {
-                let env_text = std::fs::read_to_string(value(i)?).map_err(|e| e.to_string())?;
-                env = serde_json::from_str(&env_text).map_err(|e| e.to_string())?;
+                let env_path = value(i)?;
+                let env_text = std::fs::read_to_string(&env_path).map_err(|e| e.to_string())?;
+                env = migration::load_environment_text(&env_text, Some(&env_path))?;
                 i += 2;
             }
             "--var" | "--prompt" => {
@@ -642,8 +651,7 @@ fn cmd_send(args: &[String]) -> Result<bool, String> {
 
 fn cmd_run(args: &[String]) -> Result<bool, String> {
     let path = args.first().ok_or("file collection wajib diisi")?;
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let collection: Collection = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let collection = load_collection_file(path)?;
 
     let mut env = Environment::new("default");
     let mut settings = Settings::default();
@@ -654,7 +662,7 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
         if args[i] == "--env" {
             let env_path = args.get(i + 1).ok_or("--env butuh file")?;
             let env_text = std::fs::read_to_string(env_path).map_err(|e| e.to_string())?;
-            env = serde_json::from_str(&env_text).map_err(|e| e.to_string())?;
+            env = migration::load_environment_text(&env_text, Some(env_path))?;
             i += 2;
         } else if args[i] == "--var" || args[i] == "--prompt" || args[i] == "--global-var" {
             let raw = value_at(args, i, &args[i])?;
@@ -861,18 +869,80 @@ async fn cmd_oauth2(args: &[String]) -> Result<bool, String> {
     }
 }
 
-fn cmd_import(args: &[String]) -> Result<bool, String> {
-    let path = args.first().ok_or("file Postman wajib diisi")?;
+/// Muat collection dari file: YAML kita (`*.nyawit.yaml`), JSON
+/// lama, atau format import lain yang dikenal (Postman/Bruno
+/// file/OpenAPI/Insomnia/WSDL/cURL) lewat `pkg/migration`.
+fn load_collection_file(path: &str) -> Result<domain::models::Collection, String> {
+    let path_ref = std::path::Path::new(path);
+    if path_ref.is_dir() {
+        return Ok(migration::import_path(path_ref)?.collection);
+    }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let save = args.iter().any(|a| a == "--save");
-    let collection = if save {
-        let container = AppContainer::new().map_err(|e| e.to_string())?;
-        container.import_collection.execute_and_save(&text)?
-    } else {
-        domain::import_postman(&text)?
+    migration::load_collection_text(&text, Some(path))
+}
+
+fn cmd_import(args: &[String]) -> Result<bool, String> {
+    let mut path: Option<String> = None;
+    let mut curl_text: Option<String> = None;
+    let mut format: Option<ImportFormat> = None;
+    let mut save = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--save" => {
+                save = true;
+                i += 1;
+            }
+            "--curl" => {
+                curl_text = Some(value_at(args, i, "--curl")?);
+                i += 2;
+            }
+            "--format" => {
+                format = Some(ImportFormat::from_label(&value_at(args, i, "--format")?)?);
+                i += 2;
+            }
+            other if other.starts_with("--format=") => {
+                format = Some(ImportFormat::from_label(&other["--format=".len()..])?);
+                i += 1;
+            }
+            other => {
+                if path.is_some() {
+                    return Err(format!("argumen tidak dikenal: {other}"));
+                }
+                path = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let imported = match (&curl_text, &path) {
+        (Some(text), _) => migration::import_text_as(text, ImportFormat::Curl, "curl")?,
+        (None, Some(path)) => {
+            let path_ref = std::path::Path::new(path);
+            match format {
+                Some(ImportFormat::Bruno) if path_ref.is_dir() => {
+                    migration::import_bruno_dir(path_ref)?
+                }
+                Some(format) => {
+                    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    migration::import_text_as(&text, format, path)?
+                }
+                None => migration::import_path(path_ref)?,
+            }
+        }
+        (None, None) => {
+            return Err(
+                "file/folder import wajib diisi (atau --curl 'curl https://...')".to_string(),
+            )
+        }
     };
+    if save {
+        let container = AppContainer::new().map_err(|e| e.to_string())?;
+        container.import_collection.execute_save(&imported)?;
+    }
+    let collection = &imported.collection;
     println!(
-        "Import: {} ({} request, auth collection: {})",
+        "Import {}: {} ({} request, auth collection: {})",
+        imported.format.label(),
         collection.name,
         collection.requests.len(),
         collection.auth.label()
@@ -880,24 +950,109 @@ fn cmd_import(args: &[String]) -> Result<bool, String> {
     for request in &collection.requests {
         println!("  {} {} {}", request.method, request.url, request.name);
     }
+    for env in &imported.environments {
+        println!(
+            "  environment: {} ({} variabel)",
+            env.name,
+            env.variables.len()
+        );
+    }
     if save {
-        println!("Tersimpan ke storage lokal.");
+        println!("Tersimpan ke storage lokal (YAML *.nyawit.yaml).");
     }
     Ok(true)
 }
 
 fn cmd_export(args: &[String]) -> Result<bool, String> {
-    let path = args.first().ok_or("file collection wajib diisi")?;
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let collection: Collection = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let exported = ExportCollectionUseCase::new().execute(&collection);
-    match args.get(1) {
+    let mut path: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut format = ExportFormat::Postman;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                format = ExportFormat::from_label(&value_at(args, i, "--format")?)?;
+                i += 2;
+            }
+            other if other.starts_with("--format=") => {
+                format = ExportFormat::from_label(&other["--format=".len()..])?;
+                i += 1;
+            }
+            other => {
+                if path.is_none() {
+                    path = Some(other.to_string());
+                } else if out.is_none() {
+                    out = Some(other.to_string());
+                } else {
+                    return Err(format!("argumen tidak dikenal: {other}"));
+                }
+                i += 1;
+            }
+        }
+    }
+    let path = path.ok_or("file collection wajib diisi")?;
+    let collection = load_collection_file(&path)?;
+    let exported = ExportCollectionUseCase::new().execute(&collection, format)?;
+    match out {
         Some(out) => {
-            std::fs::write(out, exported).map_err(|e| e.to_string())?;
-            println!("Export Postman ditulis ke {out}");
+            std::fs::write(&out, exported).map_err(|e| e.to_string())?;
+            println!("Export {} ditulis ke {out}", format.label());
         }
         None => println!("{exported}"),
     }
+    Ok(true)
+}
+
+fn cmd_codegen(args: &[String]) -> Result<bool, String> {
+    let target_label = args
+        .first()
+        .ok_or("target codegen wajib diisi (curl|httpie|js|python|go|rust)")?;
+    let target = CodegenTarget::from_label(target_label)?;
+    let mut path: Option<String> = None;
+    let mut curl_text: Option<String> = None;
+    let mut request_name: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--curl" => {
+                curl_text = Some(value_at(args, i, "--curl")?);
+                i += 2;
+            }
+            "--request" => {
+                request_name = Some(value_at(args, i, "--request")?);
+                i += 2;
+            }
+            other => {
+                if path.is_some() {
+                    return Err(format!("argumen tidak dikenal: {other}"));
+                }
+                path = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let request = match (&curl_text, &path) {
+        (Some(text), _) => migration::parse_curl(text)?,
+        (None, Some(path)) => {
+            let collection = load_collection_file(path)?;
+            match &request_name {
+                Some(name) => collection
+                    .requests
+                    .into_iter()
+                    .find(|request| &request.name == name)
+                    .ok_or_else(|| format!("request {name} tidak ada di collection"))?,
+                None => collection
+                    .requests
+                    .into_iter()
+                    .next()
+                    .ok_or("collection tanpa request")?,
+            }
+        }
+        (None, None) => {
+            return Err("file collection wajib diisi (atau --curl 'curl ...')".to_string())
+        }
+    };
+    println!("{}", migration::generate_code(&request, target));
     Ok(true)
 }
 

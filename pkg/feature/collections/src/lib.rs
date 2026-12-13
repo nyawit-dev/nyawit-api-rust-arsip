@@ -18,7 +18,11 @@ pub enum CollectionsEvent {
     /// Request terpilih + collection-nya (auth inherit, variabel,
     /// script/folder inheritance untuk runner scripting).
     Selected(Box<ApiRequest>, Box<Collection>),
-    ImportPostman(String),
+    /// Path file/folder import (auto-detect Postman/Bruno/
+    /// OpenAPI/Insomnia/WSDL/YAML/cURL di shell via migration).
+    ImportCollection(String),
+    /// Export collection bernama ini (shell menulis YAML).
+    ExportCollection(String),
     /// Auth collection diubah dari sidebar; shell menyimpan.
     SetAuth(String, Box<Auth>),
 }
@@ -80,7 +84,7 @@ impl CollectionsView {
             }
             "enter" => {
                 if !self.import_path.trim().is_empty() {
-                    cx.emit(CollectionsEvent::ImportPostman(
+                    cx.emit(CollectionsEvent::ImportCollection(
                         self.import_path.trim().to_string(),
                     ));
                 }
@@ -159,6 +163,25 @@ impl Render for CollectionsView {
                         ),
                     ),
             );
+            {
+                let export_name = collection.name.clone();
+                sidebar = sidebar.child(
+                    components::button(
+                        &theme,
+                        "collection-export",
+                        ButtonVariant::Text,
+                        Some(Icon::Export),
+                        "Export YAML",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_this, _, _, cx| {
+                            cx.emit(CollectionsEvent::ExportCollection(export_name.clone()));
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
             if self.editing_auth == Some(ci) {
                 let collection_name = collection.name.clone();
                 sidebar = sidebar
@@ -237,9 +260,10 @@ impl Render for CollectionsView {
         sidebar = sidebar
             .child(components::filled_text_field(&theme, "import-path", &{
                 let mut spec =
-                    TextField::new("Import Postman", &self.import_path, self.import_active);
+                    TextField::new("Import collection", &self.import_path, self.import_active);
                 spec.leading = Some(Icon::Import);
-                spec.supporting = Some("Path file .json lalu Enter");
+                spec.supporting =
+                    Some("Path file/folder Bruno/Postman/OpenAPI/Insomnia/WSDL/YAML lalu Enter");
                 spec
             }))
             .child(
@@ -257,7 +281,7 @@ impl Render for CollectionsView {
                             this.import_active = true;
                             window.focus(&this.focus, cx);
                         } else {
-                            cx.emit(CollectionsEvent::ImportPostman(
+                            cx.emit(CollectionsEvent::ImportCollection(
                                 this.import_path.trim().to_string(),
                             ));
                         }

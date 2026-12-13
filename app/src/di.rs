@@ -5,7 +5,7 @@
 //! | Kotlin (Hilt/Koin)              | Rust di sini                              |
 //! |---------------------------------|-------------------------------------------|
 //! | `interface CollectionRepository`| `trait CollectionRepository` (domain/contract) |
-//! | `class Json...Repository : ...` | `struct Json...Repository` + `impl ... for ...` (core/repository) |
+//! | `class Yaml...Repository : ...` | `struct Yaml...Repository` + `impl ... for ...` (core/repository) |
 //! | `@Binds` / `single<...>()`      | baris wiring eksplisit di `AppContainer::new` di bawah |
 //! | `@Inject constructor(repo)`     | `UseCase::new(repo)` (constructor injection) |
 //! | `class SendRequestUseCase`      | `struct SendRequestUseCase<T: HttpTransport>` |
@@ -20,15 +20,16 @@
 //! feature/UI hanya menerima use case/repository jadi.
 
 use domain::usecase::{
-    ExecuteScriptUseCase, ExportCollectionUseCase, ImportCollectionUseCase,
-    ManageCollectionsUseCase, ManageCookiesUseCase, ManageEnvironmentsUseCase,
-    ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase, SendRequestUseCase,
+    ExecuteScriptUseCase, ManageCollectionsUseCase, ManageCookiesUseCase,
+    ManageEnvironmentsUseCase, ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase,
+    SendRequestUseCase,
 };
+use migration::{ExportCollectionUseCase, ImportCollectionUseCase};
 use nyawit_core::{
-    JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
-    JsonHistoryRepository, JsonOAuthTokenRepository, JsonSettingsRepository, ReqwestHttpTransport,
-    ReqwestSseTransport, RquickJsScriptEngine, ScriptedRunner, Storage, TonicGrpcTransport,
-    TungsteniteWebSocketTransport,
+    ReqwestHttpTransport, ReqwestSseTransport, RquickJsScriptEngine, ScriptedRunner, Storage,
+    TonicGrpcTransport, TungsteniteWebSocketTransport, YamlCollectionRepository,
+    YamlCookieRepository, YamlEnvironmentRepository, YamlHistoryRepository,
+    YamlOAuthTokenRepository, YamlSettingsRepository,
 };
 
 /// Container aplikasi desktop: semua dependensi yang sudah
@@ -42,12 +43,12 @@ use nyawit_core::{
 #[derive(Clone)]
 pub struct AppContainer {
     pub storage: Option<Storage>,
-    pub collection_repository: Option<JsonCollectionRepository>,
-    pub history_repository: Option<JsonHistoryRepository>,
-    pub environment_repository: Option<JsonEnvironmentRepository>,
-    pub cookie_repository: Option<JsonCookieRepository>,
-    pub settings_repository: Option<JsonSettingsRepository>,
-    pub oauth_token_repository: Option<JsonOAuthTokenRepository>,
+    pub collection_repository: Option<YamlCollectionRepository>,
+    pub history_repository: Option<YamlHistoryRepository>,
+    pub environment_repository: Option<YamlEnvironmentRepository>,
+    pub cookie_repository: Option<YamlCookieRepository>,
+    pub settings_repository: Option<YamlSettingsRepository>,
+    pub oauth_token_repository: Option<YamlOAuthTokenRepository>,
     pub http_transport: ReqwestHttpTransport,
     pub websocket_transport: TungsteniteWebSocketTransport,
     pub grpc_transport: TonicGrpcTransport,
@@ -58,12 +59,13 @@ pub struct AppContainer {
     pub scripted_runner: ScriptedRunner,
     pub run_collection: RunCollectionUseCase<ReqwestHttpTransport>,
     pub export_collection: ExportCollectionUseCase,
-    pub import_collection: Option<ImportCollectionUseCase<JsonCollectionRepository>>,
-    pub manage_collections: Option<ManageCollectionsUseCase<JsonCollectionRepository>>,
-    pub manage_environments: Option<ManageEnvironmentsUseCase<JsonEnvironmentRepository>>,
-    pub manage_history: Option<ManageHistoryUseCase<JsonHistoryRepository>>,
-    pub manage_cookies: Option<ManageCookiesUseCase<JsonCookieRepository>>,
-    pub manage_settings: Option<ManageSettingsUseCase<JsonSettingsRepository>>,
+    pub import_collection:
+        Option<ImportCollectionUseCase<YamlCollectionRepository, YamlEnvironmentRepository>>,
+    pub manage_collections: Option<ManageCollectionsUseCase<YamlCollectionRepository>>,
+    pub manage_environments: Option<ManageEnvironmentsUseCase<YamlEnvironmentRepository>>,
+    pub manage_history: Option<ManageHistoryUseCase<YamlHistoryRepository>>,
+    pub manage_cookies: Option<ManageCookiesUseCase<YamlCookieRepository>>,
+    pub manage_settings: Option<ManageSettingsUseCase<YamlSettingsRepository>>,
 }
 
 impl AppContainer {
@@ -76,13 +78,13 @@ impl AppContainer {
 
     pub fn with_storage(storage: Option<Storage>) -> Self {
         // Binding repository: satu Storage bersama, satu struct
-        // Json*Repository per contract.
-        let collection_repository = storage.clone().map(JsonCollectionRepository::new);
-        let history_repository = storage.clone().map(JsonHistoryRepository::new);
-        let environment_repository = storage.clone().map(JsonEnvironmentRepository::new);
-        let cookie_repository = storage.clone().map(JsonCookieRepository::new);
-        let settings_repository = storage.clone().map(JsonSettingsRepository::new);
-        let oauth_token_repository = storage.clone().map(JsonOAuthTokenRepository::new);
+        // Yaml*Repository per contract.
+        let collection_repository = storage.clone().map(YamlCollectionRepository::new);
+        let history_repository = storage.clone().map(YamlHistoryRepository::new);
+        let environment_repository = storage.clone().map(YamlEnvironmentRepository::new);
+        let cookie_repository = storage.clone().map(YamlCookieRepository::new);
+        let settings_repository = storage.clone().map(YamlSettingsRepository::new);
+        let oauth_token_repository = storage.clone().map(YamlOAuthTokenRepository::new);
 
         // Binding transport (tanpa state, selalu tersedia).
         let http_transport = ReqwestHttpTransport;
@@ -99,9 +101,15 @@ impl AppContainer {
             scripted_runner: ScriptedRunner::new(storage.clone()),
             run_collection: RunCollectionUseCase::new(http_transport),
             export_collection: ExportCollectionUseCase::new(),
-            import_collection: collection_repository
-                .clone()
-                .map(ImportCollectionUseCase::new),
+            import_collection: match (
+                collection_repository.clone(),
+                environment_repository.clone(),
+            ) {
+                (Some(collections), Some(environments)) => {
+                    Some(ImportCollectionUseCase::new(collections, environments))
+                }
+                _ => None,
+            },
             manage_collections: collection_repository
                 .clone()
                 .map(ManageCollectionsUseCase::new),

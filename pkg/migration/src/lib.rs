@@ -1,0 +1,419 @@
+//! migration: konverter format Nyawit API (keputusan pengguna
+//! 2026-12-14) — modul sendiri di `pkg/migration/`.
+//!
+//! Isi: import Postman (collection + environment), import Bruno
+//! (folder `.bru` sebagai sumber import saja, BUKAN format simpan),
+//! import Insomnia v4, import `OpenAPI` 3/Swagger 2, import WSDL
+//! (SOAP), paste cURL, format YAML milik sendiri
+//! (`nama.nyawit.yaml` / `nama.nyawit-env.yaml`), export
+//! Postman/YAML/OpenAPI, dan codegen snippet
+//! (curl/httpie/JS fetch/Python requests/Go/Rust reqwest).
+//!
+//! Aturan arsitektur: crate ini HANYA bergantung model domain
+//! (`domain::models` dst) — tidak tahu core/app/CLI/GPUI.
+//! App/CLI/core memakai crate ini untuk import/export dan
+//! baca/tulis YAML; use case import/export tinggal di sini
+//! (`usecase`) karena konverter bukan aturan bisnis domain dan
+//! domain tidak boleh bergantung ke crate ini (siklus).
+
+use std::path::Path;
+
+use domain::models::{Collection, Environment};
+
+pub mod bruno;
+pub mod codegen;
+pub mod curl;
+pub mod insomnia;
+pub mod openapi;
+pub mod postman;
+pub mod postman_script;
+pub mod usecase;
+pub mod wsdl;
+pub mod yaml;
+
+pub use bruno::{import_bruno_dir, parse_bru_environment, parse_bru_request};
+pub use codegen::{generate_code, CodegenTarget};
+pub use curl::parse_curl;
+pub use insomnia::import_insomnia;
+pub use openapi::{export_openapi, import_openapi};
+pub use postman::{
+    export_postman, export_postman_environment, import_postman, import_postman_environment,
+};
+pub use postman_script::translate_postman_script;
+pub use usecase::{ExportCollectionUseCase, ImportCollectionUseCase};
+pub use wsdl::import_wsdl;
+pub use yaml::{
+    collection_from_yaml, collection_to_yaml, environment_from_yaml, environment_to_yaml,
+};
+
+/// Format sumber import yang dikenali auto-detect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportFormat {
+    Postman,
+    Bruno,
+    OpenApi,
+    Insomnia,
+    Wsdl,
+    Yaml,
+    Curl,
+}
+
+impl ImportFormat {
+    pub fn from_label(label: &str) -> Result<Self, String> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "postman" => Ok(Self::Postman),
+            "bruno" | "bru" => Ok(Self::Bruno),
+            "openapi" | "swagger" => Ok(Self::OpenApi),
+            "insomnia" => Ok(Self::Insomnia),
+            "wsdl" | "soap" => Ok(Self::Wsdl),
+            "yaml" | "yml" | "nyawit" => Ok(Self::Yaml),
+            "curl" => Ok(Self::Curl),
+            other => Err(format!(
+                "format import tidak dikenal: {other} \
+                 (postman|bruno|openapi|insomnia|wsdl|yaml|curl)"
+            )),
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Postman => "Postman",
+            Self::Bruno => "Bruno",
+            Self::OpenApi => "OpenAPI",
+            Self::Insomnia => "Insomnia",
+            Self::Wsdl => "WSDL",
+            Self::Yaml => "YAML Nyawit",
+            Self::Curl => "cURL",
+        }
+    }
+}
+
+/// Hasil import: collection + environment yang ikut terbawa
+/// (Bruno/Insomnia/Postman-env). Import environment saja
+/// menghasilkan collection kosong (tidak disimpan pemanggil).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedCollection {
+    pub collection: Collection,
+    pub environments: Vec<Environment>,
+    pub format: ImportFormat,
+}
+
+/// Format tujuan export collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Postman,
+    Yaml,
+    OpenApi,
+}
+
+impl ExportFormat {
+    pub fn from_label(label: &str) -> Result<Self, String> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "postman" => Ok(Self::Postman),
+            "yaml" | "yml" | "nyawit" => Ok(Self::Yaml),
+            "openapi" | "swagger" => Ok(Self::OpenApi),
+            other => Err(format!(
+                "format export tidak dikenal: {other} (postman|yaml|openapi)"
+            )),
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Postman => "Postman",
+            Self::Yaml => "YAML Nyawit",
+            Self::OpenApi => "OpenAPI",
+        }
+    }
+
+    /// Ekstensi file keluaran yang disarankan.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Postman => "postman_collection.json",
+            Self::Yaml => "nyawit.yaml",
+            Self::OpenApi => "openapi.yaml",
+        }
+    }
+}
+
+/// Export collection ke format tujuan.
+pub fn export_collection(collection: &Collection, format: ExportFormat) -> Result<String, String> {
+    match format {
+        ExportFormat::Postman => Ok(export_postman(collection)),
+        ExportFormat::Yaml => collection_to_yaml(collection),
+        ExportFormat::OpenApi => export_openapi(collection),
+    }
+}
+
+/// Export environment: YAML kita atau environment Postman.
+pub fn export_environment(env: &Environment, format: ExportFormat) -> Result<String, String> {
+    match format {
+        ExportFormat::Yaml => environment_to_yaml(env),
+        ExportFormat::Postman => Ok(export_postman_environment(env)),
+        ExportFormat::OpenApi => Err("environment tidak bisa di-export ke OpenAPI".to_string()),
+    }
+}
+
+/// Deteksi format dari isi teks (+ petunjuk nama file bila ada).
+#[must_use]
+pub fn detect_format(text: &str, filename_hint: Option<&str>) -> Option<ImportFormat> {
+    let trimmed = text.trim_start().trim_start_matches('$').trim_start();
+    if trimmed.starts_with("curl ") || trimmed.starts_with("curl\t") {
+        return Some(ImportFormat::Curl);
+    }
+    if let Some(hint) = filename_hint {
+        let extension = Path::new(hint).extension();
+        if extension.is_some_and(|ext| ext.eq_ignore_ascii_case("bru")) {
+            return Some(ImportFormat::Bruno);
+        }
+        if extension.is_some_and(|ext| ext.eq_ignore_ascii_case("wsdl")) {
+            return Some(ImportFormat::Wsdl);
+        }
+    }
+    if trimmed.starts_with('<') && text.contains("definitions") {
+        return Some(ImportFormat::Wsdl);
+    }
+    // JSON/YAML terstruktur: putuskan dari kunci khasnya.
+    if let Ok(value) = openapi::parse_openapi_document(text) {
+        if value.get("openapi").is_some() || value.get("swagger").is_some() {
+            return Some(ImportFormat::OpenApi);
+        }
+        if value
+            .get("resources")
+            .is_some_and(serde_json::Value::is_array)
+        {
+            return Some(ImportFormat::Insomnia);
+        }
+        if postman::is_postman_environment(&value) {
+            return Some(ImportFormat::Postman);
+        }
+        if value.get("info").is_some() && value.get("item").is_some() {
+            return Some(ImportFormat::Postman);
+        }
+        if value.get("requests").is_some() || value.get("variables").is_some() {
+            return Some(ImportFormat::Yaml);
+        }
+    }
+    // Teks .bru tanpa nama file: blok meta/method khas Bruno.
+    let blocks = bruno::parse_bru_blocks(text);
+    if blocks.iter().any(|block| {
+        matches!(
+            block.name.as_str(),
+            "meta" | "get" | "post" | "put" | "patch" | "delete" | "vars"
+        )
+    }) {
+        return Some(ImportFormat::Bruno);
+    }
+    None
+}
+
+/// Import dari teks dengan format eksplisit.
+pub fn import_text_as(
+    text: &str,
+    format: ImportFormat,
+    name_hint: &str,
+) -> Result<ImportedCollection, String> {
+    match format {
+        ImportFormat::Postman => {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+                if postman::is_postman_environment(&value) {
+                    let env = import_postman_environment(text)?;
+                    return Ok(ImportedCollection {
+                        collection: Collection {
+                            name: env.name.clone(),
+                            ..Collection::default()
+                        },
+                        environments: vec![env],
+                        format,
+                    });
+                }
+            }
+            Ok(ImportedCollection {
+                collection: import_postman(text)?,
+                environments: Vec::new(),
+                format,
+            })
+        }
+        ImportFormat::Bruno => {
+            if bruno::is_bru_environment(text) {
+                let env = parse_bru_environment(text, name_hint);
+                return Ok(ImportedCollection {
+                    collection: Collection {
+                        name: env.name.clone(),
+                        ..Collection::default()
+                    },
+                    environments: vec![env],
+                    format,
+                });
+            }
+            let request = parse_bru_request(text, name_hint)?;
+            Ok(ImportedCollection {
+                collection: Collection {
+                    name: request.name.clone(),
+                    requests: vec![request],
+                    ..Collection::default()
+                },
+                environments: Vec::new(),
+                format,
+            })
+        }
+        ImportFormat::OpenApi => import_openapi(text),
+        ImportFormat::Insomnia => import_insomnia(text),
+        ImportFormat::Wsdl => import_wsdl(text),
+        ImportFormat::Yaml => {
+            // Collection kita, atau environment kita bila tidak
+            // punya requests.
+            if let Ok(collection) = collection_from_yaml(text) {
+                if !collection.requests.is_empty() {
+                    return Ok(ImportedCollection {
+                        collection,
+                        environments: Vec::new(),
+                        format,
+                    });
+                }
+            }
+            let env = environment_from_yaml(text)?;
+            if env.variables.is_empty() {
+                return Err(
+                    "file YAML bukan collection/environment Nyawit yang dikenal".to_string()
+                );
+            }
+            Ok(ImportedCollection {
+                collection: Collection {
+                    name: env.name.clone(),
+                    ..Collection::default()
+                },
+                environments: vec![env],
+                format,
+            })
+        }
+        ImportFormat::Curl => {
+            let request = parse_curl(text)?;
+            Ok(ImportedCollection {
+                collection: Collection {
+                    name: request.name.clone(),
+                    requests: vec![request],
+                    ..Collection::default()
+                },
+                environments: Vec::new(),
+                format,
+            })
+        }
+    }
+}
+
+/// Import dari teks, format dideteksi otomatis.
+pub fn import_text(text: &str, filename_hint: Option<&str>) -> Result<ImportedCollection, String> {
+    let format = detect_format(text, filename_hint).ok_or_else(|| {
+        "format tidak dikenali (didukung: Postman, Bruno .bru, OpenAPI/Swagger, \
+         Insomnia, WSDL, YAML Nyawit, cURL)"
+            .to_string()
+    })?;
+    let name_hint = filename_hint
+        .and_then(|hint| Path::new(hint).file_stem())
+        .map_or_else(
+            || "import".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+    import_text_as(text, format, &name_hint)
+}
+
+/// Import dari path: folder = collection Bruno; file = deteksi
+/// otomatis dari isi + nama file.
+pub fn import_path(path: &Path) -> Result<ImportedCollection, String> {
+    if path.is_dir() {
+        return import_bruno_dir(path);
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("gagal membaca {}: {e}", path.display()))?;
+    import_text(&text, path.file_name().and_then(|name| name.to_str()))
+}
+
+/// Baca collection format kita (YAML `*.nyawit.yaml` atau JSON
+/// lama); bila bukan, coba import format lain (untuk CLI
+/// run/export/codegen yang menerima file apa pun yang dikenal).
+pub fn load_collection_text(text: &str, filename_hint: Option<&str>) -> Result<Collection, String> {
+    if let Ok(collection) = collection_from_yaml(text) {
+        if !collection.requests.is_empty() {
+            return Ok(collection);
+        }
+    }
+    Ok(import_text(text, filename_hint)?.collection)
+}
+
+/// Baca environment format kita (YAML/JSON lama), environment
+/// Postman, atau file environment Bruno.
+pub fn load_environment_text(
+    text: &str,
+    filename_hint: Option<&str>,
+) -> Result<Environment, String> {
+    if let Ok(env) = environment_from_yaml(text) {
+        if !env.variables.is_empty() {
+            return Ok(env);
+        }
+    }
+    let imported = import_text(text, filename_hint)?;
+    imported
+        .environments
+        .into_iter()
+        .next()
+        .ok_or_else(|| "file tidak berisi environment".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deteksi_format_otomatis() {
+        assert_eq!(
+            detect_format("curl https://a.b", None),
+            Some(ImportFormat::Curl)
+        );
+        assert_eq!(
+            detect_format(r#"{"info":{"name":"x"},"item":[]}"#, None),
+            Some(ImportFormat::Postman)
+        );
+        assert_eq!(
+            detect_format(
+                "openapi: 3.0.0\ninfo: {title: x, version: '1'}\npaths: {}",
+                None
+            ),
+            Some(ImportFormat::OpenApi)
+        );
+        assert_eq!(
+            detect_format(r#"{"_type":"export","resources":[]}"#, None),
+            Some(ImportFormat::Insomnia)
+        );
+        assert_eq!(
+            detect_format("name: Toko\nrequests: []\n", Some("toko.nyawit.yaml")),
+            Some(ImportFormat::Yaml)
+        );
+        assert_eq!(
+            detect_format(
+                "meta {\n  name: X\n}\n\nget {\n  url: https://a.b\n}\n",
+                None
+            ),
+            Some(ImportFormat::Bruno)
+        );
+        assert_eq!(
+            detect_format("<wsdl:definitions></wsdl:definitions>", Some("x.wsdl")),
+            Some(ImportFormat::Wsdl)
+        );
+    }
+
+    #[test]
+    fn import_yaml_dan_curl_teks() {
+        let yaml = "name: Toko\nrequests:\n  - name: Daftar\n    method: GET\n    url: https://a.b/produk\n";
+        let imported = import_text(yaml, Some("toko.nyawit.yaml")).expect("yaml");
+        assert_eq!(imported.format, ImportFormat::Yaml);
+        assert_eq!(imported.collection.requests.len(), 1);
+
+        let imported = import_text("curl https://a.b/produk", None).expect("curl");
+        assert_eq!(imported.format, ImportFormat::Curl);
+        assert_eq!(imported.collection.requests[0].url, "https://a.b/produk");
+    }
+}

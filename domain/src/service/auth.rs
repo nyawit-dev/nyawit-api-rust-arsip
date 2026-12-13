@@ -769,7 +769,7 @@ pub struct OAuth2Token {
     pub scope: String,
 }
 
-/// Satu entri token store persisten (`oauth2-tokens.json` di core).
+/// Satu entri token store persisten (`oauth2-tokens.yaml` di core).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuth2TokenRecord {
     pub key: String,

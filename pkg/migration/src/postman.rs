@@ -1,4 +1,8 @@
-//! Import/export Postman Collection v2.1.
+//! Import/export Postman Collection v2.1 + environment Postman.
+//!
+//! Dipindah dari `domain/src/service/postman.rs` ke `pkg/migration`
+//! (batch migrasi+YAML v0.8.0): konverter format bukan aturan
+//! bisnis domain; crate ini hanya bergantung model domain.
 //!
 //! Folder bersarang diratakan menjadi nama `Folder / Request`.
 //! Auth bearer/basic/apikey, body raw/urlencoded/formdata/graphql,
@@ -6,13 +10,13 @@
 
 use serde_json::{json, Value};
 
-use crate::encoding::split_query;
-use crate::model::scripting::Variable;
-use crate::models::{
-    ApiKeyPlacement, ApiRequest, Auth, Collection, Folder, FormField, Header, KeyValue, Method,
-    OAuth2Grant, RequestBody,
+use crate::postman_script::translate_postman_script;
+use domain::encoding::split_query;
+use domain::models::{
+    ApiKeyPlacement, ApiRequest, Auth, Collection, Environment, Folder, FormField, Header,
+    KeyValue, Method, OAuth2Grant, RequestBody,
 };
-use crate::service::postman_script::translate_postman_script;
+use domain::scripting::Variable;
 
 pub fn import_postman(text: &str) -> Result<Collection, String> {
     let root: Value = serde_json::from_str(text).map_err(|e| format!("JSON tidak valid: {e}"))?;
@@ -609,10 +613,10 @@ fn export_request(request: &ApiRequest) -> Value {
             req["body"] = json!({
                 "mode": "formdata",
                 "formdata": fields.iter().map(|f| match &f.value {
-                    crate::models::FormValue::Text { value } => json!({
+                    domain::models::FormValue::Text { value } => json!({
                         "key": f.name, "value": value, "type": "text", "disabled": !f.enabled
                     }),
-                    crate::models::FormValue::File { path } => json!({
+                    domain::models::FormValue::File { path } => json!({
                         "key": f.name, "src": path, "type": "file", "disabled": !f.enabled
                     }),
                 }).collect::<Vec<_>>()
@@ -643,6 +647,71 @@ fn export_request(request: &ApiRequest) -> Value {
         item["event"] = events;
     }
     item
+}
+
+/// Apakah JSON ini environment Postman (bukan collection)?
+#[must_use]
+pub fn is_postman_environment(value: &Value) -> bool {
+    value.get("_postman_variable_scope").is_some()
+        || (value.get("values").is_some_and(Value::is_array) && value.get("item").is_none())
+}
+
+/// Import environment Postman (`values: [{key, value, enabled,
+/// type: secret}]`) menjadi environment kita.
+pub fn import_postman_environment(text: &str) -> Result<Environment, String> {
+    let root: Value = serde_json::from_str(text).map_err(|e| format!("JSON tidak valid: {e}"))?;
+    let mut env = Environment::new(
+        root.get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Import Postman"),
+    );
+    if let Some(values) = root.get("values").and_then(Value::as_array) {
+        for entry in values {
+            let Some(key) = entry.get("key").and_then(Value::as_str) else {
+                continue;
+            };
+            if key.is_empty()
+                || !entry
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true)
+            {
+                continue;
+            }
+            let value = entry.get("value").map_or_default(|value| match value {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            if entry.get("type").and_then(Value::as_str) == Some("secret") {
+                env.secrets.push(key.to_string());
+            }
+            env.variables.insert(key.to_string(), value);
+        }
+    }
+    Ok(env)
+}
+
+/// Export environment kita ke format environment Postman.
+#[must_use]
+pub fn export_postman_environment(env: &Environment) -> String {
+    let values: Vec<Value> = env
+        .variables
+        .iter()
+        .map(|(key, value)| {
+            json!({
+                "key": key,
+                "value": value,
+                "type": if env.secrets.contains(key) { "secret" } else { "default" },
+                "enabled": true
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({
+        "name": env.name,
+        "values": values,
+        "_postman_variable_scope": "environment"
+    }))
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -1,11 +1,24 @@
-//! Penyimpanan lokal (local-first): file JSON di `~/.nyawit-api/`
-//! atau folder dari env `NYAWIT_API_HOME`.
+//! Penyimpanan lokal (local-first) YAML di `~/.nyawit-api/` atau
+//! folder dari env `NYAWIT_API_HOME` (keputusan pengguna
+//! 2026-12-14, batch migrasi+YAML v0.8.0):
 //!
-//! Pelajaran: error handling file I/O dengan `Result`, dan generics
-//! sederhana lewat fungsi bantu `read_json`/`write_json`.
+//! - collection: `collections/<slug>.nyawit.yaml`
+//! - environment: `environments/<slug>.nyawit-env.yaml`
+//! - data aplikasi: `settings.yaml`, `history.yaml`,
+//!   `cookies.yaml`, `oauth2-tokens.yaml`
+//!
+//! File JSON lama (`collections/<slug>.json`, `settings.json`,
+//! dst) tetap dibaca (baca-mundur kompatibel) dan dimigrasi:
+//! saat dimuat atau disimpan, isinya ditulis sebagai YAML lalu
+//! file JSON lama dihapus. Serialisasi YAML lewat `pkg/migration`
+//! (`migration::yaml`), modelnya tetap model domain.
+//!
+//! Pelajaran: error handling file I/O dengan `Result`, dan
+//! generics sederhana lewat fungsi bantu `read_yaml`/`write_yaml`.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -22,8 +35,14 @@ use domain::models::{Collection, Environment, HistoryEntry, Settings};
 pub enum StorageError {
     #[error("gagal akses file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("gagal membaca JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error("gagal membaca/menulis YAML: {0}")]
+    Yaml(String),
+}
+
+impl From<String> for StorageError {
+    fn from(message: String) -> Self {
+        StorageError::Yaml(message)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,93 +73,115 @@ impl Storage {
         &self.root
     }
 
-    pub fn save_collection(&self, collection: &Collection) -> Result<(), StorageError> {
-        let path = self
-            .root
+    fn collection_path(&self, name: &str) -> PathBuf {
+        self.root
             .join("collections")
-            .join(format!("{}.json", slug(&collection.name)));
-        write_json(&path, collection)
+            .join(format!("{}.nyawit.yaml", slug(name)))
+    }
+
+    fn environment_path(&self, name: &str) -> PathBuf {
+        self.root
+            .join("environments")
+            .join(format!("{}.nyawit-env.yaml", slug(name)))
+    }
+
+    pub fn save_collection(&self, collection: &Collection) -> Result<(), StorageError> {
+        write_yaml(&self.collection_path(&collection.name), collection)?;
+        remove_legacy(
+            &self
+                .root
+                .join("collections")
+                .join(format!("{}.json", slug(&collection.name))),
+        );
+        Ok(())
     }
 
     pub fn load_collections(&self) -> Result<Vec<Collection>, StorageError> {
-        read_json_dir(&self.root.join("collections"))
+        let dir = self.root.join("collections");
+        let loaded = read_dir_migrating::<Collection>(&dir, ".nyawit.yaml", |collection| {
+            self.collection_path(&collection.name)
+        })?;
+        Ok(loaded)
     }
 
     pub fn save_environment(&self, env: &Environment) -> Result<(), StorageError> {
-        let path = self
-            .root
-            .join("environments")
-            .join(format!("{}.json", slug(&env.name)));
-        write_json(&path, env)
+        write_yaml(&self.environment_path(&env.name), env)?;
+        remove_legacy(
+            &self
+                .root
+                .join("environments")
+                .join(format!("{}.json", slug(&env.name))),
+        );
+        Ok(())
     }
 
     pub fn load_environments(&self) -> Result<Vec<Environment>, StorageError> {
-        read_json_dir(&self.root.join("environments"))
+        let dir = self.root.join("environments");
+        read_dir_migrating::<Environment>(&dir, ".nyawit-env.yaml", |env| {
+            self.environment_path(&env.name)
+        })
+    }
+
+    pub fn delete_environment(&self, name: &str) -> Result<(), StorageError> {
+        for path in [
+            self.environment_path(name),
+            self.root
+                .join("environments")
+                .join(format!("{}.json", slug(name))),
+        ] {
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn append_history(&self, entry: HistoryEntry) -> Result<(), StorageError> {
         let mut history = self.load_history()?;
         history.push(entry);
-        write_json(&self.root.join("history.json"), &history)
+        write_yaml(&self.root.join("history.yaml"), &history)?;
+        remove_legacy(&self.root.join("history.json"));
+        Ok(())
     }
 
     pub fn load_history(&self) -> Result<Vec<HistoryEntry>, StorageError> {
-        let path = self.root.join("history.json");
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        read_json(&path)
+        self.load_app_file("history.yaml", "history.json", Vec::new())
     }
 
     pub fn clear_history(&self) -> Result<(), StorageError> {
-        write_json(&self.root.join("history.json"), &Vec::<HistoryEntry>::new())
-    }
-
-    pub fn delete_environment(&self, name: &str) -> Result<(), StorageError> {
-        let path = self
-            .root
-            .join("environments")
-            .join(format!("{}.json", slug(name)));
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
+        write_yaml(&self.root.join("history.yaml"), &Vec::<HistoryEntry>::new())?;
+        remove_legacy(&self.root.join("history.json"));
         Ok(())
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<(), StorageError> {
-        write_json(&self.root.join("settings.json"), settings)
+        write_yaml(&self.root.join("settings.yaml"), settings)?;
+        remove_legacy(&self.root.join("settings.json"));
+        Ok(())
     }
 
     pub fn load_settings(&self) -> Result<Settings, StorageError> {
-        let path = self.root.join("settings.json");
-        if !path.exists() {
-            return Ok(Settings::default());
-        }
-        read_json(&path)
+        self.load_app_file("settings.yaml", "settings.json", Settings::default())
     }
 
     pub fn load_cookies(&self) -> Result<CookieJar, StorageError> {
-        let path = self.root.join("cookies.json");
-        if !path.exists() {
-            return Ok(CookieJar::default());
-        }
-        read_json(&path)
+        self.load_app_file("cookies.yaml", "cookies.json", CookieJar::default())
     }
 
     pub fn save_cookies(&self, jar: &CookieJar) -> Result<(), StorageError> {
-        write_json(&self.root.join("cookies.json"), jar)
+        write_yaml(&self.root.join("cookies.yaml"), jar)?;
+        remove_legacy(&self.root.join("cookies.json"));
+        Ok(())
     }
 
     pub fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, StorageError> {
-        let path = self.root.join("oauth2-tokens.json");
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        read_json(&path)
+        self.load_app_file("oauth2-tokens.yaml", "oauth2-tokens.json", Vec::new())
     }
 
     pub fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), StorageError> {
-        write_json(&self.root.join("oauth2-tokens.json"), &records)
+        write_yaml(&self.root.join("oauth2-tokens.yaml"), &records)?;
+        remove_legacy(&self.root.join("oauth2-tokens.json"));
+        Ok(())
     }
 
     /// Simpan/ganti satu token `OAuth2` di token store.
@@ -149,6 +190,34 @@ impl Storage {
         records.retain(|existing| existing.key != record.key);
         records.push(record);
         self.save_oauth2_tokens(&records)
+    }
+
+    /// Muat file data aplikasi: YAML bila ada; JSON lama bila
+    /// hanya itu yang ada (lalu migrasi ke YAML + hapus JSON);
+    /// nilai default bila keduanya tidak ada.
+    fn load_app_file<T>(
+        &self,
+        yaml_name: &str,
+        json_name: &str,
+        default: T,
+    ) -> Result<T, StorageError>
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        let yaml_path = self.root.join(yaml_name);
+        if yaml_path.exists() {
+            return read_yaml(&yaml_path);
+        }
+        let json_path = self.root.join(json_name);
+        if json_path.exists() {
+            let value: T = read_yaml(&json_path)?;
+            // Migrasi saat muat; gagal tulis tidak menggagalkan baca.
+            if write_yaml(&yaml_path, &value).is_ok() {
+                remove_legacy(&json_path);
+            }
+            return Ok(value);
+        }
+        Ok(default)
     }
 }
 
@@ -206,40 +275,6 @@ impl SettingsRepository for Storage {
     }
 }
 
-fn slug(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
-fn write_json<T: Serialize>(path: &PathBuf, value: &T) -> Result<(), StorageError> {
-    let text = serde_json::to_string_pretty(value)?;
-    fs::write(path, text)?;
-    Ok(())
-}
-
-fn read_json<T: DeserializeOwned>(path: &PathBuf) -> Result<T, StorageError> {
-    let text = fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&text)?)
-}
-
-fn read_json_dir<T: DeserializeOwned>(dir: &PathBuf) -> Result<Vec<T>, StorageError> {
-    let mut items = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "json") {
-            items.push(read_json(&path)?);
-        }
-    }
-    Ok(items)
-}
-
 impl CookieRepository for Storage {
     fn load_cookies(&self) -> Result<CookieJar, RepositoryError> {
         Storage::load_cookies(self).map_err(RepositoryError::from)
@@ -260,15 +295,102 @@ impl OAuth2TokenRepository for Storage {
     }
 }
 
+fn slug(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn write_yaml<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
+    let text = migration::yaml::to_yaml(value)?;
+    fs::write(path, text)?;
+    Ok(())
+}
+
+/// Baca YAML, atau JSON lama (isi file lama adalah JSON).
+fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, StorageError> {
+    let text = fs::read_to_string(path)?;
+    Ok(migration::yaml::from_yaml_or_json(&text)?)
+}
+
+fn remove_legacy(path: &Path) {
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Baca semua entri folder: `*.nyawit.yaml`/`*.nyawit-env.yaml`
+/// (juga `.yaml`/`.yml` polos) dan JSON lama. Entri JSON lama
+/// dimigrasi ke nama YAML kanonis lalu file JSON dihapus; bila
+/// YAML dan JSON untuk slug yang sama sama-sama ada, YAML menang.
+fn read_dir_migrating<T>(
+    dir: &Path,
+    canonical_suffix: &str,
+    canonical_path: impl Fn(&T) -> PathBuf,
+) -> Result<Vec<T>, StorageError>
+where
+    T: Serialize + DeserializeOwned,
+{
+    let mut yaml_files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut json_files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if let Some(stem) = file_name.strip_suffix(canonical_suffix) {
+            yaml_files.insert(stem.to_string(), path);
+        } else if let Some(stem) = file_name
+            .strip_suffix(".yaml")
+            .or_else(|| file_name.strip_suffix(".yml"))
+        {
+            yaml_files.entry(stem.to_string()).or_insert(path);
+        } else if let Some(stem) = file_name.strip_suffix(".json") {
+            json_files.insert(stem.to_string(), path);
+        }
+    }
+    let mut items = Vec::new();
+    for (stem, path) in &yaml_files {
+        items.push(read_yaml::<T>(path)?);
+        if let Some(legacy) = json_files.get(stem) {
+            remove_legacy(legacy);
+        }
+    }
+    for (stem, path) in &json_files {
+        if yaml_files.contains_key(stem) {
+            continue;
+        }
+        let value: T = read_yaml(path)?;
+        // Migrasi saat muat; gagal tulis tidak menggagalkan baca.
+        if write_yaml(&canonical_path(&value), &value).is_ok() {
+            remove_legacy(path);
+        }
+        items.push(value);
+    }
+    Ok(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use domain::models::{ApiRequest, Method};
 
-    #[test]
-    fn simpan_dan_muat_collection() {
-        let dir = std::env::temp_dir().join(format!("nyawit-test-{}", std::process::id()));
+    fn temp_storage(tag: &str) -> (Storage, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("nyawit-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let storage = Storage::open(dir.clone()).expect("buka storage");
+        (storage, dir)
+    }
+
+    #[test]
+    fn simpan_dan_muat_collection_yaml() {
+        let (storage, dir) = temp_storage("yaml");
         let collection = Collection {
             name: "Contoh API".to_string(),
             auth: domain::models::Auth::None,
@@ -276,8 +398,77 @@ mod tests {
             ..Collection::default()
         };
         storage.save_collection(&collection).expect("simpan");
+        assert!(dir.join("collections/contoh-api.nyawit.yaml").exists());
+        assert!(!dir.join("collections/contoh-api.json").exists());
         let loaded = storage.load_collections().expect("muat");
         assert_eq!(loaded, vec![collection]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn json_lama_dimigrasi_ke_yaml_saat_muat() {
+        let (storage, dir) = temp_storage("migrasi");
+        let collection = Collection {
+            name: "Lama".to_string(),
+            requests: vec![ApiRequest::new("ambil", Method::Get, "https://example.com")],
+            ..Collection::default()
+        };
+        fs::write(
+            dir.join("collections/lama.json"),
+            serde_json::to_string_pretty(&collection).expect("json lama"),
+        )
+        .expect("tulis json lama");
+        let mut env = Environment::new("lokal");
+        env.variables
+            .insert("baseUrl".to_string(), "http://localhost".to_string());
+        fs::write(
+            dir.join("environments/lokal.json"),
+            serde_json::to_string_pretty(&env).expect("env json lama"),
+        )
+        .expect("tulis env lama");
+        fs::write(
+            dir.join("settings.json"),
+            serde_json::to_string_pretty(&Settings::default()).expect("settings lama"),
+        )
+        .expect("tulis settings lama");
+
+        assert_eq!(storage.load_collections().expect("muat"), vec![collection]);
+        assert!(dir.join("collections/lama.nyawit.yaml").exists());
+        assert!(!dir.join("collections/lama.json").exists());
+
+        assert_eq!(storage.load_environments().expect("env"), vec![env]);
+        assert!(dir.join("environments/lokal.nyawit-env.yaml").exists());
+        assert!(!dir.join("environments/lokal.json").exists());
+
+        storage.load_settings().expect("settings");
+        assert!(dir.join("settings.yaml").exists());
+        assert!(!dir.join("settings.json").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_settings_cookies_yaml() {
+        let (storage, dir) = temp_storage("appdata");
+        storage
+            .append_history(HistoryEntry {
+                at: "2026-12-14 01:00:00".to_string(),
+                request: ApiRequest::new("ambil", Method::Get, "https://example.com"),
+                status: 200,
+                duration_ms: 42,
+            })
+            .expect("history");
+        assert!(dir.join("history.yaml").exists());
+        assert_eq!(storage.load_history().expect("muat history").len(), 1);
+        storage
+            .save_settings(&Settings::default())
+            .expect("settings");
+        assert!(dir.join("settings.yaml").exists());
+        storage
+            .save_cookies(&CookieJar::default())
+            .expect("cookies");
+        assert!(dir.join("cookies.yaml").exists());
+        storage.save_oauth2_tokens(&[]).expect("tokens");
+        assert!(dir.join("oauth2-tokens.yaml").exists());
         let _ = fs::remove_dir_all(dir);
     }
 }
