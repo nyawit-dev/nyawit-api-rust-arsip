@@ -1,0 +1,241 @@
+//! feature-environments: pilih environment aktif, buat/edit variabel.
+//!
+//! Format edit: baris pertama `nama: <nama>`, lalu `kunci=nilai`
+//! per baris. Shell menyimpan lewat event `Save`.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use ::ui::components;
+use ::ui::Theme;
+use domain::models::Environment;
+use gpui::{
+    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
+};
+
+mod ui;
+
+pub enum EnvironmentsEvent {
+    Activate(Option<String>),
+    Save(Environment),
+    Delete(String),
+}
+
+pub struct EnvironmentsView {
+    theme: Theme,
+    environments: Vec<Environment>,
+    active: Option<String>,
+    edit_text: String,
+    editing: bool,
+    focus: FocusHandle,
+}
+
+impl EnvironmentsView {
+    pub fn new(
+        theme: Theme,
+        environments: Vec<Environment>,
+        active: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            theme,
+            environments,
+            active,
+            edit_text: String::new(),
+            editing: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn set_environments(
+        &mut self,
+        environments: Vec<Environment>,
+        active: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.environments = environments;
+        self.active = active;
+        cx.notify();
+    }
+
+    fn start_edit(&mut self, env: Option<&Environment>) {
+        self.editing = true;
+        self.edit_text = match env {
+            Some(env) => {
+                let mut text = format!("nama: {}\n", env.name);
+                for (key, value) in &env.variables {
+                    let _ = writeln!(text, "{key}={value}");
+                }
+                text.trim_end().to_string()
+            }
+            None => "nama: baru\nbaseUrl=https://".to_string(),
+        };
+    }
+
+    fn parse_edit(&self) -> Option<Environment> {
+        let mut name = String::new();
+        let mut variables = BTreeMap::new();
+        for line in self.edit_text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("nama:") {
+                name = rest.trim().to_string();
+            } else if let Some((key, value)) = line.split_once('=') {
+                if !key.trim().is_empty() {
+                    variables.insert(key.trim().to_string(), value.trim().to_string());
+                }
+            }
+        }
+        if name.is_empty() {
+            None
+        } else {
+            Some(Environment { name, variables })
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.edit_text.pop();
+            }
+            "enter" => self.edit_text.push('\n'),
+            "escape" => self.editing = false,
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.edit_text.push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl EventEmitter<EnvironmentsEvent> for EnvironmentsView {}
+
+impl Render for EnvironmentsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(ui::section_title(&theme, "Environments"))
+                    .child(
+                        components::ghost_button(&theme, "env-new", "+ Baru").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.start_edit(None);
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                ui::environment_row(
+                    &theme,
+                    "env-none",
+                    "Tanpa environment".to_string(),
+                    self.active.is_none(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.active = None;
+                        cx.emit(EnvironmentsEvent::Activate(None));
+                        cx.notify();
+                    }),
+                ),
+            );
+
+        for (index, env) in self.environments.iter().enumerate() {
+            let name = env.name.clone();
+            let env_clone = env.clone();
+            column = column.child(
+                ui::environment_row(
+                    &theme,
+                    ("env", index),
+                    name.clone(),
+                    self.active.as_deref() == Some(name.as_str()),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        if this.active.as_deref() == Some(name.as_str()) {
+                            // Klik kedua pada yang aktif: edit variabelnya.
+                            this.start_edit(Some(&env_clone));
+                            window.focus(&this.focus, cx);
+                        } else {
+                            this.active = Some(name.clone());
+                            cx.emit(EnvironmentsEvent::Activate(Some(name.clone())));
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+
+        if self.editing {
+            column = column.child(self.render_edit_panel(cx));
+        }
+        column
+    }
+}
+
+impl EnvironmentsView {
+    fn render_edit_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::text_field(
+                &theme,
+                "env-edit",
+                "Edit (nama: x, lalu kunci=nilai; Esc batal)",
+                &self.edit_text.clone(),
+                true,
+                true,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        components::primary_button(&theme, "env-save", "Simpan").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(env) = this.parse_edit() {
+                                    this.editing = false;
+                                    cx.emit(EnvironmentsEvent::Save(env));
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::ghost_button(&theme, "env-delete", "Hapus").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(env) = this.parse_edit() {
+                                    this.editing = false;
+                                    cx.emit(EnvironmentsEvent::Delete(env.name));
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+    }
+}

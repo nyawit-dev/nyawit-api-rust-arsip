@@ -12,6 +12,8 @@ ui = { path = "../pkg/ui" }
 feature-collections = { path = "../pkg/feature/collections" }
 feature-editor = { path = "../pkg/feature/editor" }
 feature-response = { path = "../pkg/feature/response" }
+feature-history = { path = "../pkg/feature/history" }
+feature-environments = { path = "../pkg/feature/environments" }
 gpui = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

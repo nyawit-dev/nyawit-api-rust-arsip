@@ -11,7 +11,7 @@ pub mod engine;
 pub mod logging;
 pub mod storage;
 
-pub use engine::{send, EngineError, HttpEngine};
+pub use engine::{send, send_with_settings, EngineError, HttpEngine};
 pub use storage::{Storage, StorageError};
 
 /// Stempel waktu lokal untuk riwayat (domain tidak membaca jam).

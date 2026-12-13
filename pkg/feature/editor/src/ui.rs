@@ -53,3 +53,16 @@ pub fn method_option(
         .hover(|s| s.bg(theme.surface))
         .child(SharedString::from(method.to_string()))
 }
+
+/// Indikator validasi JSON body.
+pub fn json_indicator(theme: &Theme, status: &Result<(), String>) -> Div {
+    let (text, color) = match status {
+        Ok(()) => ("JSON valid".to_string(), theme.success),
+        Err(message) => (format!("JSON tidak valid: {message}"), theme.danger),
+    };
+    div()
+        .text_sm()
+        .text_color(color)
+        .font_family(font::MONO)
+        .child(SharedString::from(text))
+}

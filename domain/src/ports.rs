@@ -6,7 +6,7 @@
 
 use std::future::Future;
 
-use crate::models::{ApiRequest, ApiResponse, Collection, Environment, HistoryEntry};
+use crate::models::{ApiRequest, ApiResponse, Collection, Environment, HistoryEntry, Settings};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportError(pub String);
@@ -25,6 +25,12 @@ pub trait HttpTransport {
     fn send(
         &self,
         request: &ApiRequest,
+    ) -> impl Future<Output = Result<ApiResponse, TransportError>> + Send;
+
+    fn send_with_settings(
+        &self,
+        request: &ApiRequest,
+        settings: &Settings,
     ) -> impl Future<Output = Result<ApiResponse, TransportError>> + Send;
 }
 
@@ -47,9 +53,16 @@ pub trait CollectionRepository {
 pub trait EnvironmentRepository {
     fn save_environment(&self, env: &Environment) -> Result<(), RepositoryError>;
     fn load_environments(&self) -> Result<Vec<Environment>, RepositoryError>;
+    fn delete_environment(&self, name: &str) -> Result<(), RepositoryError>;
 }
 
 pub trait HistoryRepository {
     fn append_history(&self, entry: HistoryEntry) -> Result<(), RepositoryError>;
     fn load_history(&self) -> Result<Vec<HistoryEntry>, RepositoryError>;
+    fn clear_history(&self) -> Result<(), RepositoryError>;
+}
+
+pub trait SettingsRepository {
+    fn save_settings(&self, settings: &Settings) -> Result<(), RepositoryError>;
+    fn load_settings(&self) -> Result<Settings, RepositoryError>;
 }

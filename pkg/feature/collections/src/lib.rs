@@ -3,25 +3,70 @@
 //! Fitur adalah entity GPUI sendiri; komunikasi ke shell lewat
 //! event `CollectionsEvent::Selected`, bukan callback acak.
 
+use ::ui::components;
 use ::ui::theme::font;
 use ::ui::Theme;
 use domain::models::{ApiRequest, Collection};
-use gpui::{div, prelude::*, px, Context, EventEmitter, MouseButton, Window};
+use gpui::{
+    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
+};
 
 mod ui;
 
 pub enum CollectionsEvent {
-    Selected(ApiRequest),
+    Selected(Box<ApiRequest>),
+    ImportPostman(String),
 }
 
 pub struct CollectionsView {
     theme: Theme,
     collections: Vec<Collection>,
+    import_path: String,
+    import_active: bool,
+    focus: FocusHandle,
 }
 
 impl CollectionsView {
-    pub fn new(theme: Theme, collections: Vec<Collection>) -> Self {
-        Self { theme, collections }
+    pub fn new(theme: Theme, collections: Vec<Collection>, cx: &mut Context<Self>) -> Self {
+        Self {
+            theme,
+            collections,
+            import_path: String::new(),
+            import_active: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn set_collections(&mut self, collections: Vec<Collection>, cx: &mut Context<Self>) {
+        self.collections = collections;
+        cx.notify();
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.import_active {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.import_path.pop();
+            }
+            "enter" => {
+                if !self.import_path.trim().is_empty() {
+                    cx.emit(CollectionsEvent::ImportPostman(
+                        self.import_path.trim().to_string(),
+                    ));
+                }
+            }
+            "escape" => self.import_active = false,
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.import_path.push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 }
 
@@ -31,15 +76,11 @@ impl Render for CollectionsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let mut sidebar = div()
-            .w(px(260.))
-            .h_full()
             .flex()
             .flex_col()
             .gap_2()
-            .p_4()
-            .bg(theme.mantle)
-            .border_r_1()
-            .border_color(theme.border)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .text_lg()
@@ -84,7 +125,7 @@ impl Render for CollectionsView {
                                 .and_then(|c| c.requests.get(ri))
                                 .cloned()
                             {
-                                cx.emit(CollectionsEvent::Selected(req));
+                                cx.emit(CollectionsEvent::Selected(Box::new(req)));
                             }
                             cx.notify();
                         }),
@@ -92,6 +133,31 @@ impl Render for CollectionsView {
                 );
             }
         }
+        sidebar = sidebar
+            .child(components::text_field(
+                &theme,
+                "import-path",
+                "Import Postman: path file .json lalu Enter",
+                &self.import_path.clone(),
+                self.import_active,
+                true,
+            ))
+            .child(
+                components::ghost_button(&theme, "import-button", "Import").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        if this.import_path.trim().is_empty() {
+                            this.import_active = true;
+                            window.focus(&this.focus, cx);
+                        } else {
+                            cx.emit(CollectionsEvent::ImportPostman(
+                                this.import_path.trim().to_string(),
+                            ));
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
         sidebar
     }
 }

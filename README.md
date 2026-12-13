@@ -61,20 +61,39 @@ pkg/ui -> (tidak ada modul internal)
 Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
 `history.json`). Folder bisa diganti lewat env `NYAWIT_API_HOME`.
 
-## Fitur v1
+## Fitur
 
-- Method GET/POST/PUT/PATCH/DELETE, header bebas, body JSON
-- Variabel environment `{{baseUrl}}`, `{{token}}`, dst.
-- Collection tersimpan sebagai JSON, bisa dijalankan sekaligus
-- Assertion: status, body mengandung teks, JSON path sama dengan nilai
-- Riwayat request, waktu respons (ms) dan ukuran (byte)
+- Method GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, header bebas
+- Tab editor lengkap: **Params** (tersinkron ke URL), Headers,
+  **Auth** (Bearer, Basic, API Key header/query), **Body**
+  (JSON + indikator validasi, raw, form URL-encoded,
+  multipart termasuk upload file, GraphQL)
+- **Tab request banyak** sekaligus, indikator perubahan (●),
+  shortcut Ctrl+Enter kirim, Ctrl+S simpan ke collection,
+  Ctrl+T tab baru, Ctrl+W tutup tab
+- **Environments**: buat/edit variabel, pilih yang aktif,
+  substitusi `{{baseUrl}}`, `{{token}}`, dst. di URL/header/
+  params/auth/body
+- **History**: daftar riwayat, klik untuk memuat ulang, bersihkan
+- **Import/export Postman Collection v2.1** (folder, auth, body,
+  query params ikut terbawa)
+- Response dengan **syntax highlighting JSON** custom dan
+  toggle Pretty/Raw
+- **Settings** persisten: timeout, ikuti redirect, verifikasi TLS
+- Collection tersimpan sebagai JSON local-first, assertion
+  status/body/JSON path, waktu respons dan ukuran
 
 ## Menjalankan CLI
 
 ```bash
 cargo run -p cli -- send GET https://httpbin.org/get --assert-status 200
-cargo run -p cli -- send POST https://httpbin.org/post --body '{"a":1}'
+cargo run -p cli -- send POST https://httpbin.org/post --body '{"a":1}' --bearer TOKEN
+cargo run -p cli -- send POST https://a.b/login --form email=a@b.id --form password=x
+cargo run -p cli -- send POST https://a.b/upload --multipart berkas=@foto.png
+cargo run -p cli -- send POST https://a.b/graphql --graphql '{ me { id } }'
 cargo run -p cli -- run examples/collection.json --env examples/environment.json
+cargo run -p cli -- import postman.json --save
+cargo run -p cli -- export examples/collection.json postman-out.json
 cargo run -p cli -- history
 ```
 
@@ -87,10 +106,15 @@ siap dipakai di CI.
 cargo run -p app
 ```
 
-Di jendela: klik tombol method untuk mengganti method, Tab berpindah
-field (URL → Headers → Body), Enter di field URL atau tombol Kirim
-untuk mengirim. Headers ditulis satu per baris `Nama: nilai`.
-Klik request di sidebar untuk memuatnya ke editor.
+Di jendela: klik tombol method untuk mengganti method, tab editor
+Params/Headers/Auth/Body (params satu per baris `kunci=nilai`,
+headers `Nama: nilai`, `#` untuk menonaktifkan baris). Jenis auth
+dan body diganti dengan klik tombolnya. Shortcut: Ctrl+Enter kirim,
+Ctrl+S simpan ke collection "Tersimpan", Ctrl+T tab baru, Ctrl+W
+tutup tab. Sidebar berisi Environments (klik untuk aktif, klik lagi
+untuk edit variabel), Collections (termasuk import Postman lewat
+path file), dan History (klik untuk memuat ulang). Tombol Settings
+membuka timeout/redirect/TLS.
 
 ## Dukungan platform
 

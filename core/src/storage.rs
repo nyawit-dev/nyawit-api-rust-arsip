@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use domain::models::{Collection, Environment, HistoryEntry};
+use domain::models::{Collection, Environment, HistoryEntry, Settings};
 use domain::ports::{
     CollectionRepository, EnvironmentRepository, HistoryRepository, RepositoryError,
+    SettingsRepository,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -88,6 +89,33 @@ impl Storage {
         }
         read_json(&path)
     }
+
+    pub fn clear_history(&self) -> Result<(), StorageError> {
+        write_json(&self.root.join("history.json"), &Vec::<HistoryEntry>::new())
+    }
+
+    pub fn delete_environment(&self, name: &str) -> Result<(), StorageError> {
+        let path = self
+            .root
+            .join("environments")
+            .join(format!("{}.json", slug(name)));
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<(), StorageError> {
+        write_json(&self.root.join("settings.json"), settings)
+    }
+
+    pub fn load_settings(&self) -> Result<Settings, StorageError> {
+        let path = self.root.join("settings.json");
+        if !path.exists() {
+            return Ok(Settings::default());
+        }
+        read_json(&path)
+    }
 }
 
 impl From<StorageError> for RepositoryError {
@@ -114,6 +142,10 @@ impl EnvironmentRepository for Storage {
     fn load_environments(&self) -> Result<Vec<Environment>, RepositoryError> {
         Storage::load_environments(self).map_err(RepositoryError::from)
     }
+
+    fn delete_environment(&self, name: &str) -> Result<(), RepositoryError> {
+        Storage::delete_environment(self, name).map_err(RepositoryError::from)
+    }
 }
 
 impl HistoryRepository for Storage {
@@ -123,6 +155,20 @@ impl HistoryRepository for Storage {
 
     fn load_history(&self) -> Result<Vec<HistoryEntry>, RepositoryError> {
         Storage::load_history(self).map_err(RepositoryError::from)
+    }
+
+    fn clear_history(&self) -> Result<(), RepositoryError> {
+        Storage::clear_history(self).map_err(RepositoryError::from)
+    }
+}
+
+impl SettingsRepository for Storage {
+    fn save_settings(&self, settings: &Settings) -> Result<(), RepositoryError> {
+        Storage::save_settings(self, settings).map_err(RepositoryError::from)
+    }
+
+    fn load_settings(&self) -> Result<Settings, RepositoryError> {
+        Storage::load_settings(self).map_err(RepositoryError::from)
     }
 }
 
