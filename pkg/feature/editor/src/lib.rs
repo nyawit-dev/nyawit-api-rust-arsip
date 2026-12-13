@@ -7,8 +7,9 @@
 
 use ::ui::components;
 use ::ui::Theme;
+use domain::auth::{auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url};
 use domain::encoding::{join_query, parse_key_value_lines, split_query};
-use domain::models::{ApiKeyPlacement, ApiRequest, Auth, FormField, Header, Method, RequestBody};
+use domain::models::{ApiRequest, Auth, FormField, Header, Method, RequestBody};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
 };
@@ -43,37 +44,96 @@ enum RequestTab {
 #[derive(Clone, Copy, PartialEq)]
 enum AuthKind {
     None,
+    Inherit,
     Bearer,
     Basic,
     ApiKey,
+    Digest,
+    OAuth1,
+    OAuth2,
+    AwsSigV4,
+    Wsse,
+    EdgeGrid,
+    Ntlm,
 }
 
 impl AuthKind {
+    fn all() -> [AuthKind; 12] {
+        [
+            AuthKind::None,
+            AuthKind::Inherit,
+            AuthKind::Bearer,
+            AuthKind::Basic,
+            AuthKind::ApiKey,
+            AuthKind::Digest,
+            AuthKind::OAuth1,
+            AuthKind::OAuth2,
+            AuthKind::AwsSigV4,
+            AuthKind::Wsse,
+            AuthKind::EdgeGrid,
+            AuthKind::Ntlm,
+        ]
+    }
+
     fn label(self) -> &'static str {
         match self {
             AuthKind::None => "Tanpa auth",
-            AuthKind::Bearer => "Bearer token",
+            AuthKind::Inherit => "Inherit (collection)",
+            AuthKind::Bearer => "Bearer",
             AuthKind::Basic => "Basic",
             AuthKind::ApiKey => "API Key",
+            AuthKind::Digest => "Digest",
+            AuthKind::OAuth1 => "OAuth 1.0",
+            AuthKind::OAuth2 => "OAuth 2.0",
+            AuthKind::AwsSigV4 => "AWS SigV4",
+            AuthKind::Wsse => "WSSE",
+            AuthKind::EdgeGrid => "Akamai EdgeGrid",
+            AuthKind::Ntlm => "NTLM",
+        }
+    }
+
+    fn kind_name(self) -> &'static str {
+        match self {
+            AuthKind::None => "none",
+            AuthKind::Inherit => "inherit",
+            AuthKind::Bearer => "bearer",
+            AuthKind::Basic => "basic",
+            AuthKind::ApiKey => "api_key",
+            AuthKind::Digest => "digest",
+            AuthKind::OAuth1 => "oauth1",
+            AuthKind::OAuth2 => "oauth2",
+            AuthKind::AwsSigV4 => "aws_sig_v4",
+            AuthKind::Wsse => "wsse",
+            AuthKind::EdgeGrid => "edgegrid",
+            AuthKind::Ntlm => "ntlm",
+        }
+    }
+
+    fn from_auth(auth: &Auth) -> AuthKind {
+        match auth {
+            Auth::None => AuthKind::None,
+            Auth::Inherit => AuthKind::Inherit,
+            Auth::Bearer { .. } => AuthKind::Bearer,
+            Auth::Basic { .. } => AuthKind::Basic,
+            Auth::ApiKey { .. } => AuthKind::ApiKey,
+            Auth::Digest { .. } => AuthKind::Digest,
+            Auth::OAuth1 { .. } => AuthKind::OAuth1,
+            Auth::OAuth2 { .. } => AuthKind::OAuth2,
+            Auth::AwsSigV4 { .. } => AuthKind::AwsSigV4,
+            Auth::Wsse { .. } => AuthKind::Wsse,
+            Auth::EdgeGrid { .. } => AuthKind::EdgeGrid,
+            Auth::Ntlm { .. } => AuthKind::Ntlm,
         }
     }
 
     fn next(self) -> Self {
-        match self {
-            AuthKind::None => AuthKind::Bearer,
-            AuthKind::Bearer => AuthKind::Basic,
-            AuthKind::Basic => AuthKind::ApiKey,
-            AuthKind::ApiKey => AuthKind::None,
-        }
+        let all = AuthKind::all();
+        let index = all.iter().position(|kind| *kind == self).unwrap_or(0);
+        all[(index + 1) % all.len()]
     }
 
     fn hint(self) -> &'static str {
-        match self {
-            AuthKind::None => "Tidak ada autentikasi",
-            AuthKind::Bearer => "Token (satu baris, boleh {{variabel}})",
-            AuthKind::Basic => "username=...\npassword=...",
-            AuthKind::ApiKey => "key=X-Api-Key\nvalue=...\nplacement=header|query",
-        }
+        auth_kind_hint(self.kind_name())
     }
 }
 
@@ -211,35 +271,8 @@ impl EditorView {
             .map(|h| format!("{}: {}", h.name, h.value))
             .collect::<Vec<_>>()
             .join("\n");
-        match &request.auth {
-            Auth::None => {
-                self.auth_kind = AuthKind::None;
-                self.auth_text = String::new();
-            }
-            Auth::Bearer { token } => {
-                self.auth_kind = AuthKind::Bearer;
-                self.auth_text.clone_from(token);
-            }
-            Auth::Basic { username, password } => {
-                self.auth_kind = AuthKind::Basic;
-                self.auth_text = format!("username={username}\npassword={password}");
-            }
-            Auth::ApiKey {
-                key,
-                value,
-                placement,
-            } => {
-                self.auth_kind = AuthKind::ApiKey;
-                self.auth_text = format!(
-                    "key={key}\nvalue={value}\nplacement={}",
-                    if *placement == ApiKeyPlacement::Query {
-                        "query"
-                    } else {
-                        "header"
-                    }
-                );
-            }
-        }
+        self.auth_kind = AuthKind::from_auth(&request.auth);
+        self.auth_text = auth_to_lines(&request.auth);
         self.body_kind = match &request.body {
             RequestBody::None => BodyKind::None,
             RequestBody::Json(_) => BodyKind::Json,
@@ -336,31 +369,7 @@ impl EditorView {
     }
 
     fn build_auth(&self) -> Auth {
-        let rows = parse_key_value_lines(&self.auth_text);
-        let get = |key: &str| {
-            rows.iter()
-                .find(|r| r.key == key)
-                .map_or_default(|r| r.value.clone())
-        };
-        match self.auth_kind {
-            AuthKind::None => Auth::None,
-            AuthKind::Bearer => Auth::Bearer {
-                token: self.auth_text.trim().to_string(),
-            },
-            AuthKind::Basic => Auth::Basic {
-                username: get("username"),
-                password: get("password"),
-            },
-            AuthKind::ApiKey => Auth::ApiKey {
-                key: get("key"),
-                value: get("value"),
-                placement: if get("placement") == "query" {
-                    ApiKeyPlacement::Query
-                } else {
-                    ApiKeyPlacement::Header
-                },
-            },
-        }
+        auth_from_lines(self.auth_kind.kind_name(), &self.auth_text)
     }
 
     fn build_body(&self) -> RequestBody {
@@ -507,6 +516,10 @@ impl EditorView {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.auth_kind = this.auth_kind.next();
+                            if this.auth_text.trim().is_empty() {
+                                this.auth_text =
+                                    auth_to_lines(&auth_from_lines(this.auth_kind.kind_name(), ""));
+                            }
                             this.dirty = true;
                             cx.notify();
                         }),
@@ -518,7 +531,8 @@ impl EditorView {
                     self.auth_kind.hint(),
                     &self.auth_text.clone(),
                     Field::Auth,
-                )),
+                ))
+                .children(self.oauth2_authorize_hint()),
             RequestTab::Body => {
                 let mut column = div()
                     .flex()
@@ -552,6 +566,22 @@ impl EditorView {
                 column
             }
         }
+    }
+
+    fn oauth2_authorize_hint(&self) -> Option<gpui::Div> {
+        if self.auth_kind != AuthKind::OAuth2 {
+            return None;
+        }
+        let auth = self.build_auth();
+        let url = oauth2_authorize_url(&auth, "nyawit")?;
+        Some(
+            div()
+                .text_sm()
+                .text_color(self.theme.text_muted)
+                .child(format!(
+                    "URL otorisasi (buka di browser, tempel code/token di atas): {url}"
+                )),
+        )
     }
 
     fn text_area(

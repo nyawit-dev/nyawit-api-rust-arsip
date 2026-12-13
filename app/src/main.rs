@@ -9,17 +9,18 @@
 
 use ::ui::components;
 use ::ui::Theme;
-use domain::models::{ApiRequest, Collection, Environment, Settings};
+use domain::models::{ApiRequest, Auth, ClientCert, Collection, Environment, Settings};
 use domain::ports::HttpTransport;
 use domain::usecases;
 use feature_collections::{CollectionsEvent, CollectionsView};
+use feature_cookies::{CookiesEvent, CookiesView};
 use feature_editor::{EditorEvent, EditorView};
 use feature_environments::{EnvironmentsEvent, EnvironmentsView};
 use feature_history::{HistoryEvent, HistoryView};
 use feature_response::ResponseView;
 use gpui::{
-    div, prelude::*, px, size, App, Bounds, Context, Entity, MouseButton, SharedString,
-    Subscription, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
+    MouseButton, SharedString, Subscription, Window, WindowBounds, WindowOptions,
 };
 use nyawit_core::{HttpEngine, Storage};
 
@@ -31,12 +32,28 @@ struct Tab {
     _subscription: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SettingField {
+    ProxyUrl,
+    ProxyBypass,
+    CustomCa,
+    ClientCerts,
+}
+
 struct Shell {
     theme: Theme,
     storage: Option<Storage>,
     collections: Entity<CollectionsView>,
     environments: Entity<EnvironmentsView>,
     history: Entity<HistoryView>,
+    cookies: Entity<CookiesView>,
+    collection_auth: Auth,
+    proxy_url_text: String,
+    proxy_bypass_text: String,
+    custom_ca_text: String,
+    client_certs_text: String,
+    active_setting: Option<SettingField>,
+    focus: FocusHandle,
     tabs: Vec<Tab>,
     active_tab: usize,
     settings: Settings,
@@ -47,6 +64,7 @@ struct Shell {
 }
 
 impl Shell {
+    #[allow(clippy::too_many_lines)]
     fn new(cx: &mut Context<Self>) -> Self {
         let theme = Theme::obsidian();
         let storage = Storage::open_default().ok();
@@ -72,12 +90,40 @@ impl Shell {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
         let history = cx.new(|_| HistoryView::new(theme, stored_history));
+        let stored_cookies = storage
+            .as_ref()
+            .and_then(|s| s.load_cookies().ok())
+            .unwrap_or_default();
+        let cookies = cx.new(|cx| CookiesView::new(theme, stored_cookies, cx));
 
         let sub_collections = cx.subscribe(&collections, |this, _, event, cx| match event {
-            CollectionsEvent::Selected(request) => {
+            CollectionsEvent::Selected(request, collection_auth) => {
+                this.collection_auth = (**collection_auth).clone();
                 this.load_into_active_tab(request, cx);
             }
             CollectionsEvent::ImportPostman(path) => this.import_postman(path, cx),
+            CollectionsEvent::SetAuth(name, auth) => {
+                if let Some(storage) = &this.storage {
+                    let mut collections = storage.load_collections().unwrap_or_default();
+                    if let Some(collection) = collections.iter_mut().find(|c| &c.name == name) {
+                        collection.auth = (**auth).clone();
+                        let _ = storage.save_collection(collection);
+                    }
+                }
+                this.collection_auth = (**auth).clone();
+                this.refresh_collections(cx);
+                this.status_left = format!("auth collection {name} tersimpan").into();
+                cx.notify();
+            }
+        });
+        let sub_cookies = cx.subscribe(&cookies, |this, _, event, cx| match event {
+            CookiesEvent::Changed(jar) => {
+                if let Some(storage) = &this.storage {
+                    let _ = storage.save_cookies(jar);
+                }
+                this.status_left = format!("{} cookie tersimpan", jar.cookies.len()).into();
+                cx.notify();
+            }
         });
         let sub_envs = cx.subscribe(&environments, |this, _, event, cx| match event {
             EnvironmentsEvent::Activate(name) => {
@@ -123,19 +169,39 @@ impl Shell {
             }
         });
 
+        let client_certs_text = settings
+            .client_certs
+            .iter()
+            .map(|entry| {
+                if entry.passphrase.is_empty() {
+                    format!("{}={}", entry.host, entry.cert_path)
+                } else {
+                    format!("{}={}|{}", entry.host, entry.cert_path, entry.passphrase)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut shell = Self {
             theme,
             storage,
             collections,
             environments,
             history,
+            cookies,
+            collection_auth: Auth::None,
+            proxy_url_text: settings.proxy_url.clone(),
+            proxy_bypass_text: settings.proxy_bypass.clone(),
+            custom_ca_text: settings.custom_ca_path.clone(),
+            client_certs_text,
+            active_setting: None,
+            focus: cx.focus_handle(),
             tabs: Vec::new(),
             active_tab: 0,
             settings,
             settings_open: false,
             status_left: "siap".into(),
             status_right: "local-first".into(),
-            _subscriptions: vec![sub_collections, sub_envs, sub_history],
+            _subscriptions: vec![sub_collections, sub_envs, sub_history, sub_cookies],
         };
         shell.add_tab(cx);
         shell
@@ -196,7 +262,11 @@ impl Shell {
     }
 
     fn send_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
-        let prepared = usecases::prepare_request(request, &self.active_environment());
+        let prepared = usecases::prepare_collection_request(
+            request,
+            &self.active_environment(),
+            Some(&self.collection_auth),
+        );
         let settings = self.settings.clone();
         self.status_left = "mengirim...".into();
         cx.notify();
@@ -230,6 +300,7 @@ impl Shell {
                             view.update(cx, |view, cx| view.set_response(&response, cx));
                         }
                         this.refresh_history(cx);
+                        this.refresh_cookies(cx);
                     }
                     Err(error) => {
                         this.status_left = format!("gagal: {error}").into();
@@ -258,6 +329,7 @@ impl Shell {
             .map_or_else(
                 || Collection {
                     name: "Tersimpan".to_string(),
+                    auth: self.collection_auth.clone(),
                     requests: vec![request.clone()],
                 },
                 |c| {
@@ -334,6 +406,85 @@ impl Shell {
         view.update(cx, |view, cx| view.set_entries(entries, cx));
     }
 
+    fn refresh_cookies(&mut self, cx: &mut Context<Self>) {
+        let jar = self
+            .storage
+            .as_ref()
+            .and_then(|s| s.load_cookies().ok())
+            .unwrap_or_default();
+        let view = self.cookies.clone();
+        view.update(cx, |view, cx| view.set_jar(jar, cx));
+    }
+
+    fn setting_text_mut(&mut self, field: SettingField) -> &mut String {
+        match field {
+            SettingField::ProxyUrl => &mut self.proxy_url_text,
+            SettingField::ProxyBypass => &mut self.proxy_bypass_text,
+            SettingField::CustomCa => &mut self.custom_ca_text,
+            SettingField::ClientCerts => &mut self.client_certs_text,
+        }
+    }
+
+    fn on_settings_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.active_setting else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.setting_text_mut(field).pop();
+            }
+            "enter" => {
+                if field == SettingField::ClientCerts {
+                    self.setting_text_mut(field).push('\n');
+                } else {
+                    self.apply_settings_texts();
+                }
+            }
+            "escape" => self.active_setting = None,
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.setting_text_mut(field).push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Terapkan field teks settings (proxy/CA/client cert) + simpan.
+    fn apply_settings_texts(&mut self) {
+        self.settings.proxy_url = self.proxy_url_text.trim().to_string();
+        self.settings.proxy_bypass = self.proxy_bypass_text.trim().to_string();
+        self.settings.custom_ca_path = self.custom_ca_text.trim().to_string();
+        self.settings.client_certs = self
+            .client_certs_text
+            .lines()
+            .filter_map(|line| {
+                let (host, rest) = line.trim().split_once('=')?;
+                if host.trim().is_empty() || rest.trim().is_empty() {
+                    return None;
+                }
+                let (path, passphrase) = match rest.split_once('|') {
+                    Some((path, passphrase)) => (path.trim(), passphrase.trim()),
+                    None => (rest.trim(), ""),
+                };
+                Some(ClientCert {
+                    host: host.trim().to_string(),
+                    cert_path: path.to_string(),
+                    passphrase: passphrase.to_string(),
+                })
+            })
+            .collect();
+        self.persist_settings();
+        self.status_left = "settings tersimpan".into();
+    }
+
     fn persist_settings(&self) {
         if let Some(storage) = &self.storage {
             let _ = storage.save_settings(&self.settings);
@@ -355,6 +506,7 @@ impl Shell {
             .child(div().text_lg().text_color(theme.accent).child("Nyawit API"))
             .child(self.environments.clone())
             .child(self.collections.clone())
+            .child(self.cookies.clone())
             .child(self.history.clone())
     }
 
@@ -410,9 +562,41 @@ impl Shell {
         )
     }
 
+    fn setting_field(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label: &str,
+        value: &str,
+        field: SettingField,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        div().child(
+            components::text_field(
+                &theme,
+                id,
+                label,
+                value,
+                self.active_setting == Some(field),
+                true,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.active_setting = Some(field);
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn render_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         ui::settings_panel(&theme, self.settings.timeout_secs)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
             .child(
                 div()
                     .flex()
@@ -472,6 +656,78 @@ impl Shell {
                         cx.notify();
                     }),
                 ),
+            )
+            .child(
+                ui::toggle_row(
+                    &theme,
+                    "toggle-cookies",
+                    "Cookie jar otomatis",
+                    self.settings.cookies_enabled,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.cookies_enabled = !this.settings.cookies_enabled;
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::ghost_button(
+                    &theme,
+                    "proxy-mode",
+                    format!(
+                        "Proxy: {} (klik ganti off/manual/system)",
+                        self.settings.proxy_mode.label()
+                    ),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.proxy_mode = this.settings.proxy_mode.next();
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(self.setting_field(
+                cx,
+                "proxy-url",
+                "Proxy URL manual (http://host:port atau socks5://host:port)",
+                &self.proxy_url_text.clone(),
+                SettingField::ProxyUrl,
+            ))
+            .child(self.setting_field(
+                cx,
+                "proxy-bypass",
+                "Proxy bypass (koma: localhost,*.internal)",
+                &self.proxy_bypass_text.clone(),
+                SettingField::ProxyBypass,
+            ))
+            .child(self.setting_field(
+                cx,
+                "custom-ca",
+                "CA kustom: path file PEM",
+                &self.custom_ca_text.clone(),
+                SettingField::CustomCa,
+            ))
+            .child(self.setting_field(
+                cx,
+                "client-certs",
+                "Sertifikat klien mTLS per baris: host=path.pem|.p12|passphrase",
+                &self.client_certs_text.clone(),
+                SettingField::ClientCerts,
+            ))
+            .child(
+                components::primary_button(&theme, "settings-save", "Simpan settings")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.apply_settings_texts();
+                            cx.notify();
+                        }),
+                    ),
             )
     }
 }

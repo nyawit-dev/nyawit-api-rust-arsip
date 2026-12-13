@@ -6,7 +6,8 @@
 use ::ui::components;
 use ::ui::theme::font;
 use ::ui::Theme;
-use domain::models::{ApiRequest, Collection};
+use domain::auth::{auth_from_lines, auth_to_lines};
+use domain::models::{ApiRequest, Auth, Collection};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
 };
@@ -14,8 +15,11 @@ use gpui::{
 mod ui;
 
 pub enum CollectionsEvent {
-    Selected(Box<ApiRequest>),
+    /// Request terpilih + auth collection-nya (untuk inherit).
+    Selected(Box<ApiRequest>, Box<Auth>),
     ImportPostman(String),
+    /// Auth collection diubah dari sidebar; shell menyimpan.
+    SetAuth(String, Box<Auth>),
 }
 
 pub struct CollectionsView {
@@ -23,6 +27,8 @@ pub struct CollectionsView {
     collections: Vec<Collection>,
     import_path: String,
     import_active: bool,
+    editing_auth: Option<usize>,
+    auth_text: String,
     focus: FocusHandle,
 }
 
@@ -33,6 +39,8 @@ impl CollectionsView {
             collections,
             import_path: String::new(),
             import_active: false,
+            editing_auth: None,
+            auth_text: String::new(),
             focus: cx.focus_handle(),
         }
     }
@@ -43,6 +51,25 @@ impl CollectionsView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_auth.is_some() {
+            match event.keystroke.key.as_str() {
+                "backspace" => {
+                    self.auth_text.pop();
+                }
+                "enter" => self.auth_text.push('\n'),
+                "escape" => self.editing_auth = None,
+                _ => {
+                    if let Some(text) = &event.keystroke.key_char {
+                        if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform
+                        {
+                            self.auth_text.push_str(text);
+                        }
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
         if !self.import_active {
             return;
         }
@@ -73,6 +100,7 @@ impl CollectionsView {
 impl EventEmitter<CollectionsEvent> for CollectionsView {}
 
 impl Render for CollectionsView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let mut sidebar = div()
@@ -98,13 +126,77 @@ impl Render for CollectionsView {
             );
         }
         for (ci, collection) in self.collections.iter().enumerate() {
-            sidebar = sidebar.child(ui::tree_item(
-                &theme,
-                ("collection", ci),
-                None,
-                collection.name.clone(),
-                false,
-            ));
+            sidebar = sidebar.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(ui::tree_item(
+                        &theme,
+                        ("collection", ci),
+                        None,
+                        collection.name.clone(),
+                        false,
+                    )))
+                    .child(
+                        components::ghost_button(
+                            &theme,
+                            "collection-auth",
+                            format!("auth: {}", collection.auth.label()),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                if this.editing_auth == Some(ci) {
+                                    this.editing_auth = None;
+                                } else if let Some(collection) = this.collections.get(ci) {
+                                    this.editing_auth = Some(ci);
+                                    this.auth_text = format!(
+                                        "type={}\n{}",
+                                        collection.auth.kind_name(),
+                                        auth_to_lines(&collection.auth)
+                                    );
+                                    window.focus(&this.focus, cx);
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            );
+            if self.editing_auth == Some(ci) {
+                let collection_name = collection.name.clone();
+                sidebar = sidebar
+                    .child(components::text_field(
+                        &theme,
+                        "collection-auth-field",
+                        "Auth collection: baris type=none|bearer|basic|api_key|digest|oauth1|oauth2|aws_sig_v4|wsse|edgegrid|ntlm lalu field kunci=nilai",
+                        &self.auth_text.clone(),
+                        true,
+                        true,
+                    ))
+                    .child(
+                        components::ghost_button(&theme, "collection-auth-save", "Simpan auth")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    let mut lines = this.auth_text.lines();
+                                    let kind = lines
+                                        .next()
+                                        .and_then(|line| line.split_once('='))
+                                        .map_or("none", |(_, kind)| kind.trim())
+                                        .to_string();
+                                    let rest = lines.collect::<Vec<_>>().join("\n");
+                                    let auth = auth_from_lines(&kind, &rest);
+                                    this.editing_auth = None;
+                                    cx.emit(CollectionsEvent::SetAuth(
+                                        collection_name.clone(),
+                                        Box::new(auth),
+                                    ));
+                                    cx.notify();
+                                }),
+                            ),
+                    );
+            }
             for (ri, request) in collection.requests.iter().enumerate() {
                 let label = request.name.clone();
                 let method_label = request.method.to_string();
@@ -125,7 +217,14 @@ impl Render for CollectionsView {
                                 .and_then(|c| c.requests.get(ri))
                                 .cloned()
                             {
-                                cx.emit(CollectionsEvent::Selected(Box::new(req)));
+                                let collection_auth = this
+                                    .collections
+                                    .get(ci)
+                                    .map_or(Auth::None, |c| c.auth.clone());
+                                cx.emit(CollectionsEvent::Selected(
+                                    Box::new(req),
+                                    Box::new(collection_auth),
+                                ));
                             }
                             cx.notify();
                         }),

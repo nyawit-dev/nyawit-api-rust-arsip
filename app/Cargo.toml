@@ -14,6 +14,7 @@ feature-editor = { path = "../pkg/feature/editor" }
 feature-response = { path = "../pkg/feature/response" }
 feature-history = { path = "../pkg/feature/history" }
 feature-environments = { path = "../pkg/feature/environments" }
+feature-cookies = { path = "../pkg/feature/cookies" }
 gpui = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

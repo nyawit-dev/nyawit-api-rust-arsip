@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 
 use crate::encoding::split_query;
 use crate::models::{
-    ApiKeyPlacement, ApiRequest, Auth, Collection, FormField, Header, KeyValue, Method, RequestBody,
+    ApiKeyPlacement, ApiRequest, Auth, Collection, FormField, Header, KeyValue, Method,
+    OAuth2Grant, RequestBody,
 };
 
 pub fn import_postman(text: &str) -> Result<Collection, String> {
@@ -27,7 +28,12 @@ pub fn import_postman(text: &str) -> Result<Collection, String> {
     if requests.is_empty() {
         return Err("tidak ada request di collection Postman ini".to_string());
     }
-    Ok(Collection { name, requests })
+    let auth = parse_auth(root.get("auth"));
+    Ok(Collection {
+        name,
+        auth,
+        requests,
+    })
 }
 
 fn collect_item(item: &Value, prefix: &str, out: &mut Vec<ApiRequest>) {
@@ -130,22 +136,65 @@ fn auth_value(auth: &Value, kind: &str, key: &str) -> Option<String> {
 
 fn parse_auth(auth: Option<&Value>) -> Auth {
     let Some(auth) = auth else { return Auth::None };
+    let value = |kind: &str, key: &str| auth_value(auth, kind, key).unwrap_or_default();
     match auth.get("type").and_then(Value::as_str) {
+        Some("inherit") => Auth::Inherit,
         Some("bearer") => Auth::Bearer {
-            token: auth_value(auth, "bearer", "token").unwrap_or_default(),
+            token: value("bearer", "token"),
         },
         Some("basic") => Auth::Basic {
-            username: auth_value(auth, "basic", "username").unwrap_or_default(),
-            password: auth_value(auth, "basic", "password").unwrap_or_default(),
+            username: value("basic", "username"),
+            password: value("basic", "password"),
         },
         Some("apikey") => Auth::ApiKey {
-            key: auth_value(auth, "apikey", "key").unwrap_or_default(),
-            value: auth_value(auth, "apikey", "value").unwrap_or_default(),
-            placement: if auth_value(auth, "apikey", "in").as_deref() == Some("query") {
+            key: value("apikey", "key"),
+            value: value("apikey", "value"),
+            placement: if value("apikey", "in") == "query" {
                 ApiKeyPlacement::Query
             } else {
                 ApiKeyPlacement::Header
             },
+        },
+        Some("digest") => Auth::Digest {
+            username: value("digest", "username"),
+            password: value("digest", "password"),
+        },
+        Some("oauth1") => Auth::OAuth1 {
+            consumer_key: value("oauth1", "consumerKey"),
+            consumer_secret: value("oauth1", "consumerSecret"),
+            token: value("oauth1", "token"),
+            token_secret: value("oauth1", "tokenSecret"),
+        },
+        Some("oauth2") => Auth::OAuth2 {
+            grant: OAuth2Grant::from_label(&value("oauth2", "grant_type")),
+            token_url: value("oauth2", "accessTokenUrl"),
+            auth_url: value("oauth2", "authUrl"),
+            client_id: value("oauth2", "clientId"),
+            client_secret: value("oauth2", "clientSecret"),
+            username: value("oauth2", "username"),
+            password: value("oauth2", "password"),
+            scope: value("oauth2", "scope"),
+            redirect_uri: value("oauth2", "redirect_uri"),
+            access_token: value("oauth2", "accessToken"),
+            refresh_token: value("oauth2", "refreshToken"),
+            authorization_code: String::new(),
+        },
+        Some("awsv4") => Auth::AwsSigV4 {
+            access_key: value("awsv4", "accessKey"),
+            secret_key: value("awsv4", "secretKey"),
+            region: value("awsv4", "region"),
+            service: value("awsv4", "service"),
+            session_token: value("awsv4", "sessionToken"),
+        },
+        Some("ntlm") => Auth::Ntlm {
+            username: value("ntlm", "username"),
+            password: value("ntlm", "password"),
+            domain: value("ntlm", "domain"),
+        },
+        Some("edgegrid") => Auth::EdgeGrid {
+            client_token: value("edgegrid", "clientToken"),
+            client_secret: value("edgegrid", "clientSecret"),
+            access_token: value("edgegrid", "accessToken"),
         },
         _ => Auth::None,
     }
@@ -249,14 +298,145 @@ fn parse_kv_array(value: Option<&Value>) -> Vec<KeyValue> {
 #[must_use]
 pub fn export_postman(collection: &Collection) -> String {
     let items: Vec<Value> = collection.requests.iter().map(export_request).collect();
-    let root = json!({
+    let mut root = json!({
         "info": {
             "name": collection.name,
             "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
         },
         "item": items
     });
+    if let Some(auth) = export_auth(&collection.auth) {
+        root["auth"] = auth;
+    }
     serde_json::to_string_pretty(&root).unwrap_or_default()
+}
+
+fn auth_entries(pairs: &[(&str, &str)]) -> Value {
+    Value::Array(
+        pairs
+            .iter()
+            .map(|(key, value)| json!({ "key": key, "value": value, "type": "string" }))
+            .collect(),
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn export_auth(auth: &Auth) -> Option<Value> {
+    Some(match auth {
+        Auth::None => return None,
+        Auth::Inherit => json!({ "type": "inherit" }),
+        Auth::Bearer { token } => json!({
+            "type": "bearer",
+            "bearer": auth_entries(&[("token", token)])
+        }),
+        Auth::Basic { username, password } => json!({
+            "type": "basic",
+            "basic": auth_entries(&[("username", username), ("password", password)])
+        }),
+        Auth::ApiKey {
+            key,
+            value,
+            placement,
+        } => json!({
+            "type": "apikey",
+            "apikey": auth_entries(&[
+                ("key", key),
+                ("value", value),
+                ("in", if *placement == ApiKeyPlacement::Query { "query" } else { "header" }),
+            ])
+        }),
+        Auth::Digest { username, password } => json!({
+            "type": "digest",
+            "digest": auth_entries(&[("username", username), ("password", password)])
+        }),
+        Auth::OAuth1 {
+            consumer_key,
+            consumer_secret,
+            token,
+            token_secret,
+        } => json!({
+            "type": "oauth1",
+            "oauth1": auth_entries(&[
+                ("consumerKey", consumer_key),
+                ("consumerSecret", consumer_secret),
+                ("token", token),
+                ("tokenSecret", token_secret),
+            ])
+        }),
+        Auth::OAuth2 {
+            grant,
+            token_url,
+            auth_url,
+            client_id,
+            client_secret,
+            username,
+            password,
+            scope,
+            redirect_uri,
+            access_token,
+            refresh_token,
+            ..
+        } => json!({
+            "type": "oauth2",
+            "oauth2": auth_entries(&[
+                ("grant_type", grant.label()),
+                ("accessTokenUrl", token_url),
+                ("authUrl", auth_url),
+                ("clientId", client_id),
+                ("clientSecret", client_secret),
+                ("username", username),
+                ("password", password),
+                ("scope", scope),
+                ("redirect_uri", redirect_uri),
+                ("accessToken", access_token),
+                ("refreshToken", refresh_token),
+            ])
+        }),
+        Auth::AwsSigV4 {
+            access_key,
+            secret_key,
+            region,
+            service,
+            session_token,
+        } => json!({
+            "type": "awsv4",
+            "awsv4": auth_entries(&[
+                ("accessKey", access_key),
+                ("secretKey", secret_key),
+                ("region", region),
+                ("service", service),
+                ("sessionToken", session_token),
+            ])
+        }),
+        Auth::Wsse { username, password } => json!({
+            "type": "wsse",
+            "wsse": auth_entries(&[("username", username), ("password", password)])
+        }),
+        Auth::EdgeGrid {
+            client_token,
+            client_secret,
+            access_token,
+        } => json!({
+            "type": "edgegrid",
+            "edgegrid": auth_entries(&[
+                ("clientToken", client_token),
+                ("clientSecret", client_secret),
+                ("accessToken", access_token),
+            ])
+        }),
+        Auth::Ntlm {
+            username,
+            password,
+            domain,
+        } => json!({
+            "type": "ntlm",
+            "ntlm": auth_entries(&[
+                ("username", username),
+                ("password", password),
+                ("domain", domain),
+            ])
+        }),
+    })
 }
 
 fn export_request(request: &ApiRequest) -> Value {
@@ -275,37 +455,8 @@ fn export_request(request: &ApiRequest) -> Value {
         "header": headers,
         "url": { "raw": request.url, "query": query }
     });
-    match &request.auth {
-        Auth::None => {}
-        Auth::Bearer { token } => {
-            req["auth"] = json!({
-                "type": "bearer",
-                "bearer": [{ "key": "token", "value": token, "type": "string" }]
-            });
-        }
-        Auth::Basic { username, password } => {
-            req["auth"] = json!({
-                "type": "basic",
-                "basic": [
-                    { "key": "username", "value": username, "type": "string" },
-                    { "key": "password", "value": password, "type": "string" }
-                ]
-            });
-        }
-        Auth::ApiKey {
-            key,
-            value,
-            placement,
-        } => {
-            req["auth"] = json!({
-                "type": "apikey",
-                "apikey": [
-                    { "key": "key", "value": key, "type": "string" },
-                    { "key": "value", "value": value, "type": "string" },
-                    { "key": "in", "value": if *placement == ApiKeyPlacement::Query { "query" } else { "header" }, "type": "string" }
-                ]
-            });
-        }
+    if let Some(auth) = export_auth(&request.auth) {
+        req["auth"] = auth;
     }
     match &request.body {
         RequestBody::None => {}

@@ -1,0 +1,174 @@
+//! feature-cookies: cookie jar per domain — daftar, tambah manual,
+//! hapus per cookie, bersihkan semua. Shell yang menyentuh storage
+//! lewat event; cookie dari response disimpan core otomatis.
+
+use ::ui::components;
+use ::ui::Theme;
+use domain::cookies::{Cookie, CookieJar};
+use gpui::{
+    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
+};
+
+mod ui;
+
+pub enum CookiesEvent {
+    /// Jar berubah (tambah/hapus/bersihkan); shell menyimpan ke disk.
+    Changed(Box<CookieJar>),
+}
+
+pub struct CookiesView {
+    theme: Theme,
+    jar: CookieJar,
+    add_text: String,
+    add_active: bool,
+    focus: FocusHandle,
+}
+
+impl CookiesView {
+    pub fn new(theme: Theme, jar: CookieJar, cx: &mut Context<Self>) -> Self {
+        Self {
+            theme,
+            jar,
+            add_text: String::new(),
+            add_active: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn set_jar(&mut self, jar: CookieJar, cx: &mut Context<Self>) {
+        self.jar = jar;
+        cx.notify();
+    }
+
+    fn emit_changed(&self, cx: &mut Context<Self>) {
+        cx.emit(CookiesEvent::Changed(Box::new(self.jar.clone())));
+    }
+
+    /// Format tambah: `domain nama=nilai` atau `domain nama=nilai /path`.
+    fn submit_add(&mut self, cx: &mut Context<Self>) {
+        let parts: Vec<&str> = self.add_text.split_whitespace().collect();
+        if parts.len() >= 2 {
+            if let Some((name, value)) = parts[1].split_once('=') {
+                let mut cookie = Cookie::new(name, value, parts[0]);
+                if let Some(path) = parts.get(2) {
+                    cookie.path = (*path).to_string();
+                }
+                self.jar.upsert(cookie);
+                self.add_text.clear();
+                self.emit_changed(cx);
+            }
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.add_active {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.add_text.pop();
+            }
+            "enter" => self.submit_add(cx),
+            "escape" => self.add_active = false,
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.add_text.push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl EventEmitter<CookiesEvent> for CookiesView {}
+
+impl Render for CookiesView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(ui::section_title(&theme, "Cookies"))
+                    .child(
+                        components::ghost_button(&theme, "cookies-clear", "Bersihkan")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.jar.clear(None);
+                                    this.emit_changed(cx);
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            );
+        if self.jar.cookies.is_empty() {
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("(tidak ada cookie)"),
+            );
+        }
+        for (index, cookie) in self.jar.cookies.iter().enumerate() {
+            let label = format!(
+                "{} {} {}={}",
+                cookie.domain,
+                cookie.path,
+                cookie.name,
+                cookie.value.chars().take(24).collect::<String>()
+            );
+            let flags = format!(
+                "{}{}",
+                if cookie.secure { "Secure " } else { "" },
+                if cookie.http_only { "HttpOnly" } else { "" }
+            );
+            column = column.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(ui::cookie_row(&theme, label, &flags)))
+                    .child(
+                        components::ghost_button(&theme, "cookie-delete", "×").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if index < this.jar.cookies.len() {
+                                    this.jar.cookies.remove(index);
+                                    this.emit_changed(cx);
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            );
+        }
+        column.child(
+            components::text_field(
+                &theme,
+                "cookie-add",
+                "Tambah: domain nama=nilai [/path] lalu Enter",
+                &self.add_text.clone(),
+                self.add_active,
+                true,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.add_active = true;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+}

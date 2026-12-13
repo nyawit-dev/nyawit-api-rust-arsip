@@ -115,24 +115,145 @@ pub enum ApiKeyPlacement {
     Query,
 }
 
-/// Autentikasi request, seperti tab Auth di Postman/Insomnia.
+/// Grant `OAuth2` yang didukung (semua grant klasik Postman/Bruno).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuth2Grant {
+    #[default]
+    ClientCredentials,
+    Password,
+    AuthorizationCode,
+    Implicit,
+}
+
+impl OAuth2Grant {
+    pub fn label(self) -> &'static str {
+        match self {
+            OAuth2Grant::ClientCredentials => "client_credentials",
+            OAuth2Grant::Password => "password",
+            OAuth2Grant::AuthorizationCode => "authorization_code",
+            OAuth2Grant::Implicit => "implicit",
+        }
+    }
+
+    pub fn from_label(text: &str) -> OAuth2Grant {
+        match text.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "password" => OAuth2Grant::Password,
+            "authorization_code" | "auth_code" | "code" => OAuth2Grant::AuthorizationCode,
+            "implicit" => OAuth2Grant::Implicit,
+            _ => OAuth2Grant::ClientCredentials,
+        }
+    }
+}
+
+/// Autentikasi request, seperti tab Auth di Postman/Insomnia/Bruno.
+/// `Inherit` berarti memakai auth collection (lihat resolusi di
+/// `usecases::resolve_auth`); Digest/NTLM adalah challenge-response
+/// yang dijalankan core, sisanya ditandatangani murni di domain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Auth {
     #[default]
     None,
+    Inherit,
     Bearer {
+        #[serde(default)]
         token: String,
     },
     Basic {
+        #[serde(default)]
         username: String,
+        #[serde(default)]
         password: String,
     },
     ApiKey {
+        #[serde(default)]
         key: String,
+        #[serde(default)]
         value: String,
         #[serde(default)]
         placement: ApiKeyPlacement,
+    },
+    Digest {
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
+    #[serde(rename = "oauth1")]
+    OAuth1 {
+        #[serde(default)]
+        consumer_key: String,
+        #[serde(default)]
+        consumer_secret: String,
+        #[serde(default)]
+        token: String,
+        #[serde(default)]
+        token_secret: String,
+    },
+    #[serde(rename = "oauth2")]
+    OAuth2 {
+        #[serde(default)]
+        grant: OAuth2Grant,
+        #[serde(default)]
+        token_url: String,
+        #[serde(default)]
+        auth_url: String,
+        #[serde(default)]
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+        #[serde(default)]
+        scope: String,
+        #[serde(default)]
+        redirect_uri: String,
+        #[serde(default)]
+        access_token: String,
+        #[serde(default)]
+        refresh_token: String,
+        /// Kode otorisasi hasil paste dari browser (grant auth-code);
+        /// ditukar core menjadi token lalu token disimpan di token store.
+        #[serde(default)]
+        authorization_code: String,
+    },
+    #[serde(rename = "aws_sig_v4")]
+    AwsSigV4 {
+        #[serde(default)]
+        access_key: String,
+        #[serde(default)]
+        secret_key: String,
+        #[serde(default)]
+        region: String,
+        #[serde(default)]
+        service: String,
+        #[serde(default)]
+        session_token: String,
+    },
+    Wsse {
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
+    EdgeGrid {
+        #[serde(default)]
+        client_token: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        access_token: String,
+    },
+    Ntlm {
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+        #[serde(default)]
+        domain: String,
     },
 }
 
@@ -140,30 +261,133 @@ impl Auth {
     pub fn label(&self) -> &'static str {
         match self {
             Auth::None => "Tanpa auth",
+            Auth::Inherit => "Inherit (collection)",
             Auth::Bearer { .. } => "Bearer",
             Auth::Basic { .. } => "Basic",
             Auth::ApiKey { .. } => "API Key",
+            Auth::Digest { .. } => "Digest",
+            Auth::OAuth1 { .. } => "OAuth 1.0",
+            Auth::OAuth2 { .. } => "OAuth 2.0",
+            Auth::AwsSigV4 { .. } => "AWS SigV4",
+            Auth::Wsse { .. } => "WSSE",
+            Auth::EdgeGrid { .. } => "Akamai EdgeGrid",
+            Auth::Ntlm { .. } => "NTLM",
+        }
+    }
+
+    /// Nama jenis stabil untuk editor/CLI (`type=...`).
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Auth::None => "none",
+            Auth::Inherit => "inherit",
+            Auth::Bearer { .. } => "bearer",
+            Auth::Basic { .. } => "basic",
+            Auth::ApiKey { .. } => "api_key",
+            Auth::Digest { .. } => "digest",
+            Auth::OAuth1 { .. } => "oauth1",
+            Auth::OAuth2 { .. } => "oauth2",
+            Auth::AwsSigV4 { .. } => "aws_sig_v4",
+            Auth::Wsse { .. } => "wsse",
+            Auth::EdgeGrid { .. } => "edgegrid",
+            Auth::Ntlm { .. } => "ntlm",
         }
     }
 
     fn substituted(&self, env: &Environment) -> Auth {
+        let sub = |value: &String| substitute(value, env);
         match self {
             Auth::None => Auth::None,
-            Auth::Bearer { token } => Auth::Bearer {
-                token: substitute(token, env),
-            },
+            Auth::Inherit => Auth::Inherit,
+            Auth::Bearer { token } => Auth::Bearer { token: sub(token) },
             Auth::Basic { username, password } => Auth::Basic {
-                username: substitute(username, env),
-                password: substitute(password, env),
+                username: sub(username),
+                password: sub(password),
             },
             Auth::ApiKey {
                 key,
                 value,
                 placement,
             } => Auth::ApiKey {
-                key: substitute(key, env),
-                value: substitute(value, env),
+                key: sub(key),
+                value: sub(value),
                 placement: *placement,
+            },
+            Auth::Digest { username, password } => Auth::Digest {
+                username: sub(username),
+                password: sub(password),
+            },
+            Auth::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                token,
+                token_secret,
+            } => Auth::OAuth1 {
+                consumer_key: sub(consumer_key),
+                consumer_secret: sub(consumer_secret),
+                token: sub(token),
+                token_secret: sub(token_secret),
+            },
+            Auth::OAuth2 {
+                grant,
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                username,
+                password,
+                scope,
+                redirect_uri,
+                access_token,
+                refresh_token,
+                authorization_code,
+            } => Auth::OAuth2 {
+                grant: *grant,
+                token_url: sub(token_url),
+                auth_url: sub(auth_url),
+                client_id: sub(client_id),
+                client_secret: sub(client_secret),
+                username: sub(username),
+                password: sub(password),
+                scope: sub(scope),
+                redirect_uri: sub(redirect_uri),
+                access_token: sub(access_token),
+                refresh_token: sub(refresh_token),
+                authorization_code: sub(authorization_code),
+            },
+            Auth::AwsSigV4 {
+                access_key,
+                secret_key,
+                region,
+                service,
+                session_token,
+            } => Auth::AwsSigV4 {
+                access_key: sub(access_key),
+                secret_key: sub(secret_key),
+                region: sub(region),
+                service: sub(service),
+                session_token: sub(session_token),
+            },
+            Auth::Wsse { username, password } => Auth::Wsse {
+                username: sub(username),
+                password: sub(password),
+            },
+            Auth::EdgeGrid {
+                client_token,
+                client_secret,
+                access_token,
+            } => Auth::EdgeGrid {
+                client_token: sub(client_token),
+                client_secret: sub(client_secret),
+                access_token: sub(access_token),
+            },
+            Auth::Ntlm {
+                username,
+                password,
+                domain,
+            } => Auth::Ntlm {
+                username: sub(username),
+                password: sub(password),
+                domain: sub(domain),
             },
         }
     }
@@ -502,6 +726,9 @@ impl ApiResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Collection {
     pub name: String,
+    /// Auth tingkat collection; request `Auth::Inherit` memakainya.
+    #[serde(default)]
+    pub auth: Auth,
     #[serde(default)]
     pub requests: Vec<ApiRequest>,
 }
@@ -541,6 +768,64 @@ impl HistoryEntry {
     }
 }
 
+/// Mode proxy global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// Tanpa proxy sama sekali (abaikan env sistem).
+    #[default]
+    Off,
+    /// Proxy manual dari `proxy_url` (http/https/socks5) + bypass.
+    Manual,
+    /// Ikuti proxy sistem dari env `HTTP_PROXY/HTTPS_PROXY/NO_PROXY`.
+    System,
+}
+
+impl ProxyMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProxyMode::Off => "off",
+            ProxyMode::Manual => "manual",
+            ProxyMode::System => "system",
+        }
+    }
+
+    #[must_use]
+    pub fn next(self) -> ProxyMode {
+        match self {
+            ProxyMode::Off => ProxyMode::Manual,
+            ProxyMode::Manual => ProxyMode::System,
+            ProxyMode::System => ProxyMode::Off,
+        }
+    }
+}
+
+/// Sertifikat klien mTLS untuk satu host (persis atau `*.domain`).
+/// File PEM (cert+key, key boleh terenkripsi PKCS#8) atau PKCS#12
+/// (`.p12`/`.pfx`, modern PBES2-AES maupun legacy).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ClientCert {
+    pub host: String,
+    pub cert_path: String,
+    #[serde(default)]
+    pub passphrase: String,
+}
+
+impl ClientCert {
+    /// Apakah entri ini berlaku untuk `host` request.
+    pub fn matches_host(&self, host: &str) -> bool {
+        let pattern = self.host.trim().to_ascii_lowercase();
+        let host = host.to_ascii_lowercase();
+        if pattern == "*" || pattern == host {
+            return true;
+        }
+        match pattern.strip_prefix("*.") {
+            Some(suffix) => host == suffix || host.ends_with(&format!(".{suffix}")),
+            None => false,
+        }
+    }
+}
+
 /// Pengaturan global yang persisten di disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -552,6 +837,20 @@ pub struct Settings {
     pub verify_tls: bool,
     #[serde(default)]
     pub active_environment: Option<String>,
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+    #[serde(default)]
+    pub proxy_url: String,
+    /// Daftar bypass proxy dipisah koma, mis. `localhost,*.internal`.
+    #[serde(default)]
+    pub proxy_bypass: String,
+    /// Path file PEM CA kustom tambahan (boleh bundle banyak CA).
+    #[serde(default)]
+    pub custom_ca_path: String,
+    #[serde(default)]
+    pub client_certs: Vec<ClientCert>,
+    #[serde(default = "default_true")]
+    pub cookies_enabled: bool,
 }
 
 fn default_timeout() -> u64 {
@@ -565,6 +864,12 @@ impl Default for Settings {
             follow_redirects: true,
             verify_tls: true,
             active_environment: None,
+            proxy_mode: ProxyMode::Off,
+            proxy_url: String::new(),
+            proxy_bypass: String::new(),
+            custom_ca_path: String::new(),
+            client_certs: Vec::new(),
+            cookies_enabled: true,
         }
     }
 }

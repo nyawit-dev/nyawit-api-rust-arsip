@@ -6,6 +6,8 @@
 
 use std::future::Future;
 
+use crate::auth::OAuth2TokenRecord;
+use crate::cookies::CookieJar;
 use crate::models::{ApiRequest, ApiResponse, Collection, Environment, HistoryEntry, Settings};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,4 +67,14 @@ pub trait HistoryRepository {
 pub trait SettingsRepository {
     fn save_settings(&self, settings: &Settings) -> Result<(), RepositoryError>;
     fn load_settings(&self) -> Result<Settings, RepositoryError>;
+}
+
+pub trait CookieRepository {
+    fn load_cookies(&self) -> Result<CookieJar, RepositoryError>;
+    fn save_cookies(&self, jar: &CookieJar) -> Result<(), RepositoryError>;
+}
+
+pub trait OAuth2TokenRepository {
+    fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, RepositoryError>;
+    fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), RepositoryError>;
 }

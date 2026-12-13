@@ -23,9 +23,12 @@ nyawit-api-rust/
     ├── ui/               Token tema + primitif generik bersama
     ├── cli/              CLI terminal (send/run/history)
     └── feature/
-        ├── collections/  Fitur sidebar collection (+ ui-nya sendiri)
+        ├── collections/  Fitur sidebar collection + auth collection
         ├── editor/       Fitur editor request (+ ui-nya sendiri)
-        └── response/     Fitur panel response (+ ui-nya sendiri)
+        ├── response/     Fitur panel response (+ ui-nya sendiri)
+        ├── history/      Fitur riwayat request
+        ├── environments/ Fitur environment variabel
+        └── cookies/      Fitur cookie jar per domain
 ```
 
 | Modul | Isi | Konsep Rust yang dipelajari |
@@ -59,13 +62,15 @@ pkg/ui -> (tidak ada modul internal)
 ```
 
 Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
-`history.json`). Folder bisa diganti lewat env `NYAWIT_API_HOME`.
+`history.json`, `cookies.json`, `oauth2-tokens.json`, `settings.json`). Folder bisa diganti lewat env `NYAWIT_API_HOME`.
 
 ## Fitur
 
 - Method GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, header bebas
 - Tab editor lengkap: **Params** (tersinkron ke URL), Headers,
-  **Auth** (Bearer, Basic, API Key header/query), **Body**
+  **Auth** lengkap (Inherit dari collection, Bearer, Basic, API Key
+  header/query, Digest, OAuth 1.0, OAuth 2.0 semua grant + refresh
+  + token store, AWS SigV4, WSSE, Akamai EdgeGrid, NTLMv2), **Body**
   (JSON + indikator validasi, raw, form URL-encoded,
   multipart termasuk upload file, GraphQL)
 - **Tab request banyak** sekaligus, indikator perubahan (●),
@@ -79,7 +84,13 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
   query params ikut terbawa)
 - Response dengan **syntax highlighting JSON** custom dan
   toggle Pretty/Raw
-- **Settings** persisten: timeout, ikuti redirect, verifikasi TLS
+- **Auth collection** di sidebar (tombol `auth: ...` per collection);
+  request ber-auth Inherit memakainya, termasuk di CLI `run`
+- **Cookie jar**: cookie response disimpan dan dikirim otomatis per
+  domain/path, CRUD di sidebar dan CLI `cookies`
+- **Settings** persisten: timeout, ikuti redirect, verifikasi TLS,
+  proxy manual (http/socks5) + bypass / mode system, CA kustom,
+  sertifikat klien mTLS per host (PEM/P12), cookie on/off
 - Collection tersimpan sebagai JSON local-first, assertion
   status/body/JSON path, waktu respons dan ukuran
 
@@ -95,6 +106,12 @@ cargo run -p cli -- run examples/collection.json --env examples/environment.json
 cargo run -p cli -- import postman.json --save
 cargo run -p cli -- export examples/collection.json postman-out.json
 cargo run -p cli -- history
+cargo run -p cli -- send GET https://a.b/terproteksi --digest user:pass
+cargo run -p cli -- send GET https://a.b/data --oauth2-grant client_credentials --oauth2-token-url https://idp/token --oauth2-client-id ID --oauth2-client-secret SECRET
+cargo run -p cli -- oauth2 authorize-url --grant authorization_code --auth-url https://idp/authorize --client-id ID --redirect-uri http://localhost:8765/cb
+cargo run -p cli -- send GET https://a.b/ --proxy http://proxy:8080 --proxy-bypass localhost,*.internal --ca ca.pem --client-cert a.b=klien.p12 --client-cert-pass SECRET
+cargo run -p cli -- cookies list
+cargo run -p cli -- cookies clear example.com
 ```
 
 Exit code 0 kalau semua assertion lulus, 1 kalau ada yang gagal —
@@ -113,8 +130,12 @@ dan body diganti dengan klik tombolnya. Shortcut: Ctrl+Enter kirim,
 Ctrl+S simpan ke collection "Tersimpan", Ctrl+T tab baru, Ctrl+W
 tutup tab. Sidebar berisi Environments (klik untuk aktif, klik lagi
 untuk edit variabel), Collections (termasuk import Postman lewat
-path file), dan History (klik untuk memuat ulang). Tombol Settings
-membuka timeout/redirect/TLS.
+path file dan auth per collection), Cookies, dan History (klik
+untuk memuat ulang). Tombol Settings membuka timeout/redirect/TLS/
+cookie/proxy/CA/sertifikat klien. Tab Auth men-cycle semua jenis
+auth; untuk OAuth2 authorization-code/implicit, URL otorisasi
+ditampilkan untuk dibuka di browser lalu code/token ditempel
+kembali ke field-nya.
 
 ## Dukungan platform
 
@@ -201,6 +222,12 @@ cargo run -p app                                   # aplikasi GPUI
 cargo run -p cli -- send GET https://httpbin.org/get --assert-status 200
 cargo run -p cli -- run examples/collection.json --env examples/environment.json
 cargo run -p cli -- history
+cargo run -p cli -- send GET https://a.b/terproteksi --digest user:pass
+cargo run -p cli -- send GET https://a.b/data --oauth2-grant client_credentials --oauth2-token-url https://idp/token --oauth2-client-id ID --oauth2-client-secret SECRET
+cargo run -p cli -- oauth2 authorize-url --grant authorization_code --auth-url https://idp/authorize --client-id ID --redirect-uri http://localhost:8765/cb
+cargo run -p cli -- send GET https://a.b/ --proxy http://proxy:8080 --proxy-bypass localhost,*.internal --ca ca.pem --client-cert a.b=klien.p12 --client-cert-pass SECRET
+cargo run -p cli -- cookies list
+cargo run -p cli -- cookies clear example.com
 ```
 
 Build release untuk dipakai harian: `cargo build -p app -p cli --release`,

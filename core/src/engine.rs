@@ -1,26 +1,39 @@
 //! Mesin HTTP async berbasis reqwest + tokio.
 //!
-//! Di sini auth diterapkan, query params digabung ke URL, dan semua
-//! jenis body (JSON, raw, form, multipart file, GraphQL) dikirim.
-//! Settings mengendalikan timeout, redirect, dan verifikasi TLS.
+//! Di sini auth diterapkan (termasuk handshake Digest/NTLM dan
+//! pengambilan token `OAuth2`), query params digabung ke URL, cookie
+//! jar dikirim/disimpan otomatis, redirect diikuti manual agar
+//! cookie dan auth benar di tiap hop, dan semua jenis body (JSON,
+//! raw, form, multipart file, GraphQL) dikirim. Proxy/CA/mTLS dari
+//! Settings dibangun di `crate::tls`.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use domain::auth::apply_auth;
+use domain::auth::{
+    apply_auth_with_context, digest_authorization, hex_encode, parse_digest_challenge, url_parts,
+    AuthContext,
+};
 use domain::encoding::{encode_form, graphql_body, join_query};
-use domain::models::{ApiRequest, ApiResponse, FormValue, Header, Method, RequestBody, Settings};
+use domain::models::{
+    ApiRequest, ApiResponse, Auth, FormValue, Header, Method, RequestBody, Settings,
+};
 use domain::ports::{HttpTransport, TransportError};
+
+use crate::storage::Storage;
+use crate::tls::build_client;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("gagal mengirim request: {0}")]
     Http(#[from] reqwest::Error),
-    #[error("gagal membaca file upload {path}: {source}")]
-    UploadFile {
+    #[error("gagal membaca file {path}: {source}")]
+    ReadFile {
         path: String,
         source: std::io::Error,
     },
+    #[error("{0}")]
+    Config(String),
 }
 
 /// Kirim satu request dengan settings default.
@@ -33,16 +46,276 @@ pub async fn send_with_settings(
     request: &ApiRequest,
     settings: &Settings,
 ) -> Result<ApiResponse, EngineError> {
-    let mut builder = reqwest::Client::builder()
-        .user_agent("nyawit-api/0.2")
-        .timeout(Duration::from_secs(settings.timeout_secs.max(1)))
-        .danger_accept_invalid_certs(!settings.verify_tls);
-    if !settings.follow_redirects {
-        builder = builder.redirect(reqwest::redirect::Policy::none());
-    }
-    let client = builder.build()?;
+    let storage = Storage::open_default().ok();
+    send_inner(request, settings, storage.as_ref()).await
+}
 
-    let method = match request.method {
+#[allow(clippy::too_many_lines)]
+async fn send_inner(
+    request: &ApiRequest,
+    settings: &Settings,
+    storage: Option<&Storage>,
+) -> Result<ApiResponse, EngineError> {
+    let mut effective = request.clone();
+
+    // OAuth2: pastikan access token segar sebelum kirim.
+    if matches!(effective.auth, Auth::OAuth2 { .. }) {
+        if let Some(token) =
+            crate::oauth2::ensure_access_token(&effective.auth, settings, storage, false).await?
+        {
+            set_oauth2_access_token(&mut effective.auth, token);
+        }
+    }
+
+    let host = domain::cookies::split_url(&effective.url).map(|(_, host, _)| host);
+    let client = build_client(settings, host.as_deref())?;
+
+    let mut current_url = join_query(&effective.url, &effective.query_params);
+    let mut current_method = effective.method;
+    let mut prepared_body = prepare_body(&effective.body)?;
+    let mut challenge_header: Option<Header> = None;
+    let mut digest_tried = false;
+    let mut ntlm_stage = 0u8;
+    let mut oauth2_retried = false;
+    let mut redirects = 0u32;
+
+    let started = Instant::now();
+    loop {
+        let mut attempt = effective.clone();
+        attempt.url.clone_from(&current_url);
+        attempt.method = current_method;
+        attempt.query_params.clear();
+        let applied = apply_auth_with_context(&attempt, &auth_context());
+
+        let mut builder = client.request(reqwest_method(current_method), &applied.url);
+        let mut has_content_type = false;
+        let mut has_cookie = false;
+        for header in &effective.headers {
+            if header.name.eq_ignore_ascii_case("content-type") {
+                has_content_type = true;
+            }
+            if header.name.eq_ignore_ascii_case("cookie") {
+                has_cookie = true;
+            }
+            if challenge_header.is_some() && header.name.eq_ignore_ascii_case("authorization") {
+                continue;
+            }
+            builder = builder.header(&header.name, &header.value);
+        }
+        for header in &applied.headers {
+            if challenge_header.is_some() && header.name.eq_ignore_ascii_case("authorization") {
+                continue;
+            }
+            builder = builder.header(&header.name, &header.value);
+        }
+        if let Some(header) = &challenge_header {
+            builder = builder.header(&header.name, &header.value);
+            if matches!(effective.auth, Auth::Ntlm { .. }) {
+                builder = builder.header("Connection", "keep-alive");
+            }
+        }
+        if settings.cookies_enabled && !has_cookie {
+            if let Some(storage) = storage {
+                if let Ok(jar) = storage.load_cookies() {
+                    if let Some(cookie) = jar.cookie_header(&current_url, crate::now_unix()) {
+                        builder = builder.header("Cookie", cookie);
+                    }
+                }
+            }
+        }
+        if !has_content_type {
+            if let Some(content_type) = &prepared_body.content_type {
+                builder = builder.header("Content-Type", content_type);
+            }
+        }
+        if let Some(bytes) = &prepared_body.bytes {
+            builder = builder.body(bytes.clone());
+        }
+
+        tracing::debug!(method = %current_method, url = %applied.url, "mengirim request");
+        let response = builder.send().await?;
+        let status = response.status().as_u16();
+        let headers: Vec<Header> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                Header::new(
+                    name.to_string(),
+                    value.to_str().unwrap_or("<biner>").to_string(),
+                )
+            })
+            .collect();
+        let set_cookies: Vec<String> = response
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok().map(str::to_string))
+            .collect();
+        let body = response.text().await?;
+
+        if settings.cookies_enabled && !set_cookies.is_empty() {
+            if let Some(storage) = storage {
+                if let Ok(mut jar) = storage.load_cookies() {
+                    for set_cookie in &set_cookies {
+                        jar.store_set_cookie(set_cookie, &current_url, crate::now_unix());
+                    }
+                    jar.purge_expired(crate::now_unix());
+                    let _ = storage.save_cookies(&jar);
+                }
+            }
+        }
+
+        let www_authenticate: Vec<String> = headers
+            .iter()
+            .filter(|header| header.name.eq_ignore_ascii_case("www-authenticate"))
+            .map(|header| header.value.clone())
+            .collect();
+
+        // Digest: jawab challenge sekali.
+        if status == 401 && !digest_tried {
+            if let Auth::Digest { username, password } = &effective.auth {
+                if let Some(challenge) = www_authenticate
+                    .iter()
+                    .find(|value| value.to_ascii_lowercase().starts_with("digest"))
+                    .and_then(|value| parse_digest_challenge(value))
+                {
+                    let parts = url_parts(&current_url);
+                    let uri = if parts.query.is_empty() {
+                        parts.path.clone()
+                    } else {
+                        format!("{}?{}", parts.path, parts.query)
+                    };
+                    let cnonce = hex_encode(&random_bytes(8));
+                    challenge_header = Some(Header::new(
+                        "Authorization",
+                        digest_authorization(
+                            username,
+                            password,
+                            &current_method.to_string(),
+                            &uri,
+                            prepared_body.bytes.as_deref().unwrap_or_default(),
+                            &challenge,
+                            &cnonce,
+                            1,
+                        ),
+                    ));
+                    digest_tried = true;
+                    continue;
+                }
+            }
+        }
+
+        // NTLM: Type 1 lalu Type 3 menjawab Type 2 (koneksi sama
+        // lewat pool client + keep-alive).
+        if status == 401 {
+            if let Auth::Ntlm {
+                username,
+                password,
+                domain,
+            } = &effective.auth
+            {
+                let ntlm_value = www_authenticate.iter().find_map(|value| {
+                    let lower = value.to_ascii_lowercase();
+                    if lower.starts_with("ntlm") || lower.starts_with("negotiate") {
+                        Some(value.clone())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(value) = ntlm_value {
+                    if ntlm_stage == 0 {
+                        challenge_header = Some(Header::new(
+                            "Authorization",
+                            format!("NTLM {}", domain::ntlm::type1_message(domain)),
+                        ));
+                        ntlm_stage = 1;
+                        continue;
+                    }
+                    if ntlm_stage == 1 {
+                        let encoded = value.split_once(' ').map_or("", |(_, rest)| rest.trim());
+                        if let Some(challenge) = domain::ntlm::parse_type2(encoded) {
+                            let filetime = u64::try_from(crate::now_unix() + 11_644_473_600)
+                                .unwrap_or_default()
+                                * 10_000_000;
+                            let client_challenge: [u8; 8] =
+                                random_bytes(8).try_into().unwrap_or([0; 8]);
+                            challenge_header = Some(Header::new(
+                                "Authorization",
+                                format!(
+                                    "NTLM {}",
+                                    domain::ntlm::type3_message(
+                                        username,
+                                        password,
+                                        domain,
+                                        &challenge,
+                                        filetime,
+                                        client_challenge,
+                                    )
+                                ),
+                            ));
+                            ntlm_stage = 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // OAuth2 ditolak: refresh paksa sekali lalu ulangi.
+        if status == 401 && !oauth2_retried && matches!(effective.auth, Auth::OAuth2 { .. }) {
+            oauth2_retried = true;
+            if let Ok(Some(token)) =
+                crate::oauth2::ensure_access_token(&effective.auth, settings, storage, true).await
+            {
+                set_oauth2_access_token(&mut effective.auth, token);
+                continue;
+            }
+        }
+
+        // Redirect manual: cookie/auth dihitung ulang per hop.
+        if settings.follow_redirects && redirects < 10 {
+            if let Some(location) = headers
+                .iter()
+                .find(|header| header.name.eq_ignore_ascii_case("location"))
+                .map(|header| header.value.clone())
+            {
+                if [301, 302, 303, 307, 308].contains(&status) {
+                    current_url = resolve_url(&current_url, &location);
+                    if (status == 303 && current_method != Method::Head)
+                        || ((status == 301 || status == 302) && current_method == Method::Post)
+                    {
+                        current_method = Method::Get;
+                        prepared_body = PreparedBody::default();
+                    }
+                    challenge_header = None;
+                    digest_tried = false;
+                    ntlm_stage = 0;
+                    redirects += 1;
+                    continue;
+                }
+            }
+        }
+
+        let duration_ms = started.elapsed().as_millis();
+        tracing::debug!(status, duration_ms, "response diterima");
+        return Ok(ApiResponse {
+            status,
+            headers,
+            size_bytes: body.len(),
+            body,
+            duration_ms,
+        });
+    }
+}
+
+fn set_oauth2_access_token(auth: &mut Auth, token: String) {
+    if let Auth::OAuth2 { access_token, .. } = auth {
+        *access_token = token;
+    }
+}
+
+fn reqwest_method(method: Method) -> reqwest::Method {
+    match method {
         Method::Get => reqwest::Method::GET,
         Method::Post => reqwest::Method::POST,
         Method::Put => reqwest::Method::PUT,
@@ -50,77 +323,91 @@ pub async fn send_with_settings(
         Method::Delete => reqwest::Method::DELETE,
         Method::Head => reqwest::Method::HEAD,
         Method::Options => reqwest::Method::OPTIONS,
-    };
-
-    // Query params dari tab Params digabung, lalu auth (API key query
-    // menempel terakhir supaya tidak tertimpa sinkronisasi params).
-    let url_with_params = join_query(&request.url, &request.query_params);
-    let mut effective = request.clone();
-    effective.url = url_with_params;
-    let applied = apply_auth(&effective);
-
-    let mut builder = client.request(method, &applied.url);
-    let mut has_content_type = false;
-    for header in request.headers.iter().chain(applied.headers.iter()) {
-        if header.name.eq_ignore_ascii_case("content-type") {
-            has_content_type = true;
-        }
-        builder = builder.header(&header.name, &header.value);
     }
-
-    builder = attach_body(builder, &request.body, has_content_type)?;
-
-    tracing::debug!(method = %request.method, url = %applied.url, "mengirim request");
-    let started = Instant::now();
-    let response = builder.send().await?;
-    let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            Header::new(
-                name.to_string(),
-                value.to_str().unwrap_or("<biner>").to_string(),
-            )
-        })
-        .collect();
-    let body = response.text().await?;
-    let duration_ms = started.elapsed().as_millis();
-
-    tracing::debug!(status, duration_ms, "response diterima");
-    Ok(ApiResponse {
-        status,
-        headers,
-        size_bytes: body.len(),
-        body,
-        duration_ms,
-    })
 }
 
-fn attach_body(
-    builder: reqwest::RequestBuilder,
-    body: &RequestBody,
-    has_content_type: bool,
-) -> Result<reqwest::RequestBuilder, EngineError> {
-    let with_type = |builder: reqwest::RequestBuilder, content_type: &str| {
-        if has_content_type {
-            builder
-        } else {
-            builder.header("Content-Type", content_type)
-        }
-    };
+/// Selesaikan URL redirect relatif terhadap URL sekarang.
+fn resolve_url(base: &str, location: &str) -> String {
+    if location.contains("://") {
+        return location.to_string();
+    }
+    let parts = url_parts(base);
+    let origin = format!("{}://{}", parts.scheme, parts.host_header());
+    if let Some(rest) = location.strip_prefix("//") {
+        return format!("{}://{rest}", parts.scheme);
+    }
+    if location.starts_with('/') {
+        return format!("{origin}{location}");
+    }
+    let directory = parts
+        .path
+        .rfind('/')
+        .map_or("/", |index| &parts.path[..=index]);
+    format!("{origin}{directory}{location}")
+}
+
+/// Konteks signing dari jam sistem + nonce acak ringan (bukan untuk
+/// kunci; hanya nonce/cnonce).
+pub fn auth_context() -> AuthContext {
+    let now = chrono::Utc::now();
+    let nonce_bytes = random_bytes(16);
+    AuthContext {
+        unix_timestamp: now.timestamp(),
+        rfc3339: now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        amz_datetime: now.format("%Y%m%dT%H%M%SZ").to_string(),
+        edgegrid_timestamp: now.format("%Y%m%dT%H:%M:%S+0000").to_string(),
+        nonce: hex_encode(&nonce_bytes),
+        nonce_bytes,
+    }
+}
+
+fn random_bytes(count: usize) -> Vec<u8> {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos())
+        ^ (u128::from(std::process::id()) << 64);
+    let mut state = u64::try_from(seed & 0xffff_ffff_ffff_ffff).unwrap_or(0x9e37_79b9_7f4a_7c15)
+        ^ u64::try_from(seed >> 64).unwrap_or(0);
+    if state == 0 {
+        state = 0x9e37_79b9_7f4a_7c15;
+    }
+    (0..count)
+        .map(|_| {
+            // xorshift64*
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            u8::try_from((state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 56) & 0xff)
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct PreparedBody {
+    bytes: Option<Vec<u8>>,
+    content_type: Option<String>,
+}
+
+fn prepare_body(body: &RequestBody) -> Result<PreparedBody, EngineError> {
     Ok(match body {
-        RequestBody::None => builder,
-        RequestBody::Json(text) => with_type(builder, "application/json").body(text.clone()),
-        RequestBody::Raw { content_type, text } => {
-            with_type(builder, content_type).body(text.clone())
-        }
-        RequestBody::FormUrlEncoded(rows) => {
-            with_type(builder, "application/x-www-form-urlencoded").body(encode_form(rows))
-        }
-        RequestBody::GraphQl { query, variables } => {
-            with_type(builder, "application/json").body(graphql_body(query, variables))
-        }
+        RequestBody::None => PreparedBody::default(),
+        RequestBody::Json(text) => PreparedBody {
+            bytes: Some(text.as_bytes().to_vec()),
+            content_type: Some("application/json".to_string()),
+        },
+        RequestBody::Raw { content_type, text } => PreparedBody {
+            bytes: Some(text.as_bytes().to_vec()),
+            content_type: Some(content_type.clone()),
+        },
+        RequestBody::FormUrlEncoded(rows) => PreparedBody {
+            bytes: Some(encode_form(rows).into_bytes()),
+            content_type: Some("application/x-www-form-urlencoded".to_string()),
+        },
+        RequestBody::GraphQl { query, variables } => PreparedBody {
+            bytes: Some(graphql_body(query, variables).into_bytes()),
+            content_type: Some("application/json".to_string()),
+        },
         RequestBody::Multipart(fields) => {
             let boundary = format!(
                 "----NyawitApiBoundary{}",
@@ -128,13 +415,10 @@ fn attach_body(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or_default(|d| d.as_nanos())
             );
-            let payload = build_multipart(fields, &boundary)?;
-            builder
-                .header(
-                    "Content-Type",
-                    format!("multipart/form-data; boundary={boundary}"),
-                )
-                .body(payload)
+            PreparedBody {
+                bytes: Some(build_multipart(fields, &boundary)?),
+                content_type: Some(format!("multipart/form-data; boundary={boundary}")),
+            }
         }
     })
 }
@@ -159,7 +443,7 @@ fn build_multipart(
                 );
             }
             FormValue::File { path } => {
-                let bytes = std::fs::read(path).map_err(|source| EngineError::UploadFile {
+                let bytes = std::fs::read(path).map_err(|source| EngineError::ReadFile {
                     path: path.clone(),
                     source,
                 })?;
@@ -246,5 +530,15 @@ mod tests {
         assert!(text.contains("--BATAS\r\nContent-Disposition: form-data; name=\"nama\""));
         assert!(text.contains("sawit\r\n--BATAS--\r\n"));
         assert!(!text.contains("mati"));
+    }
+
+    #[test]
+    fn redirect_relatif_terselesaikan() {
+        assert_eq!(resolve_url("https://a.b/x/y?q=1", "/z"), "https://a.b/z");
+        assert_eq!(resolve_url("https://a.b/x/y", "z"), "https://a.b/x/z");
+        assert_eq!(
+            resolve_url("https://a.b/x/y", "https://c.d/w"),
+            "https://c.d/w"
+        );
     }
 }

@@ -10,10 +10,12 @@ use std::path::PathBuf;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use domain::auth::OAuth2TokenRecord;
+use domain::cookies::CookieJar;
 use domain::models::{Collection, Environment, HistoryEntry, Settings};
 use domain::ports::{
-    CollectionRepository, EnvironmentRepository, HistoryRepository, RepositoryError,
-    SettingsRepository,
+    CollectionRepository, CookieRepository, EnvironmentRepository, HistoryRepository,
+    OAuth2TokenRepository, RepositoryError, SettingsRepository,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -116,6 +118,38 @@ impl Storage {
         }
         read_json(&path)
     }
+
+    pub fn load_cookies(&self) -> Result<CookieJar, StorageError> {
+        let path = self.root.join("cookies.json");
+        if !path.exists() {
+            return Ok(CookieJar::default());
+        }
+        read_json(&path)
+    }
+
+    pub fn save_cookies(&self, jar: &CookieJar) -> Result<(), StorageError> {
+        write_json(&self.root.join("cookies.json"), jar)
+    }
+
+    pub fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, StorageError> {
+        let path = self.root.join("oauth2-tokens.json");
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        read_json(&path)
+    }
+
+    pub fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), StorageError> {
+        write_json(&self.root.join("oauth2-tokens.json"), &records)
+    }
+
+    /// Simpan/ganti satu token `OAuth2` di token store.
+    pub fn upsert_oauth2_token(&self, record: OAuth2TokenRecord) -> Result<(), StorageError> {
+        let mut records = self.load_oauth2_tokens()?;
+        records.retain(|existing| existing.key != record.key);
+        records.push(record);
+        self.save_oauth2_tokens(&records)
+    }
 }
 
 impl From<StorageError> for RepositoryError {
@@ -206,6 +240,26 @@ fn read_json_dir<T: DeserializeOwned>(dir: &PathBuf) -> Result<Vec<T>, StorageEr
     Ok(items)
 }
 
+impl CookieRepository for Storage {
+    fn load_cookies(&self) -> Result<CookieJar, RepositoryError> {
+        Storage::load_cookies(self).map_err(RepositoryError::from)
+    }
+
+    fn save_cookies(&self, jar: &CookieJar) -> Result<(), RepositoryError> {
+        Storage::save_cookies(self, jar).map_err(RepositoryError::from)
+    }
+}
+
+impl OAuth2TokenRepository for Storage {
+    fn load_oauth2_tokens(&self) -> Result<Vec<OAuth2TokenRecord>, RepositoryError> {
+        Storage::load_oauth2_tokens(self).map_err(RepositoryError::from)
+    }
+
+    fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), RepositoryError> {
+        Storage::save_oauth2_tokens(self, records).map_err(RepositoryError::from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +271,7 @@ mod tests {
         let storage = Storage::open(dir.clone()).expect("buka storage");
         let collection = Collection {
             name: "Contoh API".to_string(),
+            auth: domain::models::Auth::None,
             requests: vec![ApiRequest::new("ambil", Method::Get, "https://example.com")],
         };
         storage.save_collection(&collection).expect("simpan");
