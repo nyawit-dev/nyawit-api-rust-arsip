@@ -5,7 +5,8 @@
 //! Auth diambil dari tab Auth editor (subset Bearer/Basic/API
 //! key/OAuth2) dan dibawa lewat `load_request`.
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::models::{ApiRequest, Auth, Header};
 use domain::websocket::{WsConfig, WsLog, WsLogEntry, WsState};
@@ -156,16 +157,21 @@ impl WebSocketView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
+        let mut spec = TextField::new(label, value, self.active == field);
+        spec.leading = Some(match id {
+            "ws-url" => Icon::Plug,
+            "ws-headers" => Icon::Key,
+            _ => Icon::Send,
+        });
         div().child(
-            components::text_field(&theme, id, label, value, self.active == field, true)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.active = field;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }),
-                ),
+            components::outlined_text_field(&theme, id, &spec).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.active = field;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
         )
     }
 }
@@ -173,6 +179,7 @@ impl WebSocketView {
 impl EventEmitter<WebSocketEvent> for WebSocketView {}
 
 impl Render for WebSocketView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let state = self.state.clone();
@@ -221,35 +228,61 @@ impl Render for WebSocketView {
                     .flex()
                     .gap_2()
                     .child(
-                        components::primary_button(&theme, "ws-connect", "Hubungkan")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.emit(WebSocketEvent::Connect(Box::new(this.config())));
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "ws-connect",
+                            ButtonVariant::Filled,
+                            Some(Icon::Plug),
+                            "Hubungkan",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.emit(WebSocketEvent::Connect(Box::new(this.config())));
+                            }),
+                        ),
                     )
                     .child(
-                        components::ghost_button(&theme, "ws-close", "Putuskan").on_mouse_down(
+                        components::button(
+                            &theme,
+                            "ws-close",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Stop),
+                            "Putuskan",
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Close)),
                         ),
                     )
                     .child(
-                        components::ghost_button(&theme, "ws-ping", "Ping").on_mouse_down(
+                        components::button(
+                            &theme,
+                            "ws-ping",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Bolt),
+                            "Ping",
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Ping)),
                         ),
                     )
                     .child(
-                        components::ghost_button(&theme, "ws-clear", "Bersihkan log")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.log.clear();
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "ws-clear",
+                            ButtonVariant::Text,
+                            Some(Icon::Trash),
+                            "Bersihkan log",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.log.clear();
+                                cx.notify();
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -265,10 +298,11 @@ impl Render for WebSocketView {
                         Field::Message,
                     )))
                     .child(
-                        components::primary_button(&theme, "ws-send", "Kirim pesan").on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.send_message(cx)),
-                        ),
+                        components::extended_fab(&theme, "ws-send", Icon::Send, "Kirim pesan")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.send_message(cx)),
+                            ),
                     ),
             )
             .child(log_column)

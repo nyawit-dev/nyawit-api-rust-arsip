@@ -1,7 +1,9 @@
-//! UI khas shell app: status bar, tab bar request, panel settings.
+//! UI khas shell app: status bar, tab request M3, baris switch
+//! settings, panel settings sebagai permukaan dialog M3.
 
-use ::ui::components;
-use ::ui::theme::{font, radius};
+use ::ui::components::{self, CardVariant};
+use ::ui::icons::{icon, icon_size, Icon};
+use ::ui::theme::{font, mix, radius, state_layer, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, Div, SharedString, Stateful};
 
@@ -14,19 +16,26 @@ pub fn status_bar(
         .flex()
         .justify_between()
         .items_center()
-        .px_3()
+        .px_4()
         .py_1()
-        .bg(theme.mantle)
+        .bg(theme.surface_container_low)
         .border_t_1()
-        .border_color(theme.border)
-        .text_sm()
-        .text_color(theme.text_muted)
+        .border_color(theme.outline_variant)
         .font_family(font::MONO)
-        .child(left.into())
+        .text_size(typography::LABEL_MEDIUM.size)
+        .text_color(theme.on_surface_variant)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(icon(Icon::Bolt, icon_size::SMALL, theme.primary))
+                .child(left.into()),
+        )
         .child(right.into())
 }
 
-/// Satu tab request; titik menandai perubahan belum disimpan.
+/// Satu tab request M3: ikon, judul, titik dirty, indikator aktif.
 pub fn request_tab(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
@@ -34,73 +43,91 @@ pub fn request_tab(
     active: bool,
     dirty: bool,
 ) -> Stateful<Div> {
-    div()
+    let (bg, fg) = if active {
+        (theme.secondary_container, theme.on_secondary_container)
+    } else {
+        (theme.surface_container_low, theme.on_surface_variant)
+    };
+    let hover = mix(bg, fg, state_layer::HOVER);
+    let mut row = div()
         .id(id)
         .flex()
         .items_center()
         .gap_2()
-        .px_3()
-        .py_2()
-        .rounded(radius::SM)
-        .bg(if active { theme.surface } else { theme.mantle })
-        .border_1()
-        .border_color(if active {
-            theme.accent_dim
-        } else {
-            theme.border
-        })
-        .text_color(if active { theme.text } else { theme.text_muted })
+        .h(gpui::px(40.))
+        .px_4()
+        .rounded(radius::FULL)
+        .bg(bg)
+        .text_color(fg)
         .font_family(font::SANS)
-        .text_sm()
+        .text_size(typography::LABEL_LARGE.size)
+        .font_weight(typography::LABEL_LARGE.weight)
         .cursor_pointer()
-        .hover(|s| s.bg(theme.surface))
-        .child(SharedString::from(title))
-        .child(
-            div()
-                .text_color(theme.warning)
-                .child(if dirty { "●" } else { "" }),
-        )
+        .hover(move |s| s.bg(hover))
+        .child(icon(
+            Icon::Code,
+            icon_size::MEDIUM,
+            if active { fg } else { theme.primary },
+        ))
+        .child(SharedString::from(title));
+    if dirty {
+        row = row.child(components::dot_badge(theme.warning));
+    }
+    row
 }
 
-/// Baris toggle settings: label + nilai ON/OFF berwarna.
+/// Baris settings: label + switch M3 (seluruh baris bisa diklik;
+/// switch di dalam hanya penunjuk visual state).
 pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
         .justify_between()
         .items_center()
-        .px_3()
+        .px_4()
         .py_2()
-        .rounded(radius::SM)
-        .bg(theme.surface)
-        .border_1()
-        .border_color(theme.border)
+        .rounded(radius::MD)
+        .bg(theme.surface_container)
         .cursor_pointer()
+        .hover({
+            let hover = mix(
+                theme.surface_container,
+                theme.on_surface,
+                state_layer::HOVER,
+            );
+            move |s| s.bg(hover)
+        })
         .child(
             div()
-                .text_sm()
                 .font_family(font::SANS)
-                .text_color(theme.text)
+                .text_size(typography::BODY_LARGE.size)
+                .text_color(theme.on_surface)
                 .child(SharedString::from(label.to_string())),
         )
-        .child(
-            div()
-                .text_sm()
-                .font_family(font::MONO)
-                .text_color(if on { theme.success } else { theme.danger })
-                .child(if on { "ON" } else { "OFF" }),
-        )
+        .child(components::switch(theme, "toggle-switch-visual", on))
 }
 
-/// Panel settings sederhana (timeout, redirect, TLS).
+/// Panel settings: kartu elevated M3 berikon settings.
 pub fn settings_panel(theme: &Theme, timeout_secs: u64) -> Div {
-    components::panel(theme).flex().flex_col().gap_2().child(
-        div()
-            .text_sm()
-            .font_family(font::SANS)
-            .text_color(theme.text)
-            .child(SharedString::from(format!(
-                "Settings — timeout {timeout_secs} detik (klik -/+ untuk ubah)"
-            ))),
-    )
+    components::card(theme, CardVariant::Elevated)
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(components::section_title(theme, Icon::Settings, "Settings"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(icon(Icon::Clock, icon_size::MEDIUM, theme.primary))
+                .child(
+                    div()
+                        .font_family(font::SANS)
+                        .text_size(typography::BODY_MEDIUM.size)
+                        .text_color(theme.on_surface_variant)
+                        .child(SharedString::from(format!(
+                            "Timeout {timeout_secs} detik (tombol -/+ untuk ubah)"
+                        ))),
+                ),
+        )
 }

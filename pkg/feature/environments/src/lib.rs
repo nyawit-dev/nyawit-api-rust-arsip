@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::models::Environment;
 use gpui::{
@@ -132,7 +133,14 @@ impl Render for EnvironmentsView {
                     .items_center()
                     .child(ui::section_title(&theme, "Environments"))
                     .child(
-                        components::ghost_button(&theme, "env-new", "+ Baru").on_mouse_down(
+                        components::button(
+                            &theme,
+                            "env-new",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Plus),
+                            "Baru",
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
                                 this.start_edit(None);
@@ -200,20 +208,25 @@ impl EnvironmentsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(components::text_field(
-                &theme,
-                "env-edit",
-                "Edit (nama: x, lalu kunci=nilai; Esc batal)",
-                &self.edit_text.clone(),
-                true,
-                true,
-            ))
+            .child(components::filled_text_field(&theme, "env-edit", &{
+                let mut spec = TextField::new("Edit environment", &self.edit_text, true);
+                spec.leading = Some(Icon::Globe);
+                spec.supporting = Some("nama: x, lalu kunci=nilai; Esc batal");
+                spec
+            }))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .child(
-                        components::primary_button(&theme, "env-save", "Simpan").on_mouse_down(
+                        components::button(
+                            &theme,
+                            "env-save",
+                            ButtonVariant::Filled,
+                            Some(Icon::Save),
+                            "Simpan",
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 if let Some(env) = this.parse_edit() {
@@ -225,7 +238,14 @@ impl EnvironmentsView {
                         ),
                     )
                     .child(
-                        components::ghost_button(&theme, "env-delete", "Hapus").on_mouse_down(
+                        components::button(
+                            &theme,
+                            "env-delete",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Trash),
+                            "Hapus",
+                        )
+                        .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 if let Some(env) = this.parse_edit() {

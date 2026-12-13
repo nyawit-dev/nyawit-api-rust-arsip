@@ -1,55 +1,63 @@
-//! UI khas fitur grpc: judul seksi, baris method, panel hasil.
+//! UI khas fitur grpc: judul, baris method drawer, panel hasil kartu.
 
-use ::ui::components;
-use ::ui::theme::{font, radius};
+use ::ui::components::{self, CardVariant};
+use ::ui::icons::{icon, icon_size, Icon};
+use ::ui::theme::{font, mix, radius, state_layer, typography};
 use ::ui::Theme;
-use gpui::{div, prelude::*, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, SharedString, Stateful};
 
-pub fn section_title(theme: &Theme, label: &str) -> Div {
-    div()
-        .text_sm()
-        .text_color(theme.text_muted)
-        .font_family(font::SANS)
-        .child(SharedString::from(label.to_uppercase()))
+pub fn section_title(theme: &Theme, label: &str) -> gpui::Div {
+    components::section_title(theme, Icon::Bolt, label)
 }
 
-/// Satu method dalam daftar, ter-highlight bila terpilih.
+/// Satu method dalam daftar: ikon code + nama + chevron,
+/// terpilih = secondary-container.
 pub fn method_row(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
     spec: &str,
     selected: bool,
-) -> Stateful<Div> {
+) -> Stateful<gpui::Div> {
+    let (bg, fg) = if selected {
+        (theme.secondary_container, theme.on_secondary_container)
+    } else {
+        (theme.surface_container_low, theme.on_surface)
+    };
+    let hover = mix(bg, fg, state_layer::HOVER);
     div()
         .id(id)
-        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(gpui::px(40.))
+        .px_3()
         .py_1()
-        .rounded(radius::SM)
-        .bg(if selected {
-            theme.surface
-        } else {
-            theme.mantle
-        })
-        .border_1()
-        .border_color(if selected {
-            theme.accent_dim
-        } else {
-            theme.border
-        })
-        .text_sm()
+        .rounded(radius::FULL)
+        .bg(bg)
         .font_family(font::MONO)
-        .text_color(theme.text)
+        .text_size(typography::BODY_MEDIUM.size)
+        .text_color(fg)
         .cursor_pointer()
-        .hover(|style| style.border_color(theme.divider))
-        .child(SharedString::from(spec.to_string()))
+        .hover(move |s| s.bg(hover))
+        .child(icon(
+            Icon::Code,
+            icon_size::MEDIUM,
+            if selected { fg } else { theme.primary },
+        ))
+        .child(div().flex_1().child(SharedString::from(spec.to_string())))
+        .child(icon(
+            Icon::ChevronRight,
+            icon_size::SMALL,
+            theme.on_surface_variant,
+        ))
 }
 
-/// Panel hasil panggilan (mono, mengisi ruang).
-pub fn result_panel(theme: &Theme, text: &str) -> Div {
-    components::panel(theme)
+/// Panel hasil panggilan: kartu outlined mono mengisi ruang.
+pub fn result_panel(theme: &Theme, text: &str) -> gpui::Div {
+    components::card(theme, CardVariant::Outlined)
         .flex_1()
         .font_family(font::MONO)
         .text_sm()
-        .text_color(theme.text)
+        .text_color(theme.on_surface)
         .child(SharedString::from(text.to_string()))
 }

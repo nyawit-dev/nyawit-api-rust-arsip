@@ -9,7 +9,9 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::icons::{icon, icon_size, Icon};
+use ::ui::theme::{radius, typography};
 use ::ui::Theme;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -62,6 +64,16 @@ enum SseBridge {
     Done(Result<usize, String>),
 }
 
+/// Seksi sidebar yang dipilih lewat navigation rail M3.
+#[derive(Clone, Copy, PartialEq)]
+enum SidebarSection {
+    All,
+    Collections,
+    Environments,
+    Cookies,
+    History,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum SettingField {
     ProxyUrl,
@@ -88,6 +100,7 @@ struct Shell {
     active_tab: usize,
     settings: Settings,
     settings_open: bool,
+    sidebar_section: SidebarSection,
     status_left: SharedString,
     status_right: SharedString,
     _subscriptions: Vec<Subscription>,
@@ -229,6 +242,7 @@ impl Shell {
             active_tab: 0,
             settings,
             settings_open: false,
+            sidebar_section: SidebarSection::All,
             status_left: "siap".into(),
             status_right: "local-first".into(),
             _subscriptions: vec![sub_collections, sub_envs, sub_history, sub_cookies],
@@ -1159,23 +1173,136 @@ impl Shell {
         .detach();
     }
 
-    fn render_sidebar(&self) -> gpui::Div {
+    /// Navigation rail M3 (kiri) + drawer (seksi terpilih).
+    /// Rail "Semua" menampilkan seluruh seksi seperti sebelumnya.
+    #[allow(clippy::too_many_lines)]
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        div()
-            .w(px(280.))
+        let section = self.sidebar_section;
+        let mut rail = div()
+            .w(px(80.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .py_4()
+            .bg(theme.surface_container_low)
+            .border_r_1()
+            .border_color(theme.outline_variant)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(48.))
+                    .rounded(radius::LG)
+                    .bg(theme.primary_container)
+                    .child(icon(
+                        Icon::Bolt,
+                        icon_size::LARGE,
+                        theme.on_primary_container,
+                    )),
+            );
+        for (id, icon_kind, label, candidate) in [
+            ("rail-all", Icon::Layers, "Semua", SidebarSection::All),
+            (
+                "rail-collections",
+                Icon::Folder,
+                "Koleksi",
+                SidebarSection::Collections,
+            ),
+            (
+                "rail-environments",
+                Icon::Globe,
+                "Env",
+                SidebarSection::Environments,
+            ),
+            (
+                "rail-cookies",
+                Icon::Cookie,
+                "Cookie",
+                SidebarSection::Cookies,
+            ),
+            (
+                "rail-history",
+                Icon::History,
+                "Riwayat",
+                SidebarSection::History,
+            ),
+        ] {
+            rail = rail.child(
+                components::navigation_rail_item(
+                    &theme,
+                    id,
+                    icon_kind,
+                    label,
+                    section == candidate,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.sidebar_section = candidate;
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        rail = rail.child(components::divider(&theme)).child(
+            components::navigation_rail_item(
+                &theme,
+                "rail-settings",
+                Icon::Settings,
+                "Settings",
+                self.settings_open,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.settings_open = !this.settings_open;
+                    cx.notify();
+                }),
+            ),
+        );
+        let mut drawer = div()
+            .w(px(300.))
             .h_full()
             .flex()
             .flex_col()
             .gap_4()
             .p_4()
-            .bg(theme.mantle)
+            .bg(theme.surface_container_low)
             .border_r_1()
-            .border_color(theme.border)
-            .child(div().text_lg().text_color(theme.accent).child("Nyawit API"))
-            .child(self.environments.clone())
-            .child(self.collections.clone())
-            .child(self.cookies.clone())
-            .child(self.history.clone())
+            .border_color(theme.outline_variant)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(Icon::Bolt, icon_size::LARGE, theme.primary))
+                    .child(
+                        div()
+                            .font_family(::ui::theme::font::SANS)
+                            .text_size(typography::TITLE_LARGE.size)
+                            .font_weight(typography::TITLE_LARGE.weight)
+                            .text_color(theme.on_surface)
+                            .child("Nyawit API"),
+                    ),
+            )
+            .child(components::divider(&theme));
+        if matches!(section, SidebarSection::All | SidebarSection::Environments) {
+            drawer = drawer.child(self.environments.clone());
+        }
+        if matches!(section, SidebarSection::All | SidebarSection::Collections) {
+            drawer = drawer.child(self.collections.clone());
+        }
+        if matches!(section, SidebarSection::All | SidebarSection::Cookies) {
+            drawer = drawer.child(self.cookies.clone());
+        }
+        if matches!(section, SidebarSection::All | SidebarSection::History) {
+            drawer = drawer.child(self.history.clone());
+        }
+        div().flex().h_full().child(rail).child(drawer)
     }
 
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -1203,14 +1330,21 @@ impl Shell {
                 ),
             );
             bar = bar.child(
-                components::ghost_button(&theme, "tab-close", "×").on_mouse_down(
+                components::icon_button(&theme, ("tab-close", index), Icon::Close).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.close_tab(index, cx)),
                 ),
             );
         }
         bar.child(
-            components::ghost_button(&theme, "tab-new", "+ Tab").on_mouse_down(
+            components::button(
+                &theme,
+                "tab-new",
+                ButtonVariant::Tonal,
+                Some(Icon::Plus),
+                "Tab",
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.add_tab(cx);
@@ -1220,7 +1354,14 @@ impl Shell {
             ),
         )
         .child(
-            components::ghost_button(&theme, "settings-toggle", "Settings").on_mouse_down(
+            components::button(
+                &theme,
+                "settings-toggle",
+                ButtonVariant::Outlined,
+                Some(Icon::Settings),
+                "Settings",
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.settings_open = !this.settings_open;
@@ -1239,16 +1380,13 @@ impl Shell {
         field: SettingField,
     ) -> gpui::Div {
         let theme = self.theme;
+        let mut spec = TextField::new(label, value, self.active_setting == Some(field));
+        spec.leading = Some(match field {
+            SettingField::ProxyUrl | SettingField::ProxyBypass => Icon::Globe,
+            SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
+        });
         div().child(
-            components::text_field(
-                &theme,
-                id,
-                label,
-                value,
-                self.active_setting == Some(field),
-                true,
-            )
-            .on_mouse_down(
+            components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active_setting = Some(field);
@@ -1270,27 +1408,39 @@ impl Shell {
                     .flex()
                     .gap_2()
                     .child(
-                        components::ghost_button(&theme, "timeout-minus", "Timeout -5s")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings.timeout_secs =
-                                        this.settings.timeout_secs.saturating_sub(5).max(1);
-                                    this.persist_settings();
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "timeout-minus",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Clock),
+                            "Timeout -5s",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.timeout_secs =
+                                    this.settings.timeout_secs.saturating_sub(5).max(1);
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
                     )
                     .child(
-                        components::ghost_button(&theme, "timeout-plus", "Timeout +5s")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.settings.timeout_secs += 5;
-                                    this.persist_settings();
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "timeout-plus",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Clock),
+                            "Timeout +5s",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.timeout_secs += 5;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -1342,9 +1492,11 @@ impl Shell {
                 ),
             )
             .child(
-                components::ghost_button(
+                components::button(
                     &theme,
                     "proxy-mode",
+                    ButtonVariant::Outlined,
+                    Some(Icon::Globe),
                     format!(
                         "Proxy: {} (klik ganti off/manual/system)",
                         self.settings.proxy_mode.label()
@@ -1388,14 +1540,20 @@ impl Shell {
                 SettingField::ClientCerts,
             ))
             .child(
-                components::primary_button(&theme, "settings-save", "Simpan settings")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.apply_settings_texts();
-                            cx.notify();
-                        }),
-                    ),
+                components::button(
+                    &theme,
+                    "settings-save",
+                    ButtonVariant::Filled,
+                    Some(Icon::Save),
+                    "Simpan settings",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.apply_settings_texts();
+                        cx.notify();
+                    }),
+                ),
             )
     }
 }
@@ -1427,13 +1585,13 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.bg)
+            .bg(theme.surface_dim)
             .text_color(theme.text)
             .child(
                 div()
                     .flex()
                     .flex_1()
-                    .child(self.render_sidebar())
+                    .child(self.render_sidebar(cx))
                     .child(main_column),
             )
             .child(ui::status_bar(

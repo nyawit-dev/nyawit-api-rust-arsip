@@ -1,73 +1,103 @@
-//! UI khas fitur editor: tab Headers/Body + opsi dropdown method.
+//! UI khas fitur editor: tab M3 berikon + chip method + indikator.
 
-use ::ui::theme::{font, radius};
+use ::ui::components;
+use ::ui::icons::{icon, icon_size, Icon};
+use ::ui::theme::{font, mix, radius, typography};
 use ::ui::Theme;
-use gpui::{div, prelude::*, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, SharedString, Stateful};
 
-/// Tab editor (Headers/Body).
+fn tab_icon(label: &str) -> Icon {
+    match label {
+        "Params" => Icon::Layers,
+        "Headers" => Icon::Terminal,
+        "Auth" => Icon::Key,
+        "Body" => Icon::Code,
+        _ => Icon::Globe,
+    }
+}
+
+/// Tab editor M3 (indikator primary + ikon per tab). Label bebas
+/// (field GraphQL) memakai ikon code sebagai chip tab.
 pub fn editor_tab(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
     label: &str,
     selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .px_3()
-        .py_2()
-        .rounded(radius::SM)
-        .bg(if selected { theme.surface } else { theme.bg })
-        .border_1()
-        .border_color(if selected { theme.accent_dim } else { theme.bg })
-        .text_color(if selected {
-            theme.text
-        } else {
-            theme.text_muted
-        })
-        .font_family(font::SANS)
-        .text_sm()
-        .cursor_pointer()
-        .child(SharedString::from(label.to_string()))
+) -> Stateful<gpui::Div> {
+    let known = matches!(
+        label,
+        "Params" | "Headers" | "Auth" | "Body" | "GraphQL Docs"
+    );
+    if known {
+        components::m3_tab(
+            theme,
+            id,
+            Some(tab_icon(label)),
+            label.to_string(),
+            selected,
+        )
+    } else {
+        components::filter_chip(theme, id, label.to_string(), selected)
+    }
 }
 
-/// Satu opsi di dropdown method, berwarna token method.
+/// Satu opsi dropdown method sebagai chip berwarna method,
+/// terpilih ditandai ikon check.
 pub fn method_option(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
     method: &str,
     selected: bool,
-) -> Stateful<Div> {
-    div()
+) -> Stateful<gpui::Div> {
+    let color = theme.method_color(method);
+    let bg = mix(
+        theme.surface_container_low,
+        color,
+        if selected { 0.28 } else { 0.12 },
+    );
+    let hover = mix(bg, color, ::ui::theme::state_layer::HOVER);
+    let mut row = div()
         .id(id)
         .flex()
         .items_center()
-        .px_2()
-        .py_1()
+        .gap_2()
+        .h(gpui::px(32.))
+        .px_3()
         .rounded(radius::SM)
-        .bg(if selected {
-            theme.surface
-        } else {
-            theme.mantle
-        })
+        .bg(bg)
         .border_1()
-        .border_color(theme.method_color(method))
-        .text_color(theme.method_color(method))
-        .font_family(font::MONO)
-        .text_sm()
-        .cursor_pointer()
-        .hover(|s| s.bg(theme.surface))
-        .child(SharedString::from(method.to_string()))
-}
-
-/// Indikator validasi JSON body.
-pub fn json_indicator(theme: &Theme, status: &Result<(), String>) -> Div {
-    let (text, color) = match status {
-        Ok(()) => ("JSON valid".to_string(), theme.success),
-        Err(message) => (format!("JSON tidak valid: {message}"), theme.danger),
-    };
-    div()
-        .text_sm()
+        .border_color(color)
         .text_color(color)
         .font_family(font::MONO)
-        .child(SharedString::from(text))
+        .text_size(typography::LABEL_LARGE.size)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover));
+    if selected {
+        row = row.child(icon(Icon::Check, icon_size::SMALL, color));
+    }
+    row.child(SharedString::from(method.to_string()))
+}
+
+/// Indikator validasi JSON body berikon check/close.
+pub fn json_indicator(theme: &Theme, status: &Result<(), String>) -> gpui::Div {
+    let (text, color, icon_kind) = match status {
+        Ok(()) => ("JSON valid".to_string(), theme.success, Icon::Check),
+        Err(message) => (
+            format!("JSON tidak valid: {message}"),
+            theme.error,
+            Icon::Close,
+        ),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(icon(icon_kind, icon_size::MEDIUM, color))
+        .child(
+            div()
+                .font_family(font::MONO)
+                .text_size(typography::BODY_SMALL.size)
+                .text_color(color)
+                .child(SharedString::from(text)),
+        )
 }

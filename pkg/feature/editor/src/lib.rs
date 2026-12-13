@@ -7,7 +7,8 @@
 //! validasi JSON, dan shortcut Ctrl+Enter/T/W/S. State tinggal
 //! di sini; shell menerima event.
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::auth::{auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url};
 use std::collections::BTreeSet;
@@ -505,7 +506,14 @@ impl EditorView {
         let theme = self.theme;
         let method = self.method;
         let mut picker = div().flex().flex_col().gap_1().child(
-            components::ghost_button(&theme, "method-button", method.to_string()).on_mouse_down(
+            components::button(
+                &theme,
+                "method-button",
+                ButtonVariant::Tonal,
+                Some(Icon::ChevronDown),
+                method.to_string(),
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.method_menu_open = !this.method_menu_open;
@@ -595,9 +603,11 @@ impl EditorView {
                 .flex_col()
                 .gap_2()
                 .child(
-                    components::ghost_button(
+                    components::button(
                         &theme,
                         "auth-kind",
+                        ButtonVariant::Outlined,
+                        Some(Icon::Key),
                         format!("Auth: {} (klik ganti)", self.auth_kind.label()),
                     )
                     .on_mouse_down(
@@ -627,9 +637,11 @@ impl EditorView {
                     .flex_col()
                     .gap_2()
                     .child(
-                        components::ghost_button(
+                        components::button(
                             &theme,
                             "body-kind",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Layers),
                             format!("Body: {} (klik ganti)", self.body_kind.label()),
                         )
                         .on_mouse_down(
@@ -671,22 +683,28 @@ impl EditorView {
                     .flex()
                     .gap_2()
                     .child(
-                        components::primary_button(&theme, "gql-introspect", "Introspection")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.gql_status = "mengambil introspection...".to_string();
-                                    cx.emit(EditorEvent::Introspect(Box::new(
-                                        this.build_request(),
-                                    )));
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "gql-introspect",
+                            ButtonVariant::Filled,
+                            Some(Icon::Search),
+                            "Introspection",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.gql_status = "mengambil introspection...".to_string();
+                                cx.emit(EditorEvent::Introspect(Box::new(this.build_request())));
+                                cx.notify();
+                            }),
+                        ),
                     )
                     .child(
-                        components::ghost_button(
+                        components::button(
                             &theme,
                             "gql-operation",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Refresh),
                             format!("Operasi: {} (klik ganti)", self.gql_operation.label()),
                         )
                         .on_mouse_down(
@@ -703,26 +721,32 @@ impl EditorView {
                         ),
                     )
                     .child(
-                        components::ghost_button(&theme, "gql-build", "Buat query dari pilihan")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(schema) = &this.gql_schema {
-                                        let selected: Vec<String> =
-                                            this.gql_selected.iter().cloned().collect();
-                                        this.body_text =
-                                            schema.build_query(this.gql_operation, &selected);
-                                        this.body_kind = BodyKind::GraphQl;
-                                        this.kind = RequestKind::GraphQl;
-                                        this.tab = RequestTab::Body;
-                                        this.active = Field::Body;
-                                        this.dirty = true;
-                                        cx.emit(EditorEvent::KindChanged(this.kind));
-                                        cx.emit(EditorEvent::Changed);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "gql-build",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Code),
+                            "Buat query dari pilihan",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(schema) = &this.gql_schema {
+                                    let selected: Vec<String> =
+                                        this.gql_selected.iter().cloned().collect();
+                                    this.body_text =
+                                        schema.build_query(this.gql_operation, &selected);
+                                    this.body_kind = BodyKind::GraphQl;
+                                    this.kind = RequestKind::GraphQl;
+                                    this.tab = RequestTab::Body;
+                                    this.active = Field::Body;
+                                    this.dirty = true;
+                                    cx.emit(EditorEvent::KindChanged(this.kind));
+                                    cx.emit(EditorEvent::Changed);
+                                }
+                                cx.notify();
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -851,16 +875,23 @@ impl EditorView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
+        let mut spec = TextField::new(label, value, self.active == field);
+        spec.leading = Some(match id {
+            "auth-field" => Icon::Key,
+            "headers-field" => Icon::Terminal,
+            "gql-search" => Icon::Search,
+            "body-field" => Icon::Code,
+            _ => Icon::Layers,
+        });
         div().child(
-            components::text_field(&theme, id, label, value, self.active == field, true)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.active = field;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }),
-                ),
+            components::outlined_text_field(&theme, id, &spec).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.active = field;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
         )
     }
 }
@@ -874,10 +905,10 @@ impl Render for EditorView {
         let active = self.active;
         let kind = self.kind;
         let method_picker = self.render_method_picker(cx);
-        let send_label = match kind {
-            RequestKind::Http | RequestKind::GraphQl => "Kirim",
-            RequestKind::WebSocket => "Hubungkan",
-            RequestKind::Grpc => "Panggil",
+        let (send_label, send_icon) = match kind {
+            RequestKind::Http | RequestKind::GraphQl => ("Kirim", Icon::Send),
+            RequestKind::WebSocket => ("Hubungkan", Icon::Plug),
+            RequestKind::Grpc => ("Panggil", Icon::Bolt),
         };
 
         div()
@@ -892,9 +923,11 @@ impl Render for EditorView {
                     .gap_2()
                     .items_start()
                     .child(
-                        components::ghost_button(
+                        components::button(
                             &theme,
                             "request-kind",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Globe),
                             format!("Jenis: {} (klik ganti)", kind.label()),
                         )
                         .on_mouse_down(
@@ -916,13 +949,21 @@ impl Render for EditorView {
                     )
                     .child(method_picker)
                     .child(div().flex_1().child(
-                        components::text_field(
+                        components::outlined_text_field(
                             &theme,
                             "url-field",
-                            "URL (Ctrl+Enter kirim, Ctrl+S simpan, Ctrl+T tab baru, Ctrl+W tutup)",
-                            &url,
-                            active == Field::Url,
-                            true,
+                            &{
+                                let mut spec = TextField::new(
+                                    "URL",
+                                    &url,
+                                    active == Field::Url,
+                                );
+                                spec.leading = Some(Icon::Globe);
+                                spec.supporting = Some(
+                                    "Ctrl+Enter kirim, Ctrl+S simpan, Ctrl+T tab baru, Ctrl+W tutup",
+                                );
+                                spec
+                            },
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -934,7 +975,7 @@ impl Render for EditorView {
                         ),
                     ))
                     .child(
-                        components::primary_button(&theme, "send-button", send_label).on_mouse_down(
+                        components::extended_fab(&theme, "send-button", send_icon, send_label).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 cx.emit(EditorEvent::Send(Box::new(this.build_request())));

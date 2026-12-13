@@ -1,62 +1,77 @@
-//! UI khas fitur history: baris riwayat + judul seksi.
+//! UI khas fitur history: baris riwayat berikon clock + chip method.
 
-use ::ui::theme::{font, radius};
+use ::ui::components;
+use ::ui::icons::{icon, icon_size, Icon};
+use ::ui::theme::{font, mix, radius, state_layer, typography};
 use ::ui::Theme;
-use gpui::{div, prelude::*, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, SharedString, Stateful};
 
-pub fn section_title(theme: &Theme, label: &str) -> Div {
-    div()
-        .text_sm()
-        .text_color(theme.text_muted)
-        .font_family(font::SANS)
-        .child(SharedString::from(label.to_uppercase()))
+pub fn section_title(theme: &Theme, label: &str) -> gpui::Div {
+    components::section_title(theme, Icon::History, label)
 }
 
-/// Baris riwayat: badge method, URL ringkas, status berwarna.
+/// Baris riwayat: ikon clock, chip method, URL ringkas, badge status.
 pub fn history_row(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
     method: &str,
     label: String,
     status: u16,
-) -> Stateful<Div> {
+) -> Stateful<gpui::Div> {
     let status_color = if (200..300).contains(&status) {
         theme.success
     } else if status >= 400 {
-        theme.danger
+        theme.error
     } else {
         theme.warning
     };
+    let method_color = theme.method_color(method);
+    let bg = theme.surface_container_low;
+    let hover = mix(bg, theme.on_surface, state_layer::HOVER);
     div()
         .id(id)
         .flex()
         .items_center()
         .gap_2()
-        .px_2()
+        .min_h(gpui::px(40.))
+        .px_3()
         .py_1()
-        .rounded(radius::SM)
-        .bg(theme.mantle)
+        .rounded(radius::FULL)
+        .bg(bg)
         .cursor_pointer()
-        .hover(|s| s.bg(theme.surface))
+        .hover(move |s| s.bg(hover))
+        .child(icon(
+            Icon::Clock,
+            icon_size::MEDIUM,
+            theme.on_surface_variant,
+        ))
         .child(
             div()
-                .text_sm()
+                .px_2()
+                .py_1()
+                .rounded(radius::SM)
+                .bg(mix(bg, method_color, 0.18))
                 .font_family(font::MONO)
-                .text_color(theme.method_color(method))
+                .text_size(typography::LABEL_MEDIUM.size)
+                .text_color(method_color)
                 .child(SharedString::from(method.to_string())),
         )
         .child(
             div()
                 .flex_1()
-                .text_sm()
                 .font_family(font::SANS)
-                .text_color(theme.text)
+                .text_size(typography::BODY_MEDIUM.size)
+                .text_color(theme.on_surface)
                 .child(SharedString::from(label)),
         )
         .child(
             div()
-                .text_sm()
+                .px_2()
+                .py_1()
+                .rounded(radius::FULL)
+                .bg(mix(bg, status_color, 0.18))
                 .font_family(font::MONO)
+                .text_size(typography::LABEL_MEDIUM.size)
                 .text_color(status_color)
                 .child(SharedString::from(status.to_string())),
         )

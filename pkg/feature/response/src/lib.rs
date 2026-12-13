@@ -4,7 +4,8 @@
 
 use std::fmt::Write as _;
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::highlight::{highlight_json, TokenKind};
 use domain::models::ApiResponse;
@@ -135,6 +136,7 @@ impl ResponseView {
 }
 
 impl Render for ResponseView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let pretty = self.pretty;
@@ -149,9 +151,15 @@ impl Render for ResponseView {
                         .flex()
                         .gap_2()
                         .child(
-                            components::ghost_button(
+                            components::button(
                                 &theme,
                                 "sse-toggle",
+                                ButtonVariant::Tonal,
+                                Some(if self.streaming {
+                                    Icon::Stop
+                                } else {
+                                    Icon::Play
+                                }),
                                 if self.streaming {
                                     "SSE: Berhenti"
                                 } else {
@@ -170,21 +178,28 @@ impl Render for ResponseView {
                             ),
                         )
                         .child(
-                            components::ghost_button(&theme, "sse-clear", "Bersihkan log")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.stream_log.clear();
-                                        cx.notify();
-                                    }),
-                                ),
+                            components::button(
+                                &theme,
+                                "sse-clear",
+                                ButtonVariant::Text,
+                                Some(Icon::Trash),
+                                "Bersihkan log",
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.stream_log.clear();
+                                    cx.notify();
+                                }),
+                            ),
                         ),
                 )
                 .child(
-                    components::ghost_button(
+                    components::filter_chip(
                         &theme,
                         "pretty-toggle",
                         if pretty { "Pretty" } else { "Raw" },
+                        pretty,
                     )
                     .on_mouse_down(
                         MouseButton::Left,

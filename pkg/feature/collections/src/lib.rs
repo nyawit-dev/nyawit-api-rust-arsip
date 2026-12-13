@@ -3,8 +3,8 @@
 //! Fitur adalah entity GPUI sendiri; komunikasi ke shell lewat
 //! event `CollectionsEvent::Selected`, bukan callback acak.
 
-use ::ui::components;
-use ::ui::theme::font;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::auth::{auth_from_lines, auth_to_lines};
 use domain::models::{ApiRequest, Auth, Collection};
@@ -109,13 +109,6 @@ impl Render for CollectionsView {
             .gap_2()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(
-                div()
-                    .text_lg()
-                    .text_color(theme.accent)
-                    .font_family(font::SANS)
-                    .child("Nyawit API"),
-            )
             .child(ui::section_title(&theme, "Collections"));
         if self.collections.is_empty() {
             sidebar = sidebar.child(
@@ -139,9 +132,11 @@ impl Render for CollectionsView {
                         false,
                     )))
                     .child(
-                        components::ghost_button(
+                        components::button(
                             &theme,
                             "collection-auth",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Key),
                             format!("auth: {}", collection.auth.label()),
                         )
                         .on_mouse_down(
@@ -166,16 +161,24 @@ impl Render for CollectionsView {
             if self.editing_auth == Some(ci) {
                 let collection_name = collection.name.clone();
                 sidebar = sidebar
-                    .child(components::text_field(
+                    .child(components::outlined_text_field(
                         &theme,
                         "collection-auth-field",
-                        "Auth collection: baris type=none|bearer|basic|api_key|digest|oauth1|oauth2|aws_sig_v4|wsse|edgegrid|ntlm lalu field kunci=nilai",
-                        &self.auth_text.clone(),
-                        true,
-                        true,
+                        &{
+                            let mut spec = TextField::new(
+                                "Auth collection",
+                                &self.auth_text,
+                                true,
+                            );
+                            spec.leading = Some(Icon::Key);
+                            spec.supporting = Some(
+                                "Baris type=none|bearer|basic|api_key|digest|oauth1|oauth2|aws_sig_v4|wsse|edgegrid|ntlm lalu field kunci=nilai",
+                            );
+                            spec
+                        },
                     ))
                     .child(
-                        components::ghost_button(&theme, "collection-auth-save", "Simpan auth")
+                        components::button(&theme, "collection-auth-save", ButtonVariant::Filled, Some(Icon::Save), "Simpan auth")
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
@@ -233,16 +236,22 @@ impl Render for CollectionsView {
             }
         }
         sidebar = sidebar
-            .child(components::text_field(
-                &theme,
-                "import-path",
-                "Import Postman: path file .json lalu Enter",
-                &self.import_path.clone(),
-                self.import_active,
-                true,
-            ))
+            .child(components::filled_text_field(&theme, "import-path", &{
+                let mut spec =
+                    TextField::new("Import Postman", &self.import_path, self.import_active);
+                spec.leading = Some(Icon::Import);
+                spec.supporting = Some("Path file .json lalu Enter");
+                spec
+            }))
             .child(
-                components::ghost_button(&theme, "import-button", "Import").on_mouse_down(
+                components::button(
+                    &theme,
+                    "import-button",
+                    ButtonVariant::Filled,
+                    Some(Icon::Import),
+                    "Import",
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         if this.import_path.trim().is_empty() {

@@ -9,8 +9,10 @@ penting ditulis dalam Bahasa Indonesia.
 
 ![Editor POST dengan body JSON](docs/screenshots/editor-post.png)
 
-*Pratinjau tampilan (mockup dari token desain; tangkapan layar asli
-menyusul dari desktop).*
+*Pratinjau tampilan Material 3 obsidian/cyan (mockup PIL dari
+token desain pkg/ui — rail, drawer, chip, FAB, tab indikator;
+bukan tangkapan layar asli, jendela GPUI asli perlu desktop).
+Katalog komponen + ikon: [docs/COMPONENTS.md](docs/COMPONENTS.md).*
 
 ## Struktur modul
 
@@ -20,7 +22,7 @@ nyawit-api-rust/
 ├── core/                 Infrastruktur: mesin HTTP, storage lokal, logging
 ├── domain/               Domain murni: model, assertion, use case, port
 └── pkg/
-    ├── ui/               Token tema + primitif generik bersama
+    ├── ui/               Token M3 + ikon vektor + komponen generik
     ├── cli/              CLI terminal (send/run/history)
     └── feature/
         ├── collections/  Fitur sidebar collection + auth collection
@@ -35,7 +37,7 @@ nyawit-api-rust/
 |---|---|---|
 | `domain/` | Model Request/Response/Collection/Environment, substitusi `{{variabel}}`, assertion, use case, port (trait HTTP & repository), model WebSocket/SSE, skema GraphQL, parser .proto. Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai kontrak, serde, unit test |
 | `core/` (paket `nyawit-core`) | Implementasi port domain: mesin HTTP reqwest + tokio, WebSocket tokio-tungstenite, SSE streaming, GraphQL introspection, gRPC dinamis tonic+protox+prost-reflect, penyimpanan JSON lokal, logging tracing | async/await, `Result` + `?`, implementasi trait crate lain |
-| `pkg/ui/` | Token tema obsidian/cyan dari DESIGN.md (warna, tipografi, spacing, radius) + primitif generik: tombol, text field, panel | memisahkan desain bersama dari fitur |
+| `pkg/ui/` | Desain Material 3 obsidian/cyan: role warna, tipografi, state layer, ikon vektor SVG (33), komponen generik berikon (tombol, chip, kartu, field, tab, rail/drawer, switch) — katalog di docs/COMPONENTS.md | memisahkan desain bersama dari fitur |
 | `pkg/feature/collections/` | Sidebar pohon collection, badge method, item tree — UI-nya sendiri di `src/ui.rs` | entity GPUI, `EventEmitter` |
 | `pkg/feature/editor/` | Editor jenis request (HTTP/GraphQL/WebSocket/gRPC), method/URL/headers/auth/body, GraphQL docs explorer + visual builder — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
 | `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` |
@@ -49,8 +51,8 @@ nyawit-api-rust/
 **UI tinggal di feature; `pkg/ui` hanya yang dipakai bersama.**
 Setiap feature memiliki `src/ui.rs` sendiri untuk komponen khasnya
 (item tree collection, dropdown method, tab editor, viewer response).
-`pkg/ui` hanya berisi token tema dan primitif yang benar-benar generik
-(tombol, text field, panel). Komponen baru masuk `pkg/ui` hanya kalau
+`pkg/ui` hanya berisi token M3, ikon, dan primitif yang benar-benar
+generik (tombol berikon, chip, kartu, text field, tab, switch). Komponen baru masuk `pkg/ui` hanya kalau
 dipakai semua fitur; kalau hanya satu fitur, tinggal di fitur itu.
 
 Arah dependensi satu arah:

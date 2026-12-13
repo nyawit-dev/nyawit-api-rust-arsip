@@ -2,7 +2,8 @@
 //! hapus per cookie, bersihkan semua. Shell yang menyentuh storage
 //! lewat event; cookie dari response disimpan core otomatis.
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::cookies::{Cookie, CookieJar};
 use gpui::{
@@ -100,15 +101,21 @@ impl Render for CookiesView {
                     .items_center()
                     .child(ui::section_title(&theme, "Cookies"))
                     .child(
-                        components::ghost_button(&theme, "cookies-clear", "Bersihkan")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.jar.clear(None);
-                                    this.emit_changed(cx);
-                                    cx.notify();
-                                }),
-                            ),
+                        components::button(
+                            &theme,
+                            "cookies-clear",
+                            ButtonVariant::Text,
+                            Some(Icon::Trash),
+                            "Bersihkan",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.jar.clear(None);
+                                this.emit_changed(cx);
+                                cx.notify();
+                            }),
+                        ),
                     ),
             );
         if self.jar.cookies.is_empty() {
@@ -139,28 +146,27 @@ impl Render for CookiesView {
                     .items_center()
                     .child(div().flex_1().child(ui::cookie_row(&theme, label, &flags)))
                     .child(
-                        components::ghost_button(&theme, "cookie-delete", "×").on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                if index < this.jar.cookies.len() {
-                                    this.jar.cookies.remove(index);
-                                    this.emit_changed(cx);
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                        components::icon_button(&theme, ("cookie-delete", index), Icon::Trash)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    if index < this.jar.cookies.len() {
+                                        this.jar.cookies.remove(index);
+                                        this.emit_changed(cx);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             );
         }
         column.child(
-            components::text_field(
-                &theme,
-                "cookie-add",
-                "Tambah: domain nama=nilai [/path] lalu Enter",
-                &self.add_text.clone(),
-                self.add_active,
-                true,
-            )
+            components::filled_text_field(&theme, "cookie-add", &{
+                let mut spec = TextField::new("Tambah cookie", &self.add_text, self.add_active);
+                spec.leading = Some(Icon::Cookie);
+                spec.supporting = Some("domain nama=nilai [/path] lalu Enter");
+                spec
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {

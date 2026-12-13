@@ -5,7 +5,8 @@
 //! Transport + kompilasi proto tinggal di core; fitur ini hanya
 //! state + event. Auth dari tab Auth editor.
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::models::{ApiRequest, Auth, GrpcConfig, Header, RequestBody};
 use gpui::{
@@ -201,16 +202,23 @@ impl GrpcView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
+        let mut spec = TextField::new(label, value, self.active == field);
+        spec.leading = Some(match id {
+            "grpc-url" => Icon::Globe,
+            "grpc-proto" => Icon::FolderOpen,
+            "grpc-method" => Icon::Code,
+            "grpc-metadata" => Icon::Key,
+            _ => Icon::Terminal,
+        });
         div().child(
-            components::text_field(&theme, id, label, value, self.active == field, true)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.active = field;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }),
-                ),
+            components::outlined_text_field(&theme, id, &spec).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.active = field;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
         )
     }
 }
@@ -244,7 +252,7 @@ impl GrpcView {
             .flex()
             .gap_2()
             .child(
-                components::primary_button(&theme, "grpc-call", "Panggil").on_mouse_down(
+                components::extended_fab(&theme, "grpc-call", Icon::Bolt, "Panggil").on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         cx.emit(GrpcEvent::Call(Box::new(this.config())));
@@ -252,7 +260,14 @@ impl GrpcView {
                 ),
             )
             .child(
-                components::ghost_button(&theme, "grpc-list", "Daftar method").on_mouse_down(
+                components::button(
+                    &theme,
+                    "grpc-list",
+                    ButtonVariant::Tonal,
+                    Some(Icon::Layers),
+                    "Daftar method",
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         cx.emit(GrpcEvent::ListMethods(Box::new(this.config())));
@@ -314,7 +329,7 @@ impl Render for GrpcView {
                         Field::ProtoPath,
                     )))
                     .child(
-                        components::ghost_button(
+                        components::filter_chip(
                             &theme,
                             "grpc-reflection",
                             if self.use_reflection {
@@ -322,6 +337,7 @@ impl Render for GrpcView {
                             } else {
                                 "Sumber skema: file .proto"
                             },
+                            self.use_reflection,
                         )
                         .on_mouse_down(
                             MouseButton::Left,

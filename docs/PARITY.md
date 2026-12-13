@@ -55,7 +55,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | CLI import + docs generate | ✅ | 🟡 import Postman | 🟡 |
 | Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | ❌ | ❌ |
 | AI assistant beta (chat, inline, generate script) | ✅ | ❌ | ❌ |
-| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar, 1 tema | 🟡 |
+| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar, 1 tema Material 3 obsidian/cyan (v0.5.0) | 🟡 |
 | Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ❌ | ❌ |
 | Shortcut lengkap kustom | ✅ | 🟡 4 shortcut | 🟡 |
 | Multi-tab, history, environments UI, import Postman | ✅ | ✅ | ✅ |
@@ -137,3 +137,17 @@ dengan alasan, bukan diam-diam dilewati.
   server gRPC tonic lokal (unary + 3 streaming + reflection +
   metadata auth) di core; smoke CLI lokal untuk ws/sse/
   graphql/grpc/soap.
+
+## Catatan batch UI (v0.5.0)
+
+- Material 3 diterapkan di pkg/ui + app + semua feature atas
+  masukan pengguna (tombol berikon, komponen M3, identitas
+  obsidian/cyan dipertahankan): role warna M3, state layer
+  hover/focus/pressed (ripple-like; GPUI tanpa ripple), tipografi
+  M3, ikon vektor SVG 33, tombol filled/tonal/elevated/outlined/
+  text, icon button, extended FAB Kirim, chip, kartu, text field
+  outlined/filled, tab indikator, navigation rail (memfilter
+  drawer) + drawer, switch, checkbox, divider, badge, snackbar,
+  dialog. Katalog: docs/COMPONENTS.md. Screenshot adalah mockup
+  PIL dari token, bukan tangkapan asli. Ini bukan item paritas
+  fungsi; tema lain (22 tema asli) tetap batch 6.

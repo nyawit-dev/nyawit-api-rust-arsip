@@ -1,7 +1,12 @@
-//! Token desain dari DESIGN.md nyawit-api:
-//! obsidian slate, charcoal surface, electric cyan, method colors.
+//! Token desain Material 3 dengan identitas Nyawit dipertahankan:
+//! obsidian slate sebagai surface gelap, electric cyan sebagai
+//! primary. Nama role mengikuti M3 (primary/on-primary/container,
+//! surface-container bertingkat, outline, error) supaya komponen
+//! tidak lagi memakai warna mentah. Field lama (`bg`, `mantle`,
+//! `accent`, ...) dipertahankan sebagai alias agar fitur lama tetap
+//! terbaca, tetapi komponen baru wajib memakai role M3.
 
-use gpui::{px, rgb, Pixels, Rgba};
+use gpui::{px, rgb, FontWeight, Pixels, Rgba};
 
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -17,6 +22,38 @@ pub struct Theme {
     pub success: Rgba,
     pub warning: Rgba,
     pub danger: Rgba,
+    pub primary: Rgba,
+    pub on_primary: Rgba,
+    pub primary_container: Rgba,
+    pub on_primary_container: Rgba,
+    pub secondary: Rgba,
+    pub on_secondary: Rgba,
+    pub secondary_container: Rgba,
+    pub on_secondary_container: Rgba,
+    pub tertiary: Rgba,
+    pub on_tertiary: Rgba,
+    pub tertiary_container: Rgba,
+    pub on_tertiary_container: Rgba,
+    pub surface_dim: Rgba,
+    pub surface_bright: Rgba,
+    pub surface_container_lowest: Rgba,
+    pub surface_container_low: Rgba,
+    pub surface_container: Rgba,
+    pub surface_container_high: Rgba,
+    pub surface_container_highest: Rgba,
+    pub surface_variant: Rgba,
+    pub on_surface: Rgba,
+    pub on_surface_variant: Rgba,
+    pub outline: Rgba,
+    pub outline_variant: Rgba,
+    pub error: Rgba,
+    pub on_error: Rgba,
+    pub error_container: Rgba,
+    pub on_error_container: Rgba,
+    pub inverse_surface: Rgba,
+    pub inverse_on_surface: Rgba,
+    pub inverse_primary: Rgba,
+    pub scrim: Rgba,
 }
 
 impl Theme {
@@ -34,6 +71,38 @@ impl Theme {
             success: rgb(0x10_b9_81),
             warning: rgb(0xf5_9e_0b),
             danger: rgb(0xf4_3f_5e),
+            primary: rgb(0x00_f0_ff),
+            on_primary: rgb(0x00_2b_33),
+            primary_container: rgb(0x00_4d_5c),
+            on_primary_container: rgb(0xa5_f3_fc),
+            secondary: rgb(0x67_e8_f9),
+            on_secondary: rgb(0x08_33_44),
+            secondary_container: rgb(0x15_4e_5e),
+            on_secondary_container: rgb(0xc4_f1_f9),
+            tertiary: rgb(0xc4_b5_fd),
+            on_tertiary: rgb(0x2e_10_65),
+            tertiary_container: rgb(0x4c_1d_95),
+            on_tertiary_container: rgb(0xede_9fe),
+            surface_dim: rgb(0x0d_11_17),
+            surface_bright: rgb(0x2d_33_3b),
+            surface_container_lowest: rgb(0x09_0c_10),
+            surface_container_low: rgb(0x16_1b_22),
+            surface_container: rgb(0x1c_21_28),
+            surface_container_high: rgb(0x21_26_2d),
+            surface_container_highest: rgb(0x2d_33_3b),
+            surface_variant: rgb(0x30_36_3d),
+            on_surface: rgb(0xe6_ed_f3),
+            on_surface_variant: rgb(0xb3_bc_c7),
+            outline: rgb(0x8b_94_9e),
+            outline_variant: rgb(0x30_36_3d),
+            error: rgb(0xfb_71_85),
+            on_error: rgb(0x4c_05_19),
+            error_container: rgb(0x88_11_37),
+            on_error_container: rgb(0xff_e4_e6),
+            inverse_surface: rgb(0xe6_ed_f3),
+            inverse_on_surface: rgb(0x1c_21_28),
+            inverse_primary: rgb(0x0e_74_90),
+            scrim: rgb(0x00_00_00),
         }
     }
 
@@ -48,12 +117,38 @@ impl Theme {
             _ => self.text_muted,
         }
     }
+
+    /// State layer M3: warna konten dicampur ke permukaan dengan
+    /// opasitas hover/pressed/focus. GPUI tidak punya ripple, jadi
+    /// pressed memakai campuran lebih kuat sebagai umpan balik.
+    pub fn state_layer(&self, base: Rgba, content: Rgba, opacity: f32) -> Rgba {
+        mix(base, content, opacity)
+    }
 }
 
 impl Default for Theme {
     fn default() -> Self {
         Self::obsidian()
     }
+}
+
+/// Campur dua warna sRGB: `t=0` menghasilkan `a`, `t=1` menghasilkan `b`.
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// Opasitas state layer Material 3.
+pub mod state_layer {
+    pub const HOVER: f32 = 0.08;
+    pub const FOCUS: f32 = 0.12;
+    pub const PRESSED: f32 = 0.12;
+    pub const DRAGGED: f32 = 0.16;
 }
 
 /// Spacing rhythm 4px.
@@ -66,14 +161,89 @@ pub mod space {
     pub const XL: Pixels = px(24.);
 }
 
-/// Radius tajam 3-6px, bukan pill (DESIGN.md).
+/// Skala bentuk Material 3 (extra-small s/d extra-large + full).
 pub mod radius {
     use super::{px, Pixels};
-    pub const SM: Pixels = px(3.);
-    pub const MD: Pixels = px(6.);
+    pub const XS: Pixels = px(4.);
+    pub const SM: Pixels = px(8.);
+    pub const MD: Pixels = px(12.);
+    pub const LG: Pixels = px(16.);
+    pub const XL: Pixels = px(28.);
+    pub const FULL: Pixels = px(999.);
 }
 
 pub mod font {
     pub const SANS: &str = "Inter";
     pub const MONO: &str = "JetBrains Mono";
+}
+
+/// Satu gaya tipografi M3: ukuran, tinggi baris, bobot.
+#[derive(Clone, Copy)]
+pub struct TypeStyle {
+    pub size: Pixels,
+    pub line_height: Pixels,
+    pub weight: FontWeight,
+}
+
+const fn style(size: f32, line_height: f32, weight: FontWeight) -> TypeStyle {
+    TypeStyle {
+        size: px(size),
+        line_height: px(line_height),
+        weight,
+    }
+}
+
+/// Skala tipografi Material 3 (display/headline/title/body/label).
+pub mod typography {
+    use super::{style, FontWeight, TypeStyle};
+
+    pub const DISPLAY_LARGE: TypeStyle = style(57., 64., FontWeight::NORMAL);
+    pub const DISPLAY_MEDIUM: TypeStyle = style(45., 52., FontWeight::NORMAL);
+    pub const DISPLAY_SMALL: TypeStyle = style(36., 44., FontWeight::NORMAL);
+    pub const HEADLINE_LARGE: TypeStyle = style(32., 40., FontWeight::NORMAL);
+    pub const HEADLINE_MEDIUM: TypeStyle = style(28., 36., FontWeight::NORMAL);
+    pub const HEADLINE_SMALL: TypeStyle = style(24., 32., FontWeight::NORMAL);
+    pub const TITLE_LARGE: TypeStyle = style(22., 28., FontWeight::NORMAL);
+    pub const TITLE_MEDIUM: TypeStyle = style(16., 24., FontWeight::MEDIUM);
+    pub const TITLE_SMALL: TypeStyle = style(14., 20., FontWeight::MEDIUM);
+    pub const BODY_LARGE: TypeStyle = style(16., 24., FontWeight::NORMAL);
+    pub const BODY_MEDIUM: TypeStyle = style(14., 20., FontWeight::NORMAL);
+    pub const BODY_SMALL: TypeStyle = style(12., 16., FontWeight::NORMAL);
+    pub const LABEL_LARGE: TypeStyle = style(14., 20., FontWeight::MEDIUM);
+    pub const LABEL_MEDIUM: TypeStyle = style(12., 16., FontWeight::MEDIUM);
+    pub const LABEL_SMALL: TypeStyle = style(11., 16., FontWeight::MEDIUM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mix, typography, Theme};
+
+    #[test]
+    fn mix_endpoints_and_midpoint() {
+        let theme = Theme::obsidian();
+        assert_eq!(mix(theme.bg, theme.primary, 0.0), theme.bg);
+        assert_eq!(mix(theme.bg, theme.primary, 1.0), theme.primary);
+        let mid = mix(theme.bg, theme.primary, 0.5);
+        assert!(mid.g > theme.bg.g && mid.g < theme.primary.g);
+        assert_eq!(mix(theme.bg, theme.primary, 2.0), theme.primary);
+    }
+
+    #[test]
+    fn m3_roles_keep_obsidian_cyan_identity() {
+        let theme = Theme::obsidian();
+        assert_eq!(theme.primary, theme.accent);
+        assert_eq!(theme.surface_dim, theme.bg);
+        assert_ne!(theme.on_primary, theme.primary);
+        assert_ne!(theme.surface_container_low, theme.surface_container_high);
+        assert_ne!(theme.outline, theme.outline_variant);
+        assert_ne!(theme.error, theme.on_error);
+    }
+
+    #[test]
+    fn typography_scale_is_ordered() {
+        assert!(typography::DISPLAY_LARGE.size > typography::HEADLINE_LARGE.size);
+        assert!(typography::HEADLINE_LARGE.size > typography::TITLE_LARGE.size);
+        assert!(typography::TITLE_LARGE.size > typography::BODY_LARGE.size);
+        assert!(typography::BODY_LARGE.size > typography::LABEL_SMALL.size);
+    }
 }

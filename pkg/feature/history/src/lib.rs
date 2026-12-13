@@ -1,7 +1,8 @@
 //! feature-history: daftar riwayat request, klik untuk memuat ulang,
 //! tombol bersihkan. Shell yang menyentuh storage lewat event.
 
-use ::ui::components;
+use ::ui::components::{self, ButtonVariant};
+use ::ui::Icon;
 use ::ui::Theme;
 use domain::models::{ApiRequest, HistoryEntry};
 use gpui::{div, prelude::*, Context, EventEmitter, MouseButton, Window};
@@ -41,7 +42,14 @@ impl Render for HistoryView {
                 .items_center()
                 .child(ui::section_title(&theme, "History"))
                 .child(
-                    components::ghost_button(&theme, "history-clear", "Bersihkan").on_mouse_down(
+                    components::button(
+                        &theme,
+                        "history-clear",
+                        ButtonVariant::Text,
+                        Some(Icon::Trash),
+                        "Bersihkan",
+                    )
+                    .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Clear)),
                     ),

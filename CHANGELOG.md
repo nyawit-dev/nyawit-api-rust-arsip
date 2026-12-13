@@ -2,6 +2,32 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.5.0] - 2026-12-14
+
+### Changed
+- UI Material 3 di atas identitas obsidian + electric cyan
+  (masukan pengguna: tombol wajib berikon, komponen mirip M3):
+  role warna M3 lengkap (primary/on-primary/container, secondary,
+  tertiary, surface-container bertingkat, outline, error,
+  inverse), state layer hover/focus/pressed, skala tipografi
+  display/headline/title/body/label, radius bentuk M3.
+- Sistem ikon vektor SVG inline di pkg/ui (33 ikon: send, plus,
+  close, trash, folder, history, settings, save, import/export,
+  play/stop, check, chevron, search, copy, download, refresh,
+  plug, bolt, key, cookie, globe, code, clock, star, bookmark,
+  edit, layers, terminal, palette) dirender GPUI sebagai alpha
+  mask berwarna text_color, tanpa aset eksternal.
+- Komponen M3 pkg/ui: tombol filled/tonal/elevated/outlined/text
+  berikon, icon button, extended FAB Kirim, filter/assist chip,
+  kartu elevated/filled/outlined, text field outlined/filled
+  (label + supporting text + ikon leading), tab indikator,
+  navigation rail + drawer, switch, checkbox, divider, badge,
+  snackbar, dialog. Diterapkan di app + semua feature
+  (collections, editor, response, history, environments,
+  cookies, websocket, grpc); rail memfilter seksi drawer.
+- Katalog docs/COMPONENTS.md; screenshot mockup diperbarui
+  mengikuti M3 (mockup PIL dari token, bukan tangkapan asli).
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
