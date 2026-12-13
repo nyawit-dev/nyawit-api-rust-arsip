@@ -151,3 +151,19 @@ dengan alasan, bukan diam-diam dilewati.
   dialog. Katalog: docs/COMPONENTS.md. Screenshot adalah mockup
   PIL dari token, bukan tangkapan asli. Ini bukan item paritas
   fungsi; tema lain (22 tema asli) tetap batch 6.
+
+## Catatan batch arsitektur (v0.6.0)
+
+- Bukan item paritas fungsi: refactor struktur ke pola eksplisit
+  pengguna (DI/interface/usecase/contract/service/repository)
+  tanpa mengubah perilaku. `domain` kini `model/` + `contract/`
+  (trait transport & repository, termasuk contract baru
+  `WebSocketTransport`/`GrpcTransport`/`SseTransport`) +
+  `service/` (`AuthService`/`VariableService`/`AssertionService`)
+  + `usecase/` (struct + `execute()`); `core` kini
+  `repository/` (`Json*Repository`) + `transport/`
+  (`ReqwestHttpTransport`/`TungsteniteWebSocketTransport`/
+  `TonicGrpcTransport`/`ReqwestSseTransport`) + `service/`;
+  composition root `AppContainer` di `app/src/di.rs` dan
+  `pkg/cli/src/di.rs`. Alias jalur lama dipertahankan.
+  Berikutnya tetap batch 3 scripting bru.* + assertions UI.

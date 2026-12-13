@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use domain::auth::apply_auth;
+use domain::contract::GrpcTransport;
 use domain::models::{ApiRequest, Auth, Header, Method};
 use futures_util::TryStreamExt;
 use prost::Message as _;
@@ -748,6 +749,38 @@ async fn reflection_schema_version(
         },
         format!("reflection {version}"),
     )
+}
+
+/// Implementasi contract domain `GrpcTransport` berbasis tonic.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TonicGrpcTransport;
+
+impl GrpcTransport for TonicGrpcTransport {
+    type Schema = GrpcSchema;
+    type CallResult = GrpcCallResult;
+    type Error = GrpcError;
+
+    async fn call(
+        &self,
+        url: &str,
+        schema: &Self::Schema,
+        method_spec: &str,
+        inputs: &[Value],
+        metadata_headers: &[Header],
+        auth: &Auth,
+        timeout: Duration,
+    ) -> Result<Self::CallResult, Self::Error> {
+        grpc_call(
+            url,
+            schema,
+            method_spec,
+            inputs,
+            metadata_headers,
+            auth,
+            timeout,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]

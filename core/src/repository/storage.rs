@@ -11,12 +11,12 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use domain::auth::OAuth2TokenRecord;
-use domain::cookies::CookieJar;
-use domain::models::{Collection, Environment, HistoryEntry, Settings};
-use domain::ports::{
+use domain::contract::{
     CollectionRepository, CookieRepository, EnvironmentRepository, HistoryRepository,
     OAuth2TokenRepository, RepositoryError, SettingsRepository,
 };
+use domain::cookies::CookieJar;
+use domain::models::{Collection, Environment, HistoryEntry, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {

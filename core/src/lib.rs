@@ -1,30 +1,40 @@
-//! nyawit-core: infrastruktur Nyawit API.
+//! nyawit-core: infrastruktur Nyawit API — implementasi contract
+//! domain, diorganisasi seperti pola repository/transport:
 //!
-//! Mesin HTTP (reqwest + tokio) dengan auth lengkap, cookie jar,
-//! WebSocket (tokio-tungstenite), SSE streaming, GraphQL
-//! introspection, gRPC dinamis (tonic + protox + prost-reflect),
-//! `OAuth2` token store, proxy/CA/mTLS, penyimpanan JSON lokal, dan
-//! logging. Crate ini mengimplementasikan port dari `domain`
-//! (`HttpTransport`, repository) dan tidak tahu soal tampilan.
+//! - `repository/` — `Json*Repository` per contract repository
+//!   domain di atas file JSON lokal (`Storage` bersama).
+//! - `transport/`  — `ReqwestHttpTransport`,
+//!   `TungsteniteWebSocketTransport`, `TonicGrpcTransport`,
+//!   `ReqwestSseTransport`, GraphQL introspection.
+//! - `service/`    — token `OAuth2`, TLS (proxy/CA/mTLS), logging.
 //!
-//! Pelajaran Rust di sini: async/await, error handling `Result` + `?`,
-//! dan mengimplementasikan trait milik crate lain.
+//! Crate ini tidak tahu soal tampilan. Pelajaran Rust di sini:
+//! async/await, error handling `Result` + `?`, dan
+//! mengimplementasikan trait milik crate lain.
+//!
+//! Alias modul lama (`nyawit_core::grpc`, `::storage`, `::oauth2`,
+//! ...) dipertahankan sebagai re-export.
 
-pub mod engine;
-pub mod graphql;
-pub mod grpc;
-pub mod logging;
-pub mod oauth2;
-pub mod sse;
-pub mod storage;
-pub mod tls;
-pub mod websocket;
+pub mod repository;
+pub mod service;
+pub mod transport;
 
-pub use engine::{auth_context, send, send_with_settings, EngineError, HttpEngine};
-pub use graphql::graphql_introspect;
-pub use sse::{collect_sse, sse_request, stream_sse, stream_sse_cancellable};
-pub use storage::{Storage, StorageError};
-pub use websocket::{connect_ws, ws_roundtrip, WsCommand, WsSessionHandle};
+// Alias kompatibilitas jalur lama -> lokasi baru.
+pub use repository::storage;
+pub use service::{logging, oauth2, tls};
+pub use transport::{engine, graphql, grpc, sse, websocket};
+
+pub use repository::{
+    JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
+    JsonHistoryRepository, JsonOAuth2TokenRepository, JsonOAuthTokenRepository,
+    JsonSettingsRepository, Storage, StorageError,
+};
+pub use transport::{
+    auth_context, collect_sse, connect_ws, graphql_introspect, send, send_with_settings,
+    sse_request, stream_sse, stream_sse_cancellable, ws_roundtrip, EngineError, HttpEngine,
+    ReqwestHttpTransport, ReqwestSseTransport, TonicGrpcTransport, TungsteniteWebSocketTransport,
+    WsCommand, WsSessionHandle,
+};
 
 /// Stempel waktu lokal untuk riwayat (domain tidak membaca jam).
 #[must_use]

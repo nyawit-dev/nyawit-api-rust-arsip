@@ -14,12 +14,12 @@ use domain::auth::{
     apply_auth_with_context, digest_authorization, hex_encode, parse_digest_challenge, url_parts,
     AuthContext,
 };
+use domain::contract::{HttpTransport, TransportError};
 use domain::encoding::{encode_form, graphql_body, join_query};
 use domain::models::{
     soap_action_header, ApiRequest, ApiResponse, Auth, FormValue, Header, Method, RequestBody,
     Settings,
 };
-use domain::ports::{HttpTransport, TransportError};
 
 use crate::storage::Storage;
 use crate::tls::build_client;
@@ -506,11 +506,15 @@ fn guess_content_type(path: &str) -> &'static str {
     }
 }
 
-/// Mesin HTTP sebagai implementasi port domain `HttpTransport`.
+/// Implementasi contract domain `HttpTransport` berbasis reqwest
+/// (setara `class ReqwestHttpTransport : HttpTransport` di Kotlin).
 #[derive(Debug, Default, Clone, Copy)]
-pub struct HttpEngine;
+pub struct ReqwestHttpTransport;
 
-impl HttpTransport for HttpEngine {
+/// Nama lama, dipertahankan sebagai alias.
+pub type HttpEngine = ReqwestHttpTransport;
+
+impl HttpTransport for ReqwestHttpTransport {
     async fn send(&self, request: &ApiRequest) -> Result<ApiResponse, TransportError> {
         send(request)
             .await

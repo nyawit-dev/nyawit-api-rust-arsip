@@ -4,6 +4,7 @@
 //! dengan mesin HTTP.
 
 use domain::auth::apply_auth_with_context;
+use domain::contract::{SseTransport, TransportError};
 use domain::models::{ApiRequest, Method, Settings};
 use domain::sse::{SseEvent, SseParser};
 use futures_util::StreamExt;
@@ -112,6 +113,23 @@ pub fn sse_request(url: impl Into<String>, headers: Vec<domain::models::Header>)
     let mut request = ApiRequest::new("sse", Method::Get, url);
     request.headers = headers;
     request
+}
+
+/// Implementasi contract domain `SseTransport` berbasis reqwest.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReqwestSseTransport;
+
+impl SseTransport for ReqwestSseTransport {
+    async fn collect(
+        &self,
+        request: &ApiRequest,
+        settings: &Settings,
+        max_events: usize,
+    ) -> Result<Vec<SseEvent>, TransportError> {
+        collect_sse(request, settings, Some(max_events))
+            .await
+            .map_err(TransportError)
+    }
 }
 
 #[cfg(test)]

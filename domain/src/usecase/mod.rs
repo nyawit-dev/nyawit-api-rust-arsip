@@ -1,25 +1,47 @@
-//! Use case: aturan aplikasi murni di atas model domain.
+//! Use case: alur aplikasi di atas contract + service.
+//!
+//! Pola yang sama seperti repo Kotlin pengguna: satu struct per
+//! use case (`SendRequestUseCase`, `RunCollectionUseCase`,
+//! `ImportCollectionUseCase`, `ExportCollectionUseCase`,
+//! `ManageCookiesUseCase`, `ManageCollectionsUseCase`,
+//! `ManageEnvironmentsUseCase`, `ManageHistoryUseCase`,
+//! `ManageSettingsUseCase`), dependensi (contract) diinjeksi lewat
+//! `new()` — setara constructor injection `@Inject` — dan operasi
+//! utamanya `execute()` — setara `operator fun invoke()`.
+//!
+//! Fungsi bebas lama di bawah dipertahankan sebagai delegasi tipis
+//! ke service agar pemanggil lama tidak berubah perilaku.
 
-use crate::assertions::{check_assertions, AssertionResult};
-use crate::models::{ApiRequest, ApiResponse, Auth, Environment, HistoryEntry};
+pub mod import_export;
+pub mod manage_cookies;
+pub mod manage_data;
+pub mod run_collection;
+pub mod send_request;
+
+pub use import_export::{ExportCollectionUseCase, ImportCollectionUseCase};
+pub use manage_cookies::{CookieCommand, CookieOutcome, ManageCookiesUseCase};
+pub use manage_data::{
+    ManageCollectionsUseCase, ManageEnvironmentsUseCase, ManageHistoryUseCase,
+    ManageSettingsUseCase,
+};
+pub use run_collection::RunCollectionUseCase;
+pub use send_request::SendRequestUseCase;
+
+use crate::model::models::{ApiRequest, ApiResponse, Auth, Environment, HistoryEntry};
+use crate::service::assertions::AssertionResult;
+use crate::service::{AssertionService, AuthService, VariableService};
 
 /// Siapkan request untuk dikirim: substitusi variabel environment.
 #[must_use]
 pub fn prepare_request(request: &ApiRequest, env: &Environment) -> ApiRequest {
-    request.with_environment(env)
+    VariableService.prepare_request(request, env)
 }
 
 /// Resolusi inherit: request `Auth::Inherit` memakai auth collection;
 /// collection yang juga inherit (atau kosong) berarti tanpa auth.
 #[must_use]
 pub fn resolve_auth(request_auth: &Auth, collection_auth: Option<&Auth>) -> Auth {
-    match request_auth {
-        Auth::Inherit => match collection_auth {
-            Some(Auth::Inherit) | None => Auth::None,
-            Some(auth) => auth.clone(),
-        },
-        auth => auth.clone(),
-    }
+    AuthService.resolve_inherit(request_auth, collection_auth)
 }
 
 /// Siapkan request dari collection: substitusi env + resolusi inherit.
@@ -30,26 +52,18 @@ pub fn prepare_collection_request(
     env: &Environment,
     collection_auth: Option<&Auth>,
 ) -> ApiRequest {
-    let mut prepared = request.with_environment(env);
-    if matches!(prepared.auth, Auth::Inherit) {
-        let resolved = resolve_auth(&prepared.auth, collection_auth);
-        // Substitusi env pada auth collection lewat request boneka.
-        let mut carrier = prepared.clone();
-        carrier.auth = resolved;
-        prepared.auth = carrier.with_environment(env).auth;
-    }
-    prepared
+    VariableService.prepare_collection_request(request, env, collection_auth)
 }
 
 /// Nilai response terhadap assertion request-nya.
 #[must_use]
 pub fn evaluate(request: &ApiRequest, response: &ApiResponse) -> Vec<AssertionResult> {
-    check_assertions(&request.assertions, response)
+    AssertionService.evaluate(request, response)
 }
 
 #[must_use]
 pub fn all_passed(results: &[AssertionResult]) -> bool {
-    results.iter().all(|r| r.passed)
+    AssertionService.all_passed(results)
 }
 
 /// Buat entri riwayat; `at` dari pemanggil (infrastruktur membaca jam).

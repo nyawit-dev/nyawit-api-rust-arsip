@@ -1,6 +1,6 @@
 [package]
 name = "domain"
-description = "Domain murni Nyawit API: model, assertion, use case, port (trait)"
+description = "Domain murni Nyawit API: model, contract (trait), service, use case"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

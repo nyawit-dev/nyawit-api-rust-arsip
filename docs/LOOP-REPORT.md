@@ -45,3 +45,21 @@ feature (tidak ada tombol teks-saja), katalog docs/COMPONENTS.md,
 screenshot mockup M3 diperbarui (PIL, bukan tangkapan asli).
 Berikutnya: batch arsitektur DI/contract/usecase/repository,
 lalu batch 3 scripting bru.* + assertions UI.
+
+## Putaran 6 — Batch arsitektur DI/contract/usecase/repository v0.6.0
+Diubah: refactor struktur tanpa mengubah perilaku sesuai pola
+repo Kotlin pengguna. Domain: `model/` + `contract/` (trait
+Http/WebSocket/gRPC/SSE transport + 6 repository) + `service/`
+(AuthService/VariableService/AssertionService) + `usecase/`
+(SendRequest/RunCollection/Import/Export/ManageCookies/
+ManageCollections/ManageEnvironments/ManageHistory/
+ManageSettings, struct + execute(), constructor injection).
+Core: `repository/` Json*Repository, `transport/`
+Reqwest/Tungstenite/Tonic/ReqwestSse, `service/` OAuth2/TLS/
+logging. DI manual `AppContainer` di app/src/di.rs +
+pkg/cli/src/di.rs (komentar belajar pemetaan Hilt/Koin -> Rust),
+app+CLI memakai container/use case untuk send/run/import/
+export/cookies/history/settings + transport WS/gRPC. README
+tabel pemetaan Kotlin -> Rust + diagram. Alias lama dipertahankan.
+Berikutnya: batch 3 scripting bru.* + assertions UI + dynamic
+vars + scope, lalu batch 4-7 sesuai PARITY.md.

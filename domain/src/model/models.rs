@@ -822,7 +822,7 @@ impl ApiRequest {
     }
 }
 
-fn substitute(input: &str, env: &Environment) -> String {
+pub(crate) fn substitute(input: &str, env: &Environment) -> String {
     let mut out = input.to_string();
     for (key, value) in &env.variables {
         out = out.replace(&format!("{{{{{key}}}}}"), value);

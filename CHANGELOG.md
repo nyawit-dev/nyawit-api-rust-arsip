@@ -2,6 +2,49 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.6.0] - 2026-12-14
+
+### Changed
+- Refactor arsitektur ke pola eksplisit seperti repo Kotlin
+  pengguna (DI, interface, use case, contract, service,
+  repository); perilaku tidak berubah:
+  - `domain/src/model/` (models, cookies, websocket, sse,
+    graphql, grpc), `domain/src/contract/` (trait
+    `HttpTransport`, `WebSocketTransport`, `GrpcTransport`,
+    `SseTransport`, `CollectionRepository`, `HistoryRepository`,
+    `EnvironmentRepository`, `CookieRepository`,
+    `SettingsRepository`, `OAuthTokenRepository`),
+    `domain/src/service/` (`AuthService`, `VariableService`,
+    `AssertionService` + auth/ntlm/encoding/assertions/
+    highlight/postman), `domain/src/usecase/`
+    (`SendRequestUseCase`, `RunCollectionUseCase`,
+    `ImportCollectionUseCase`, `ExportCollectionUseCase`,
+    `ManageCookiesUseCase`, `ManageCollectionsUseCase`,
+    `ManageEnvironmentsUseCase`, `ManageHistoryUseCase`,
+    `ManageSettingsUseCase`; struct + `execute()`, contract
+    diinjeksi lewat `new()`).
+  - `core/src/repository/` (`JsonCollectionRepository`,
+    `JsonHistoryRepository`, `JsonEnvironmentRepository`,
+    `JsonCookieRepository`, `JsonSettingsRepository`,
+    `JsonOAuthTokenRepository` di atas `Storage` JSON bersama),
+    `core/src/transport/` (`ReqwestHttpTransport`,
+    `TungsteniteWebSocketTransport`, `TonicGrpcTransport`,
+    `ReqwestSseTransport`), `core/src/service/` (OAuth2, TLS,
+    logging).
+  - Composition root DI manual `app/src/di.rs` dan
+    `pkg/cli/src/di.rs`: `AppContainer` me-wiring
+    contract -> implementasi -> use case, dengan komentar
+    belajar Bahasa Indonesia memetakan Hilt/Koin -> DI manual
+    Rust, interface -> trait, use case -> struct + `execute()`,
+    repository pattern. App dan CLI memakai use case/container
+    ini untuk kirim/run/import/export/cookies/history/settings
+    dan transport WebSocket/gRPC.
+  - README: bagian arsitektur dengan tabel pemetaan pola
+    Kotlin -> Rust, diagram dependensi, tabel modul diperbarui.
+  - Alias jalur lama (`domain::models`, `domain::ports`,
+    `domain::usecases`, `nyawit_core::grpc`, `HttpEngine`, ...)
+    dipertahankan sebagai re-export; feature tidak berubah.
+
 ## [0.5.0] - 2026-12-14
 
 ### Changed

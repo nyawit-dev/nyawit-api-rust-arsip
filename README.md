@@ -18,33 +18,88 @@ Katalog komponen + ikon: [docs/COMPONENTS.md](docs/COMPONENTS.md).*
 
 ```
 nyawit-api-rust/
-├── app/                  Shell GPUI: jendela + composition root saja
-├── core/                 Infrastruktur: mesin HTTP, storage lokal, logging
-├── domain/               Domain murni: model, assertion, use case, port
+├── app/                  Shell GPUI + src/di.rs (composition root / DI)
+├── domain/               Domain murni, pola Kotlin (lihat di bawah)
+│   └── src/
+│       ├── model/        data class: models, cookies, websocket, sse, graphql, grpc
+│       ├── contract/     interface (trait): transport + repository
+│       ├── service/      AuthService, VariableService, AssertionService, ...
+│       └── usecase/      SendRequestUseCase, RunCollectionUseCase, Manage*UseCase, ...
+├── core/                 Infrastruktur: implementasi contract domain
+│   └── src/
+│       ├── repository/   Json*Repository di atas file JSON lokal
+│       ├── transport/    ReqwestHttpTransport, TungsteniteWebSocketTransport,
+│       │                 TonicGrpcTransport, ReqwestSseTransport
+│       └── service/      token OAuth2, TLS (proxy/CA/mTLS), logging
 └── pkg/
     ├── ui/               Token M3 + ikon vektor + komponen generik
-    ├── cli/              CLI terminal (send/run/history)
+    ├── cli/              CLI terminal + src/di.rs (composition root / DI)
     └── feature/
         ├── collections/  Fitur sidebar collection + auth collection
         ├── editor/       Fitur editor request (+ ui-nya sendiri)
         ├── response/     Fitur panel response (+ ui-nya sendiri)
         ├── history/      Fitur riwayat request
         ├── environments/ Fitur environment variabel
-        └── cookies/      Fitur cookie jar per domain
+        ├── cookies/      Fitur cookie jar per domain
+        ├── websocket/    Fitur panel WebSocket
+        └── grpc/         Fitur panel gRPC
 ```
+
+## Arsitektur: pola Kotlin -> Rust
+
+Proyek ini memakai pola yang sama seperti repo Kotlin pengguna —
+DI, interface, use case, contract, service, repository — diterjemahkan
+ke idiom Rust (tanpa container DI runtime/reflection):
+
+| Pola Kotlin (Hilt/Koin) | Rust di sini | Di mana |
+|---|---|---|
+| `interface CollectionRepository` | `trait CollectionRepository` | `domain/src/contract/` |
+| `class JsonCollectionRepository : CollectionRepository` | `struct JsonCollectionRepository` + `impl CollectionRepository for ...` | `core/src/repository/` |
+| `interface HttpTransport` / implementasi OkHttp | `trait HttpTransport` / `ReqwestHttpTransport` (juga `TungsteniteWebSocketTransport`, `TonicGrpcTransport`, `ReqwestSseTransport`) | `domain/src/contract/`, `core/src/transport/` |
+| `class SendRequestUseCase @Inject constructor(transport)` | `struct SendRequestUseCase<T: HttpTransport>` + `SendRequestUseCase::new(transport)` | `domain/src/usecase/` |
+| `suspend operator fun invoke()` | `async fn execute()` | `domain/src/usecase/` |
+| `class AuthService` (aturan murni) | `struct AuthService` / `VariableService` / `AssertionService` (unit struct, tanpa state) | `domain/src/service/` |
+| `data class` / `sealed class` | `struct` / `enum` dengan data | `domain/src/model/` |
+| `@Binds` / modul Koin `single { ... }` | wiring eksplisit di `AppContainer::new()` | `app/src/di.rs`, `pkg/cli/src/di.rs` |
+| `@Singleton` | satu `AppContainer` dibuat sekali; clone-nya murah (handle folder + unit struct) | `app/src/di.rs`, `pkg/cli/src/di.rs` |
+| Constructor injection `@Inject` | parameter `new()`; tipe konkret diisi ke parameter generik use case | composition root |
+
+Bedanya dengan Hilt/Koin: binding interface->implementasi bukan
+registrasi runtime, melainkan tipe konkret yang diisi compiler —
+wiring salah berarti error compile, bukan crash runtime. Hanya
+composition root (`di.rs`) yang tahu pasangan contract->implementasi;
+feature/UI/CLI menerima use case yang sudah jadi.
+
+```
+app (di.rs) ─┐
+             ├─> use case (domain/usecase) ─> contract (domain/contract)
+pkg/cli ─────┘        │                              ▲
+                      └─> service (domain/service)   │ impl
+                      └─> model (domain/model)       │
+core/repository (Json*Repository) ───────────────────┤
+core/transport (Reqwest/Tungstenite/Tonic) ──────────┘
+app -> pkg/feature/* -> pkg/ui + domain
+domain -> (tidak ada modul internal, tanpa reqwest/tokio/GPUI)
+pkg/ui -> (tidak ada modul internal)
+```
+
+Alias jalur lama (`domain::models`, `domain::auth`, `domain::ports`,
+`domain::usecases`, `nyawit_core::grpc`, `HttpEngine`, ...) tetap ada
+sebagai re-export agar feature tidak berubah; struktur internal yang
+sebenarnya adalah layout di atas.
 
 | Modul | Isi | Konsep Rust yang dipelajari |
 |---|---|---|
-| `domain/` | Model Request/Response/Collection/Environment, substitusi `{{variabel}}`, assertion, use case, port (trait HTTP & repository), model WebSocket/SSE, skema GraphQL, parser .proto. Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai kontrak, serde, unit test |
-| `core/` (paket `nyawit-core`) | Implementasi port domain: mesin HTTP reqwest + tokio, WebSocket tokio-tungstenite, SSE streaming, GraphQL introspection, gRPC dinamis tonic+protox+prost-reflect, penyimpanan JSON lokal, logging tracing | async/await, `Result` + `?`, implementasi trait crate lain |
+| `domain/` | `model/` (Request/Response/Collection/Environment, model WS/SSE, skema GraphQL, parser .proto), `contract/` (trait transport + repository), `service/` (signing auth, substitusi `{{variabel}}`, assertion, encoding, Postman), `usecase/` (struct + `execute()`). Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai interface, generics untuk DI, serde, unit test |
+| `core/` (paket `nyawit-core`) | Implementasi contract domain: `repository/` Json*Repository file JSON lokal, `transport/` HTTP reqwest + WebSocket tokio-tungstenite + SSE + GraphQL introspection + gRPC tonic/protox/prost-reflect, `service/` token OAuth2 + TLS proxy/CA/mTLS + logging | async/await, `Result` + `?`, implementasi trait crate lain, associated type |
 | `pkg/ui/` | Desain Material 3 obsidian/cyan: role warna, tipografi, state layer, ikon vektor SVG (33), komponen generik berikon (tombol, chip, kartu, field, tab, rail/drawer, switch) — katalog di docs/COMPONENTS.md | memisahkan desain bersama dari fitur |
 | `pkg/feature/collections/` | Sidebar pohon collection, badge method, item tree — UI-nya sendiri di `src/ui.rs` | entity GPUI, `EventEmitter` |
 | `pkg/feature/editor/` | Editor jenis request (HTTP/GraphQL/WebSocket/gRPC), method/URL/headers/auth/body, GraphQL docs explorer + visual builder — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
-| `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` |
-| `pkg/feature/websocket/` | Panel WebSocket connect/kirim/ping/log — UI-nya sendiri di `src/ui.rs` |
+| `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` | render dari state |
+| `pkg/feature/websocket/` | Panel WebSocket connect/kirim/ping/log — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/feature/grpc/` | Panel gRPC proto/reflection, daftar method, data JSON, metadata, hasil — UI-nya sendiri di `src/ui.rs` | render dari state |
-| `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI | parsing argumen, `ExitCode`, `#[tokio::main]` |
-| `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`) | composition root, background executor |
+| `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI; `src/di.rs` composition root-nya | parsing argumen, `ExitCode`, `#[tokio::main]`, DI manual |
+| `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`); `src/di.rs` composition root-nya | composition root, background executor, DI manual |
 
 ### Aturan UI
 
@@ -54,16 +109,6 @@ Setiap feature memiliki `src/ui.rs` sendiri untuk komponen khasnya
 `pkg/ui` hanya berisi token M3, ikon, dan primitif yang benar-benar
 generik (tombol berikon, chip, kartu, text field, tab, switch). Komponen baru masuk `pkg/ui` hanya kalau
 dipakai semua fitur; kalau hanya satu fitur, tinggal di fitur itu.
-
-Arah dependensi satu arah:
-
-```
-app -> pkg/feature/* -> pkg/ui + domain
-app -> core -> domain        (core mengimplementasikan port domain)
-pkg/cli -> core + domain
-domain -> (tidak ada modul internal)
-pkg/ui -> (tidak ada modul internal)
-```
 
 Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
 `history.json`, `cookies.json`, `oauth2-tokens.json`, `settings.json`). Folder bisa diganti lewat env `NYAWIT_API_HOME`.

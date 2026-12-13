@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use domain::contract::{TransportError, WebSocketTransport};
 use domain::websocket::{WsConfig, WsDirection, WsLogEntry, WsMessageKind};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -104,6 +105,23 @@ pub async fn connect_ws(
     tokio::spawn(run_session(stream, command_rx, log_tx));
 
     Ok((WsSessionHandle { tx: command_tx }, log_rx))
+}
+
+/// Implementasi contract domain `WebSocketTransport` berbasis
+/// tokio-tungstenite.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TungsteniteWebSocketTransport;
+
+impl WebSocketTransport for TungsteniteWebSocketTransport {
+    type Session = WsSessionHandle;
+    type LogReceiver = mpsc::UnboundedReceiver<WsLogEntry>;
+
+    async fn connect(
+        &self,
+        config: &WsConfig,
+    ) -> Result<(Self::Session, Self::LogReceiver), TransportError> {
+        connect_ws(config).await.map_err(TransportError)
+    }
 }
 
 /// Loop sesi: perintah keluar dan pesan masuk bergantian.

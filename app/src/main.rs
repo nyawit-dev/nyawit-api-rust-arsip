@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::models::{
     ApiRequest, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind, Settings,
 };
-use domain::ports::HttpTransport;
 use domain::usecases;
 use domain::websocket::{WsConfig, WsLogEntry, WsState};
 use feature_collections::{CollectionsEvent, CollectionsView};
@@ -35,8 +35,11 @@ use gpui::{
     div, prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
     MouseButton, SharedString, Subscription, Window, WindowBounds, WindowOptions,
 };
-use nyawit_core::{HttpEngine, Storage, WsSessionHandle};
+use nyawit_core::WsSessionHandle;
 
+use crate::di::AppContainer;
+
+mod di;
 mod ui;
 
 struct Tab {
@@ -84,7 +87,7 @@ enum SettingField {
 
 struct Shell {
     theme: Theme,
-    storage: Option<Storage>,
+    container: AppContainer,
     collections: Entity<CollectionsView>,
     environments: Entity<EnvironmentsView>,
     history: Entity<HistoryView>,
@@ -110,22 +113,28 @@ impl Shell {
     #[allow(clippy::too_many_lines)]
     fn new(cx: &mut Context<Self>) -> Self {
         let theme = Theme::obsidian();
-        let storage = Storage::open_default().ok();
-        let stored_collections = storage
+        // Composition root: satu AppContainer me-wiring semua
+        // contract -> implementasi -> use case (lihat di.rs).
+        let container = AppContainer::new();
+        let stored_collections = container
+            .manage_collections
             .as_ref()
-            .and_then(|s| s.load_collections().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
-        let stored_envs = storage
+        let stored_envs = container
+            .manage_environments
             .as_ref()
-            .and_then(|s| s.load_environments().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
-        let stored_history = storage
+        let stored_history = container
+            .manage_history
             .as_ref()
-            .and_then(|s| s.load_history().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
-        let settings = storage
+        let settings = container
+            .manage_settings
             .as_ref()
-            .and_then(|s| s.load_settings().ok())
+            .and_then(|uc| uc.execute_load().ok())
             .unwrap_or_default();
 
         let collections = cx.new(|cx| CollectionsView::new(theme, stored_collections, cx));
@@ -133,9 +142,10 @@ impl Shell {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
         let history = cx.new(|_| HistoryView::new(theme, stored_history));
-        let stored_cookies = storage
+        let stored_cookies = container
+            .manage_cookies
             .as_ref()
-            .and_then(|s| s.load_cookies().ok())
+            .and_then(|uc| uc.load().ok())
             .unwrap_or_default();
         let cookies = cx.new(|cx| CookiesView::new(theme, stored_cookies, cx));
 
@@ -146,11 +156,11 @@ impl Shell {
             }
             CollectionsEvent::ImportPostman(path) => this.import_postman(path, cx),
             CollectionsEvent::SetAuth(name, auth) => {
-                if let Some(storage) = &this.storage {
-                    let mut collections = storage.load_collections().unwrap_or_default();
+                if let Some(uc) = &this.container.manage_collections {
+                    let mut collections = uc.execute_list().unwrap_or_default();
                     if let Some(collection) = collections.iter_mut().find(|c| &c.name == name) {
                         collection.auth = (**auth).clone();
-                        let _ = storage.save_collection(collection);
+                        let _ = uc.execute_save(collection);
                     }
                 }
                 this.collection_auth = (**auth).clone();
@@ -161,8 +171,8 @@ impl Shell {
         });
         let sub_cookies = cx.subscribe(&cookies, |this, _, event, cx| match event {
             CookiesEvent::Changed(jar) => {
-                if let Some(storage) = &this.storage {
-                    let _ = storage.save_cookies(jar);
+                if let Some(uc) = &this.container.manage_cookies {
+                    let _ = uc.save(jar);
                 }
                 this.status_left = format!("{} cookie tersimpan", jar.cookies.len()).into();
                 cx.notify();
@@ -179,16 +189,16 @@ impl Shell {
                 cx.notify();
             }
             EnvironmentsEvent::Save(env) => {
-                if let Some(storage) = &this.storage {
-                    let _ = storage.save_environment(env);
+                if let Some(uc) = &this.container.manage_environments {
+                    let _ = uc.execute_save(env);
                 }
                 this.refresh_environments(cx);
                 this.status_left = format!("environment {} tersimpan", env.name).into();
                 cx.notify();
             }
             EnvironmentsEvent::Delete(name) => {
-                if let Some(storage) = &this.storage {
-                    let _ = storage.delete_environment(name);
+                if let Some(uc) = &this.container.manage_environments {
+                    let _ = uc.execute_delete(name);
                 }
                 if this.settings.active_environment.as_deref() == Some(name.as_str()) {
                     this.settings.active_environment = None;
@@ -203,8 +213,8 @@ impl Shell {
                 this.load_into_active_tab(request, cx);
             }
             HistoryEvent::Clear => {
-                if let Some(storage) = &this.storage {
-                    let _ = storage.clear_history();
+                if let Some(uc) = &this.container.manage_history {
+                    let _ = uc.execute_clear();
                 }
                 this.refresh_history(cx);
                 this.status_left = "riwayat dibersihkan".into();
@@ -226,7 +236,7 @@ impl Shell {
             .join("\n");
         let mut shell = Self {
             theme,
-            storage,
+            container,
             collections,
             environments,
             history,
@@ -453,9 +463,10 @@ impl Shell {
         let Some(name) = &self.settings.active_environment else {
             return Environment::new("default");
         };
-        self.storage
+        self.container
+            .manage_environments
             .as_ref()
-            .and_then(|s| s.load_environments().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default()
             .into_iter()
             .find(|env| &env.name == name)
@@ -501,6 +512,7 @@ impl Shell {
             Some(&self.collection_auth),
         );
         let settings = self.settings.clone();
+        let send_request = self.container.send_request.clone();
         self.status_left = "mengirim...".into();
         cx.notify();
 
@@ -511,7 +523,9 @@ impl Shell {
                 .background_executor()
                 .spawn(async move {
                     let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
-                    runtime.block_on(HttpEngine.send_with_settings(&prepared, &settings))
+                    runtime
+                        .block_on(send_request.execute(&prepared, &settings))
+                        .map(|(response, _results)| response)
                 })
                 .await;
             let () = entity.update(cx, |this, cx| {
@@ -521,12 +535,12 @@ impl Shell {
                         this.status_right =
                             format!("{} ms · {} byte", response.duration_ms, response.size_bytes)
                                 .into();
-                        if let Some(storage) = &this.storage {
-                            let _ = storage.append_history(usecases::record_history(
+                        if let Some(uc) = &this.container.manage_history {
+                            let _ = uc.execute_record(
                                 nyawit_core::now_timestamp(),
                                 prepared_for_history,
                                 &response,
-                            ));
+                            );
                         }
                         if let Some(tab) = this.tabs.get(this.active_tab) {
                             let view = tab.response.clone();
@@ -570,12 +584,12 @@ impl Shell {
             }
         }
         let request = &merged;
-        let Some(storage) = &self.storage else {
+        let Some(uc) = &self.container.manage_collections else {
             self.status_left = "storage tidak tersedia".into();
             cx.notify();
             return;
         };
-        let mut collections = storage.load_collections().unwrap_or_default();
+        let mut collections = uc.execute_list().unwrap_or_default();
         let target = collections
             .iter_mut()
             .find(|c| c.name == "Tersimpan")
@@ -598,7 +612,7 @@ impl Shell {
                     c.clone()
                 },
             );
-        let _ = storage.save_collection(&target);
+        let _ = uc.execute_save(&target);
         if let Some(tab) = self.tabs.get(self.active_tab) {
             let editor = tab.editor.clone();
             editor.update(cx, feature_editor::EditorView::mark_saved);
@@ -611,13 +625,13 @@ impl Shell {
     fn import_postman(&mut self, path: &str, cx: &mut Context<Self>) {
         let result = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
-            .and_then(|text| domain::import_postman(&text));
+            .and_then(|text| match &self.container.import_collection {
+                Some(uc) => uc.execute_and_save(&text),
+                None => domain::import_postman(&text),
+            });
         match result {
             Ok(collection) => {
                 let count = collection.requests.len();
-                if let Some(storage) = &self.storage {
-                    let _ = storage.save_collection(&collection);
-                }
                 self.refresh_collections(cx);
                 self.status_left = format!("import {}: {count} request", collection.name).into();
             }
@@ -630,9 +644,10 @@ impl Shell {
 
     fn refresh_collections(&mut self, cx: &mut Context<Self>) {
         let collections = self
-            .storage
+            .container
+            .manage_collections
             .as_ref()
-            .and_then(|s| s.load_collections().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
         let view = self.collections.clone();
         view.update(cx, |view, cx| view.set_collections(collections, cx));
@@ -640,9 +655,10 @@ impl Shell {
 
     fn refresh_environments(&mut self, cx: &mut Context<Self>) {
         let envs = self
-            .storage
+            .container
+            .manage_environments
             .as_ref()
-            .and_then(|s| s.load_environments().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
         let active = self.settings.active_environment.clone();
         let view = self.environments.clone();
@@ -651,9 +667,10 @@ impl Shell {
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let entries = self
-            .storage
+            .container
+            .manage_history
             .as_ref()
-            .and_then(|s| s.load_history().ok())
+            .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
         let view = self.history.clone();
         view.update(cx, |view, cx| view.set_entries(entries, cx));
@@ -661,9 +678,10 @@ impl Shell {
 
     fn refresh_cookies(&mut self, cx: &mut Context<Self>) {
         let jar = self
-            .storage
+            .container
+            .manage_cookies
             .as_ref()
-            .and_then(|s| s.load_cookies().ok())
+            .and_then(|uc| uc.load().ok())
             .unwrap_or_default();
         let view = self.cookies.clone();
         view.update(cx, |view, cx| view.set_jar(jar, cx));
@@ -739,8 +757,8 @@ impl Shell {
     }
 
     fn persist_settings(&self) {
-        if let Some(storage) = &self.storage {
-            let _ = storage.save_settings(&self.settings);
+        if let Some(uc) = &self.container.manage_settings {
+            let _ = uc.execute_save(&self.settings);
         }
     }
 
@@ -760,10 +778,11 @@ impl Shell {
         cx.notify();
 
         let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<WsBridge>();
+        let websocket_transport = self.container.websocket_transport;
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
             runtime.block_on(async move {
-                match nyawit_core::connect_ws(&config).await {
+                match websocket_transport.connect(&config).await {
                     Ok((handle, mut log_rx)) => {
                         if bridge_tx.send(WsBridge::Connected(handle)).is_err() {
                             return;
@@ -776,7 +795,7 @@ impl Shell {
                         let _ = bridge_tx.send(WsBridge::Ended);
                     }
                     Err(error) => {
-                        let _ = bridge_tx.send(WsBridge::Error(error));
+                        let _ = bridge_tx.send(WsBridge::Error(error.to_string()));
                     }
                 }
             });
@@ -1053,6 +1072,7 @@ impl Shell {
         });
         self.status_left = "gRPC berjalan...".into();
         cx.notify();
+        let grpc_transport = self.container.grpc_transport;
 
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| {
@@ -1110,16 +1130,17 @@ impl Shell {
                                 other => vec![other],
                             }
                         };
-                        match nyawit_core::grpc::grpc_call(
-                            &config.url,
-                            &schema,
-                            &config.method,
-                            &inputs,
-                            &config.metadata,
-                            &config.auth,
-                            timeout,
-                        )
-                        .await
+                        match grpc_transport
+                            .call(
+                                &config.url,
+                                &schema,
+                                &config.method,
+                                &inputs,
+                                &config.metadata,
+                                &config.auth,
+                                timeout,
+                            )
+                            .await
                         {
                             Ok(result) => {
                                 use std::fmt::Write as _;

@@ -26,14 +26,22 @@
 
 use std::process::ExitCode;
 
+use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::cookies::Cookie;
 use domain::models::{
     ApiKeyPlacement, ApiRequest, Auth, ClientCert, Collection, Environment, FormField, Header,
     KeyValue, Method, OAuth2Grant, ProxyMode, RequestBody, Settings,
 };
+use domain::usecase::{
+    CookieCommand, CookieOutcome, ExportCollectionUseCase, RunCollectionUseCase, SendRequestUseCase,
+};
 use domain::usecases;
 use domain::Assertion;
-use nyawit_core::{send_with_settings, Storage};
+use nyawit_core::{ReqwestHttpTransport, TonicGrpcTransport, TungsteniteWebSocketTransport};
+
+mod di;
+
+use di::AppContainer;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -538,21 +546,40 @@ async fn cmd_run(args: &[String]) -> Result<bool, String> {
         collection.requests.len(),
         collection.auth.label()
     );
-    let mut all_passed = true;
-    for request in &collection.requests {
-        let prepared = usecases::prepare_collection_request(request, &env, Some(&collection.auth));
-        println!(
-            "\n== {} {} {}",
-            prepared.name, prepared.method, prepared.url
-        );
-        all_passed &= execute(&prepared, &settings).await?;
-    }
-    Ok(all_passed)
+    // Composition root CLI (di.rs): RunCollectionUseCase sudah
+    // ter-wiring transport-nya; riwayat dicatat best-effort seperti
+    // sebelumnya bila folder data bisa dibuka.
+    let container = AppContainer::new().ok();
+    let run_collection = container.as_ref().map_or_else(
+        || RunCollectionUseCase::new(ReqwestHttpTransport),
+        |c| c.run_collection.clone(),
+    );
+    let manage_history = container.as_ref().map(|c| c.manage_history.clone());
+    run_collection
+        .execute(
+            &collection,
+            &env,
+            &settings,
+            |prepared, response, results| {
+                println!(
+                    "\n== {} {} {}",
+                    prepared.name, prepared.method, prepared.url
+                );
+                print_result(prepared, response, results);
+                if let Some(uc) = &manage_history {
+                    let _ =
+                        uc.execute_record(nyawit_core::now_timestamp(), prepared.clone(), response);
+                }
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn cmd_cookies(args: &[String]) -> Result<bool, String> {
-    let storage = Storage::open_default().map_err(|e| e.to_string())?;
-    let mut jar = storage.load_cookies().map_err(|e| e.to_string())?;
+    let container = AppContainer::new().map_err(|e| e.to_string())?;
+    let manage_cookies = &container.manage_cookies;
+    let jar = manage_cookies.load().map_err(|e| e.to_string())?;
     match args.first().map(String::as_str) {
         Some("list") => {
             let filter = args.get(1);
@@ -578,8 +605,14 @@ fn cmd_cookies(args: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         Some("clear") => {
-            let removed = jar.clear(args.get(1).map(String::as_str));
-            storage.save_cookies(&jar).map_err(|e| e.to_string())?;
+            let outcome = manage_cookies
+                .execute(CookieCommand::Clear {
+                    domain: args.get(1).cloned(),
+                })
+                .map_err(|e| e.to_string())?;
+            let CookieOutcome::Cleared(removed) = outcome else {
+                unreachable!("perintah clear menghasilkan Cleared")
+            };
             println!("{removed} cookie dihapus");
             Ok(true)
         }
@@ -591,8 +624,9 @@ fn cmd_cookies(args: &[String]) -> Result<bool, String> {
             if let Some(path) = args.get(3) {
                 cookie.path.clone_from(path);
             }
-            jar.upsert(cookie);
-            storage.save_cookies(&jar).map_err(|e| e.to_string())?;
+            manage_cookies
+                .execute(CookieCommand::Add { cookie })
+                .map_err(|e| e.to_string())?;
             println!("cookie {name} untuk {domain} tersimpan");
             Ok(true)
         }
@@ -600,8 +634,16 @@ fn cmd_cookies(args: &[String]) -> Result<bool, String> {
             let domain = args.get(1).ok_or("domain wajib diisi")?;
             let name = args.get(2).ok_or("nama cookie wajib diisi")?;
             let path = args.get(3).map_or("/", String::as_str);
-            let removed = jar.delete(domain, name, path);
-            storage.save_cookies(&jar).map_err(|e| e.to_string())?;
+            let outcome = manage_cookies
+                .execute(CookieCommand::Delete {
+                    domain: domain.clone(),
+                    name: name.clone(),
+                    path: path.to_string(),
+                })
+                .map_err(|e| e.to_string())?;
+            let CookieOutcome::Deleted(removed) = outcome else {
+                unreachable!("perintah delete menghasilkan Deleted")
+            };
             println!(
                 "{}",
                 if removed {
@@ -643,11 +685,15 @@ async fn cmd_oauth2(args: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         "token" => {
-            let storage = Storage::open_default().map_err(|e| e.to_string())?;
-            let token =
-                nyawit_core::oauth2::ensure_access_token(&auth, &settings, Some(&storage), true)
-                    .await
-                    .map_err(|e| e.to_string())?;
+            let container = AppContainer::new().map_err(|e| e.to_string())?;
+            let token = nyawit_core::oauth2::ensure_access_token(
+                &auth,
+                &settings,
+                Some(&container.storage),
+                true,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             match token {
                 Some(token) => {
                     println!("access_token: {token}");
@@ -667,7 +713,13 @@ async fn cmd_oauth2(args: &[String]) -> Result<bool, String> {
 fn cmd_import(args: &[String]) -> Result<bool, String> {
     let path = args.first().ok_or("file Postman wajib diisi")?;
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let collection = domain::import_postman(&text)?;
+    let save = args.iter().any(|a| a == "--save");
+    let collection = if save {
+        let container = AppContainer::new().map_err(|e| e.to_string())?;
+        container.import_collection.execute_and_save(&text)?
+    } else {
+        domain::import_postman(&text)?
+    };
     println!(
         "Import: {} ({} request, auth collection: {})",
         collection.name,
@@ -677,11 +729,7 @@ fn cmd_import(args: &[String]) -> Result<bool, String> {
     for request in &collection.requests {
         println!("  {} {} {}", request.method, request.url, request.name);
     }
-    if args.iter().any(|a| a == "--save") {
-        let storage = Storage::open_default().map_err(|e| e.to_string())?;
-        storage
-            .save_collection(&collection)
-            .map_err(|e| e.to_string())?;
+    if save {
         println!("Tersimpan ke storage lokal.");
     }
     Ok(true)
@@ -691,7 +739,7 @@ fn cmd_export(args: &[String]) -> Result<bool, String> {
     let path = args.first().ok_or("file collection wajib diisi")?;
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let collection: Collection = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let exported = domain::export_postman(&collection);
+    let exported = ExportCollectionUseCase::new().execute(&collection);
     match args.get(1) {
         Some(out) => {
             std::fs::write(out, exported).map_err(|e| e.to_string())?;
@@ -703,8 +751,11 @@ fn cmd_export(args: &[String]) -> Result<bool, String> {
 }
 
 fn cmd_history() -> Result<bool, String> {
-    let storage = Storage::open_default().map_err(|e| e.to_string())?;
-    let history = storage.load_history().map_err(|e| e.to_string())?;
+    let container = AppContainer::new().map_err(|e| e.to_string())?;
+    let history = container
+        .manage_history
+        .execute_list()
+        .map_err(|e| e.to_string())?;
     if history.is_empty() {
         println!("riwayat kosong");
     }
@@ -811,7 +862,10 @@ async fn cmd_ws(args: &[String]) -> Result<bool, String> {
     let timeout = std::time::Duration::from_secs(timeout_secs);
     if messages.is_empty() && expect.is_none() {
         // Mode dengar: tampilkan pesan sampai timeout.
-        let (handle, mut log_rx) = nyawit_core::connect_ws(&config).await?;
+        let (handle, mut log_rx) = TungsteniteWebSocketTransport
+            .connect(&config)
+            .await
+            .map_err(|e| e.to_string())?;
         let deadline = tokio::time::Instant::now() + timeout;
         while let Ok(Some(entry)) = tokio::time::timeout_at(deadline, log_rx.recv()).await {
             println!("{}", entry.render());
@@ -1053,7 +1107,8 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
     if inputs.is_empty() {
         inputs.push(serde_json::json!({}));
     }
-    match nyawit_core::grpc::grpc_call(&url, &schema, &method, &inputs, &metadata, &auth, timeout)
+    match TonicGrpcTransport
+        .call(&url, &schema, &method, &inputs, &metadata, &auth, timeout)
         .await
     {
         Ok(result) => {
@@ -1082,9 +1137,34 @@ async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
 }
 
 async fn execute(request: &ApiRequest, settings: &Settings) -> Result<bool, String> {
-    let response = send_with_settings(request, settings)
+    // Composition root CLI (di.rs); bila folder data gagal dibuka
+    // request tetap dikirim (perilaku lama), hanya riwayat dilewati.
+    let container = AppContainer::new().ok();
+    let send_request = container.as_ref().map_or_else(
+        || SendRequestUseCase::new(ReqwestHttpTransport),
+        |c| c.send_request.clone(),
+    );
+    let (response, results) = send_request
+        .execute(request, settings)
         .await
         .map_err(|e| e.to_string())?;
+    print_result(request, &response, &results);
+    if let Some(container) = &container {
+        let _ = container.manage_history.execute_record(
+            nyawit_core::now_timestamp(),
+            request.clone(),
+            &response,
+        );
+    }
+    Ok(usecases::all_passed(&results))
+}
+
+/// Cetak response + hasil assertion (dipakai `send` dan `run`).
+fn print_result(
+    request: &ApiRequest,
+    response: &domain::ApiResponse,
+    results: &[domain::AssertionResult],
+) {
     println!(
         "{} {} -> {} ({} ms, {} byte)",
         request.method, request.url, response.status, response.duration_ms, response.size_bytes
@@ -1093,25 +1173,12 @@ async fn execute(request: &ApiRequest, settings: &Settings) -> Result<bool, Stri
         println!("  {}: {}", header.name, header.value);
     }
     println!("{}", response.pretty_body());
-
-    if let Ok(storage) = Storage::open_default() {
-        let _ = storage.append_history(usecases::record_history(
-            nyawit_core::now_timestamp(),
-            request.clone(),
-            &response,
-        ));
-    }
-
-    let results = usecases::evaluate(request, &response);
-    let mut passed = true;
-    for result in &results {
+    for result in results {
         println!(
             "  [{}] {} ({})",
             if result.passed { "LULUS" } else { "GAGAL" },
             result.description,
             result.detail
         );
-        passed &= result.passed;
     }
-    Ok(passed)
 }

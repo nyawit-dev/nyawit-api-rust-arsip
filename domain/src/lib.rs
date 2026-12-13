@@ -1,32 +1,50 @@
-//! domain: jantung murni Nyawit API.
+//! domain: jantung murni Nyawit API, diorganisasi dengan pola yang
+//! sama seperti repo Kotlin pengguna:
 //!
-//! Model (Request, Response, Collection, Environment, Auth, Body,
-//! Settings, Cookie), substitusi variabel, assertion, encoding
-//! form/query, signing auth (Digest/OAuth1/OAuth2/AWS SigV4/WSSE/
-//! EdgeGrid/NTLM), cookie jar, import/export Postman, tokenizer JSON,
-//! model WebSocket/SSE, skema GraphQL, dan parser .proto,
-//! use case, dan port (trait) untuk HTTP dan penyimpanan. Crate ini
-//! TIDAK bergantung reqwest/tokio/GPUI — aturan bisnis bisa dites
-//! tanpa jaringan. Crypto (sha1/sha2/md-5/hmac) boleh di sini karena
-//! signing adalah aturan murni.
+//! - `model/`    — data class / sealed class (Request, Response,
+//!   Collection, Environment, Auth, Body, Settings, Cookie, model
+//!   WebSocket/SSE, skema GraphQL, parser .proto).
+//! - `contract/` — interface (trait): `HttpTransport`,
+//!   `WebSocketTransport`, `GrpcTransport`, `SseTransport`, dan
+//!   repository (`CollectionRepository`, `HistoryRepository`,
+//!   `EnvironmentRepository`, `CookieRepository`,
+//!   `SettingsRepository`, `OAuthTokenRepository`).
+//! - `service/`  — domain service (`AuthService` signing,
+//!   `VariableService`, `AssertionService`) + aturan murni
+//!   (encoding, Postman, tokenizer JSON, NTLM).
+//! - `usecase/`  — struct use case dengan `execute()`
+//!   (`SendRequestUseCase`, `RunCollectionUseCase`,
+//!   `ImportCollectionUseCase`, `ExportCollectionUseCase`,
+//!   `ManageCookiesUseCase`, dst), dependensi contract diinjeksi
+//!   lewat `new()` (constructor injection).
+//!
+//! Crate ini TIDAK bergantung reqwest/tokio/GPUI — aturan bisnis
+//! bisa dites tanpa jaringan. Crypto (sha1/sha2/md-5/hmac) boleh
+//! di sini karena signing adalah aturan murni.
+//!
+//! Alias modul lama (`domain::models`, `domain::auth`,
+//! `domain::ports`, `domain::usecases`, ...) dipertahankan sebagai
+//! re-export agar feature tidak perlu berubah; struktur internal
+//! yang sebenarnya adalah layout di atas.
 
-pub mod assertions;
-pub mod auth;
-pub mod cookies;
-pub mod encoding;
-pub mod graphql;
-pub mod grpc;
-pub mod highlight;
-pub mod models;
-pub mod ntlm;
-pub mod ports;
-pub mod postman;
-pub mod sse;
-pub mod usecases;
-pub mod websocket;
+pub mod contract;
+pub mod model;
+pub mod service;
+pub mod usecase;
+
+// Alias kompatibilitas jalur lama -> lokasi baru.
+pub use contract as ports;
+pub use model::{cookies, graphql, grpc, models, sse, websocket};
+pub use service::{assertions, auth, encoding, highlight, ntlm, postman};
+pub use usecase as usecases;
 
 pub use assertions::{check_assertions, Assertion, AssertionResult};
 pub use auth::{apply_auth, apply_auth_with_context, AppliedAuth, AuthContext};
+pub use contract::{
+    CollectionRepository, CookieRepository, EnvironmentRepository, GrpcTransport,
+    HistoryRepository, HttpTransport, OAuth2TokenRepository, OAuthTokenRepository, RepositoryError,
+    SettingsRepository, SseTransport, TransportError, WebSocketTransport,
+};
 pub use cookies::{Cookie, CookieJar};
 pub use graphql::{parse_introspection, GqlOperation, GqlSchema, INTROSPECTION_QUERY};
 pub use grpc::{parse_proto, ProtoFile};
@@ -36,10 +54,12 @@ pub use models::{
     Collection, Environment, FormField, FormValue, GrpcConfig, Header, HistoryEntry, KeyValue,
     Method, OAuth2Grant, ProxyMode, RequestBody, RequestKind, Settings,
 };
-pub use ports::{
-    CollectionRepository, CookieRepository, EnvironmentRepository, HistoryRepository,
-    HttpTransport, OAuth2TokenRepository, RepositoryError, SettingsRepository, TransportError,
-};
 pub use postman::{export_postman, import_postman};
+pub use service::{AssertionService, AuthService, VariableService};
 pub use sse::{parse_sse, SseEvent, SseParser};
+pub use usecase::{
+    CookieCommand, CookieOutcome, ExportCollectionUseCase, ImportCollectionUseCase,
+    ManageCollectionsUseCase, ManageCookiesUseCase, ManageEnvironmentsUseCase,
+    ManageHistoryUseCase, ManageSettingsUseCase, RunCollectionUseCase, SendRequestUseCase,
+};
 pub use websocket::{WsConfig, WsDirection, WsLog, WsLogEntry, WsMessageKind, WsState};
