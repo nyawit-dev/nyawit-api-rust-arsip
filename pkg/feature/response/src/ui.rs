@@ -1,4 +1,4 @@
-//! UI khas fitur response: judul berikon + viewer kartu M3.
+//! UI khas fitur response: judul berikon + viewer kartu style aktif.
 
 use ::ui::components::{self, CardVariant};
 use ::ui::theme::font;

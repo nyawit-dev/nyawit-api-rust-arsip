@@ -59,6 +59,7 @@ pub use models::{
     substitute_with, ApiKeyPlacement, ApiRequest, ApiResponse, Auth, ClientCert, Collection,
     Environment, Folder, FormField, FormValue, GrpcConfig, Header, HistoryEntry, KeyValue, Method,
     OAuth2Grant, ProxyMode, RequestBody, RequestKind, RequestSettings, ResponseExample, Settings,
+    ThemeStyle,
 };
 pub use runner::{parse_data_file, plan_runs, PlannedRun, RunRecord, RunReport, RunnerConfig};
 pub use scripting::{

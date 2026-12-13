@@ -1,8 +1,8 @@
-//! UI khas fitur editor: tab M3 berikon + chip method + indikator.
+//! UI khas fitur editor: tab style aktif berikon + chip method.
 
 use ::ui::components;
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, typography};
+use ::ui::theme::{font, mix, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, SharedString, Stateful};
 
@@ -16,7 +16,7 @@ fn tab_icon(label: &str) -> Icon {
     }
 }
 
-/// Tab editor M3 (indikator primary + ikon per tab). Label bebas
+/// Tab editor style aktif (ikon per tab). Label bebas
 /// (field GraphQL) memakai ikon code sebagai chip tab.
 pub fn editor_tab(
     theme: &Theme,
@@ -63,7 +63,7 @@ pub fn method_option(
         .gap_2()
         .h(gpui::px(32.))
         .px_3()
-        .rounded(radius::SM)
+        .rounded(gpui::px(theme.tokens().radius_chip))
         .bg(bg)
         .border_1()
         .border_color(color)

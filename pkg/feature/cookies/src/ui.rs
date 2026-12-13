@@ -1,4 +1,4 @@
-//! UI khas fitur cookies: baris cookie sebagai kartu filled M3.
+//! UI khas fitur cookies: baris cookie sebagai kartu filled style aktif.
 
 use ::ui::components::{self, CardVariant};
 use ::ui::icons::{icon, icon_size, Icon};

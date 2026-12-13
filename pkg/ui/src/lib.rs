@@ -1,16 +1,21 @@
-//! ui: base package desain Nyawit — Material 3 di atas identitas
-//! obsidian + electric cyan.
+//! ui: base package desain Nyawit — sistem style komponen
+//! seperti launcher-tv di atas GPUI.
 //!
-//! Berisi token tema M3 (role warna, tipografi, spacing, radius,
-//! state layer), sistem ikon vektor SVG, dan komponen M3 generik
-//! (tombol berikon, chip, kartu, text field, tab, switch, checkbox,
-//! navigasi rail/drawer, badge, snackbar, dialog). Package ini
-//! TIDAK bergantung pada domain/core: fitur yang bergantung
-//! padanya, bukan sebaliknya. Katalog: docs/COMPONENTS.md.
+//! Berisi kontrak `ThemeStyle` + registry 6 style (Material3
+//! obsidian/cyan, Glass, Brutalist, Soft, Terminal,
+//! `MinimalLight`) yang masing-masing punya bahasa komponen
+//! sendiri (bentuk/border/shadow/tab/nav/field/backdrop/
+//! tipografi, bukan hanya warna), token warna per style, sistem
+//! ikon vektor SVG, dan komponen bersama yang men-dispatch ke
+//! kontrak style aktif. Package ini TIDAK bergantung pada
+//! domain/core: fitur yang bergantung padanya, bukan sebaliknya.
+//! Katalog: docs/COMPONENTS.md.
 
 pub mod components;
 pub mod icons;
+pub mod style;
 pub mod theme;
 
 pub use icons::Icon;
+pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeStyle};
 pub use theme::Theme;

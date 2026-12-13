@@ -1,9 +1,11 @@
-//! UI khas shell app: status bar, tab request M3, baris switch
-//! settings, panel settings sebagai permukaan dialog M3.
+//! UI khas shell app: status bar, tab request, baris switch
+//! settings, panel settings. Bentuk/font mengikuti token style
+//! aktif (kontrak `ThemeStyle` pkg/ui), bukan M3 langsung.
 
 use ::ui::components::{self, CardVariant};
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, state_layer, typography};
+use ::ui::style::{apply_shadow, bordered, bordered_top, ShadowKind};
+use ::ui::theme::{mix, state_layer, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, Div, SharedString, Stateful};
 
@@ -12,34 +14,36 @@ pub fn status_bar(
     left: impl Into<SharedString>,
     right: impl Into<SharedString>,
 ) -> Div {
-    div()
-        .flex()
-        .justify_between()
-        .items_center()
-        .px_4()
-        .py_1()
-        .bg(theme.surface_container_low)
-        .border_t_1()
-        .border_color(theme.outline_variant)
-        .font_family(font::MONO)
-        .text_size(typography::LABEL_MEDIUM.size)
-        .text_color(theme.on_surface_variant)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icon(Icon::Bolt, icon_size::SMALL, theme.primary))
-                .child(left.into()),
-        )
-        .child(right.into())
+    bordered_top(
+        div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .px_4()
+            .py_1()
+            .bg(theme.surface_container_low),
+        theme.tokens().border_width.max(1.),
+        theme.outline_variant,
+    )
+    .font_family(theme.tokens().label_font())
+    .text_size(typography::LABEL_MEDIUM.size)
+    .text_color(theme.on_surface_variant)
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(icon(Icon::Bolt, icon_size::SMALL, theme.primary))
+            .child(left.into()),
+    )
+    .child(right.into())
 }
 
-/// Satu tab request M3: ikon, judul, titik dirty, indikator aktif.
+/// Satu tab request style aktif: ikon, judul, titik dirty.
 pub fn request_tab(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
-    title: String,
+    title: &str,
     active: bool,
     dirty: bool,
 ) -> Stateful<Div> {
@@ -56,12 +60,12 @@ pub fn request_tab(
         .gap_2()
         .h(gpui::px(40.))
         .px_4()
-        .rounded(radius::FULL)
+        .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .text_color(fg)
-        .font_family(font::SANS)
+        .font_family(theme.tokens().label_font())
         .text_size(typography::LABEL_LARGE.size)
-        .font_weight(typography::LABEL_LARGE.weight)
+        .font_weight(theme.tokens().label_weight)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(icon(
@@ -69,14 +73,23 @@ pub fn request_tab(
             icon_size::MEDIUM,
             if active { fg } else { theme.primary },
         ))
-        .child(SharedString::from(title));
+        .child(SharedString::from(theme.tokens().transform_label(title)));
+    if theme.tokens().border_width >= 3. {
+        row = bordered(row, 3., theme.outline);
+        if active {
+            row = apply_shadow(row, &theme.tokens(), theme, 1);
+        }
+    }
+    if active && theme.tokens().shadow == ShadowKind::Neumorphic {
+        row = apply_shadow(row, &theme.tokens(), theme, 1);
+    }
     if dirty {
         row = row.child(components::dot_badge(theme.warning));
     }
     row
 }
 
-/// Baris settings: label + switch M3 (seluruh baris bisa diklik;
+/// Baris settings: label + switch style aktif (baris bisa diklik;
 /// switch di dalam hanya penunjuk visual state).
 pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Stateful<Div> {
     div()
@@ -86,7 +99,7 @@ pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Sta
         .items_center()
         .px_4()
         .py_2()
-        .rounded(radius::MD)
+        .rounded(gpui::px(theme.tokens().radius_card))
         .bg(theme.surface_container)
         .cursor_pointer()
         .hover({
@@ -99,15 +112,15 @@ pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Sta
         })
         .child(
             div()
-                .font_family(font::SANS)
+                .font_family(theme.tokens().label_font())
                 .text_size(typography::BODY_LARGE.size)
                 .text_color(theme.on_surface)
-                .child(SharedString::from(label.to_string())),
+                .child(SharedString::from(theme.tokens().transform_label(label))),
         )
         .child(components::switch(theme, "toggle-switch-visual", on))
 }
 
-/// Panel settings: kartu elevated M3 berikon settings.
+/// Panel settings: kartu elevated style aktif berikon settings.
 pub fn settings_panel(theme: &Theme, timeout_secs: u64) -> Div {
     components::card(theme, CardVariant::Elevated)
         .flex()
@@ -122,7 +135,7 @@ pub fn settings_panel(theme: &Theme, timeout_secs: u64) -> Div {
                 .child(icon(Icon::Clock, icon_size::MEDIUM, theme.primary))
                 .child(
                     div()
-                        .font_family(font::SANS)
+                        .font_family(theme.tokens().label_font())
                         .text_size(typography::BODY_MEDIUM.size)
                         .text_color(theme.on_surface_variant)
                         .child(SharedString::from(format!(

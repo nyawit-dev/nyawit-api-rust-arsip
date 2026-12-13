@@ -2,7 +2,7 @@
 
 use ::ui::components;
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, typography};
+use ::ui::theme::{font, mix, typography};
 use ::ui::Theme;
 use domain::websocket::{WsDirection, WsLogEntry, WsState};
 use gpui::{div, prelude::*, SharedString};
@@ -25,7 +25,7 @@ pub fn state_badge(theme: &Theme, state: &WsState) -> gpui::Div {
         .gap_2()
         .h(gpui::px(32.))
         .px_3()
-        .rounded(radius::SM)
+        .rounded(gpui::px(theme.tokens().radius_chip))
         .bg(mix(theme.surface_container_low, color, 0.16))
         .border_1()
         .border_color(color)
@@ -49,7 +49,7 @@ pub fn log_row(theme: &Theme, entry: &WsLogEntry) -> gpui::Div {
         .gap_2()
         .px_3()
         .py_1()
-        .rounded(radius::SM)
+        .rounded(gpui::px(theme.tokens().radius_chip))
         .bg(theme.surface_container_low)
         .child(icon(icon_kind, icon_size::SMALL, color))
         .child(

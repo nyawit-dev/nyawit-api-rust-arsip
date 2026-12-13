@@ -2,7 +2,7 @@
 
 use ::ui::components;
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, state_layer, typography};
+use ::ui::theme::{font, mix, state_layer, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, SharedString, Stateful};
 
@@ -36,7 +36,7 @@ pub fn history_row(
         .min_h(gpui::px(40.))
         .px_3()
         .py_1()
-        .rounded(radius::FULL)
+        .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
@@ -49,7 +49,7 @@ pub fn history_row(
             div()
                 .px_2()
                 .py_1()
-                .rounded(radius::SM)
+                .rounded(gpui::px(theme.tokens().radius_chip))
                 .bg(mix(bg, method_color, 0.18))
                 .font_family(font::MONO)
                 .text_size(typography::LABEL_MEDIUM.size)
@@ -59,7 +59,7 @@ pub fn history_row(
         .child(
             div()
                 .flex_1()
-                .font_family(font::SANS)
+                .font_family(theme.tokens().label_font())
                 .text_size(typography::BODY_MEDIUM.size)
                 .text_color(theme.on_surface)
                 .child(SharedString::from(label)),
@@ -68,7 +68,7 @@ pub fn history_row(
             div()
                 .px_2()
                 .py_1()
-                .rounded(radius::FULL)
+                .rounded(gpui::px(theme.tokens().radius_nav))
                 .bg(mix(bg, status_color, 0.18))
                 .font_family(font::MONO)
                 .text_size(typography::LABEL_MEDIUM.size)

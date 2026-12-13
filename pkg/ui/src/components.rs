@@ -1,46 +1,23 @@
-//! Komponen Material 3 generik bersama — HANYA yang dipakai semua
-//! fitur: tombol berikon, chip, kartu, text field, tab, switch,
-//! checkbox, navigasi rail/drawer, badge, snackbar, dialog.
-//! Komponen khas fitur (tree collection, dropdown method, viewer
-//! response) tinggal di `ui` module feature masing-masing, tetapi
-//! dibangun dari primitif di sini.
+//! Komponen bersama — HANYA yang dipakai semua fitur. Sejak
+//! sistem style (v0.10.0) fungsi di sini TIDAK menggambar
+//! Material 3 langsung: semuanya men-dispatch ke kontrak
+//! `ThemeStyle` style aktif (`theme.style()`), jadi button/chip/
+//! card/tab/nav/field/panel berubah bahasa komponen mengikuti
+//! style terpilih. Komponen kecil tanpa varian struktural
+//! (switch/checkbox/badge/snackbar/dialog) memakai token style
+//! aktif (radius/border/shadow/tipografi label).
 //!
 //! Pola: komponen interaktif mengembalikan `Stateful<Div>` ber-id;
 //! pemanggil memasang handler (`on_mouse_down(cx.listener(...))`)
-//! sendiri, jadi komponen tidak tahu logika aplikasi. State layer
-//! hover/pressed/focus mengikuti opasitas M3 (0.08/0.12/0.12);
-//! GPUI tidak menyediakan ripple, jadi pressed memakai campuran
-//! warna lebih kuat sebagai umpan balik tekan.
+//! sendiri, jadi komponen tidak tahu logika aplikasi.
 
 use gpui::{div, prelude::*, px, Div, ElementId, Rgba, SharedString, Stateful};
 
 use crate::icons::{icon, icon_size, Icon};
-use crate::theme::{font, mix, radius, state_layer, typography, Theme, TypeStyle};
+use crate::style::{apply_shadow, bordered, NavPlacement};
+use crate::theme::{typography, Theme};
 
-fn transparent() -> Rgba {
-    Rgba {
-        r: 0.0,
-        g: 0.0,
-        b: 0.0,
-        a: 0.0,
-    }
-}
-
-fn text_style(element: Div, style: TypeStyle) -> Div {
-    element
-        .text_size(style.size)
-        .line_height(style.line_height)
-        .font_weight(style.weight)
-        .font_family(font::SANS)
-}
-
-fn label(text: impl Into<SharedString>, style: TypeStyle, color: Rgba) -> Div {
-    text_style(div(), style)
-        .text_color(color)
-        .child(text.into())
-}
-
-/// Varian tombol Material 3.
+/// Varian tombol (semantik bersama semua style).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
     Filled,
@@ -50,23 +27,9 @@ pub enum ButtonVariant {
     Text,
 }
 
-fn button_colors(theme: &Theme, variant: ButtonVariant) -> (Rgba, Rgba, Option<Rgba>) {
-    match variant {
-        ButtonVariant::Filled => (theme.primary, theme.on_primary, None),
-        ButtonVariant::Tonal => (
-            theme.secondary_container,
-            theme.on_secondary_container,
-            None,
-        ),
-        ButtonVariant::Elevated => (theme.surface_container_low, theme.primary, None),
-        ButtonVariant::Outlined => (theme.bg, theme.primary, Some(theme.outline)),
-        ButtonVariant::Text => (theme.bg, theme.primary, None),
-    }
-}
-
-/// Tombol M3: radius penuh, tinggi 40, ikon opsional + label.
-/// Semua tombol di aplikasi wajib berikon (masukan pengguna);
-/// `icon: None` hanya untuk kompatibilitas pemanggil lama.
+/// Tombol style aktif: berikon + label. Semua tombol di aplikasi
+/// wajib berikon (masukan pengguna); `icon: None` hanya untuk
+/// kompatibilitas pemanggil lama.
 pub fn button(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -74,37 +37,12 @@ pub fn button(
     icon_kind: Option<Icon>,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let (bg, fg, border) = button_colors(theme, variant);
-    let hover = mix(bg, fg, state_layer::HOVER);
-    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
-    let mut element = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .h(px(40.))
-        .px_4()
-        .rounded(radius::FULL)
-        .bg(bg)
-        .text_color(fg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
-    if let Some(border) = border {
-        element = element.border_1().border_color(border);
-    }
-    if variant == ButtonVariant::Elevated {
-        element = element.shadow_sm();
-    }
-    if let Some(icon_kind) = icon_kind {
-        element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
-    }
-    element.child(label(text, typography::LABEL_LARGE, fg))
+    theme
+        .style()
+        .button(theme, id.into(), variant, icon_kind, text.into())
 }
 
-/// Tombol utama lama = filled M3 (tanpa ikon; migrasi ke `button`).
+/// Tombol utama lama = filled (tanpa ikon; migrasi ke `button`).
 pub fn primary_button(
     theme: &Theme,
     id: &'static str,
@@ -113,7 +51,7 @@ pub fn primary_button(
     button(theme, id, ButtonVariant::Filled, None, text)
 }
 
-/// Tombol sekunder lama = outlined M3 (tanpa ikon; migrasi ke `button`).
+/// Tombol sekunder lama = outlined (tanpa ikon; migrasi ke `button`).
 pub fn ghost_button(
     theme: &Theme,
     id: &'static str,
@@ -122,7 +60,7 @@ pub fn ghost_button(
     button(theme, id, ButtonVariant::Outlined, None, text)
 }
 
-/// Varian icon button M3.
+/// Varian icon button (semantik bersama semua style).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonVariant {
     Standard,
@@ -131,8 +69,7 @@ pub enum IconButtonVariant {
     Outlined,
 }
 
-/// Icon button M3 40x40 radius penuh; `selected` untuk toggle
-/// (terpilih = container terisi + ikon on-container).
+/// Icon button style aktif 40x40; `selected` untuk toggle.
 pub fn icon_button_variant(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -140,46 +77,9 @@ pub fn icon_button_variant(
     variant: IconButtonVariant,
     selected: bool,
 ) -> Stateful<Div> {
-    let (bg, fg, border) = match (variant, selected) {
-        (IconButtonVariant::Filled, true) => (theme.primary, theme.on_primary, None),
-        (IconButtonVariant::Filled, false) => {
-            (theme.surface_container_highest, theme.primary, None)
-        }
-        (IconButtonVariant::Tonal | IconButtonVariant::Standard, true) => (
-            theme.secondary_container,
-            theme.on_secondary_container,
-            None,
-        ),
-        (IconButtonVariant::Tonal, false) => (
-            theme.surface_container_highest,
-            theme.on_surface_variant,
-            None,
-        ),
-        (IconButtonVariant::Outlined, true) => {
-            (theme.inverse_surface, theme.inverse_on_surface, None)
-        }
-        (IconButtonVariant::Outlined, false) => {
-            (theme.bg, theme.on_surface_variant, Some(theme.outline))
-        }
-        (IconButtonVariant::Standard, false) => (theme.bg, theme.on_surface_variant, None),
-    };
-    let hover = mix(bg, fg, state_layer::HOVER);
-    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
-    let mut element = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(40.))
-        .rounded(radius::FULL)
-        .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed));
-    if let Some(border) = border {
-        element = element.border_1().border_color(border);
-    }
-    element.child(icon(icon_kind, icon_size::LARGE, fg))
+    theme
+        .style()
+        .icon_button(theme, id.into(), icon_kind, variant, selected)
 }
 
 /// Icon button standar (paling umum: tutup, hapus, tambah).
@@ -187,94 +87,42 @@ pub fn icon_button(theme: &Theme, id: impl Into<ElementId>, icon_kind: Icon) -> 
     icon_button_variant(theme, id, icon_kind, IconButtonVariant::Standard, false)
 }
 
-/// Extended FAB M3 (tombol Kirim): tinggi 56, radius large,
-/// primary-container, ikon 24 + label, bayangan elevasi.
+/// Tombol aksi utama besar (Kirim/Hubungkan/Panggil) style aktif:
+/// tinggi 56, primary-container, ikon 24 + label.
 pub fn extended_fab(
     theme: &Theme,
     id: impl Into<ElementId>,
     icon_kind: Icon,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let bg = theme.primary_container;
-    let fg = theme.on_primary_container;
-    let hover = mix(bg, fg, state_layer::HOVER);
-    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .h(px(56.))
-        .px_5()
-        .rounded(radius::LG)
-        .bg(bg)
-        .shadow_md()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .child(icon(icon_kind, icon_size::LARGE, fg))
-        .child(label(text, typography::LABEL_LARGE, fg))
+    theme.style().fab(theme, id.into(), icon_kind, text.into())
 }
 
-/// Filter chip M3: terpilih = secondary-container + ikon check.
+/// Filter chip style aktif: terpilih ditandai ikon check.
 pub fn filter_chip(
     theme: &Theme,
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    chip(theme, id, None, text, selected)
+    theme
+        .style()
+        .chip(theme, id.into(), None, text.into(), selected)
 }
 
-/// Assist chip M3: ikon + label, tidak punya state terpilih.
+/// Assist chip style aktif: ikon + label, tanpa state terpilih.
 pub fn assist_chip(
     theme: &Theme,
     id: impl Into<ElementId>,
     icon_kind: Icon,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    chip(theme, id, Some(icon_kind), text, false)
+    theme
+        .style()
+        .chip(theme, id.into(), Some(icon_kind), text.into(), false)
 }
 
-fn chip(
-    theme: &Theme,
-    id: impl Into<ElementId>,
-    icon_kind: Option<Icon>,
-    text: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    let (bg, fg) = if selected {
-        (theme.secondary_container, theme.on_secondary_container)
-    } else {
-        (theme.surface_container_low, theme.on_surface_variant)
-    };
-    let hover = mix(bg, fg, state_layer::HOVER);
-    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
-    let mut element = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_1()
-        .h(px(32.))
-        .px_3()
-        .rounded(radius::SM)
-        .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed));
-    if !selected {
-        element = element.border_1().border_color(theme.outline_variant);
-    }
-    if selected {
-        element = element.child(icon(Icon::Check, icon_size::SMALL, fg));
-    } else if let Some(icon_kind) = icon_kind {
-        element = element.child(icon(icon_kind, icon_size::SMALL, fg));
-    }
-    element.child(label(text, typography::LABEL_LARGE, fg))
-}
-
-/// Varian kartu Material 3.
+/// Varian kartu (semantik bersama semua style).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CardVariant {
     Elevated,
@@ -282,25 +130,17 @@ pub enum CardVariant {
     Outlined,
 }
 
-/// Kartu M3: radius medium, permukaan bertingkat per varian.
+/// Kartu style aktif.
 pub fn card(theme: &Theme, variant: CardVariant) -> Div {
-    let base = div().rounded(radius::MD).p_4();
-    match variant {
-        CardVariant::Elevated => base.bg(theme.surface_container_low).shadow_sm(),
-        CardVariant::Filled => base.bg(theme.surface_container_highest),
-        CardVariant::Outlined => base
-            .bg(theme.surface)
-            .border_1()
-            .border_color(theme.outline_variant),
-    }
+    theme.style().card(theme, variant)
 }
 
-/// Panel lama = kartu outlined M3.
+/// Panel style aktif (kartu outlined padding rapat).
 pub fn panel(theme: &Theme) -> Div {
-    card(theme, CardVariant::Outlined).p_3()
+    theme.style().panel(theme)
 }
 
-/// Spesifikasi text field M3.
+/// Spesifikasi text field bersama semua style.
 pub struct TextField<'a> {
     pub label: &'a str,
     pub value: &'a str,
@@ -325,113 +165,25 @@ impl<'a> TextField<'a> {
     }
 }
 
-fn text_field_shell(
-    theme: &Theme,
-    id: impl Into<ElementId>,
-    spec: &TextField<'_>,
-    filled: bool,
-) -> Stateful<Div> {
-    let label_color = if spec.error {
-        theme.error
-    } else if spec.active {
-        theme.primary
-    } else {
-        theme.on_surface_variant
-    };
-    let border_color = if spec.error {
-        theme.error
-    } else if spec.active {
-        theme.primary
-    } else {
-        theme.outline
-    };
-    let mut field = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(56.))
-        .px_4()
-        .py_2()
-        .bg(if filled {
-            theme.surface_container_highest
-        } else {
-            theme.surface_container_low
-        })
-        .text_color(theme.on_surface)
-        .font_family(if spec.mono { font::MONO } else { font::SANS })
-        .text_size(typography::BODY_LARGE.size)
-        .line_height(typography::BODY_LARGE.line_height);
-    field = if filled {
-        // Filled: sudut atas medium, indikator bawah 2px saat aktif.
-        field
-            .rounded_t(radius::XS)
-            .border_b_2()
-            .border_color(border_color)
-    } else {
-        field
-            .rounded(radius::XS)
-            .border_1()
-            .border_color(border_color)
-    };
-    if let Some(leading) = spec.leading {
-        field = field.child(icon(leading, icon_size::LARGE, theme.on_surface_variant));
-    }
-    let value = if spec.value.is_empty() {
-        " ".to_string()
-    } else {
-        spec.value.to_string()
-    };
-    field = field.child(div().flex_1().child(SharedString::from(value)));
-    if spec.error {
-        field = field.child(icon(Icon::Close, icon_size::MEDIUM, theme.error));
-    }
-    let mut column = div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(label(
-            spec.label.to_string(),
-            typography::LABEL_MEDIUM,
-            label_color,
-        ))
-        .child(field);
-    if let Some(supporting) = spec.supporting {
-        column = column.child(
-            label(
-                supporting.to_string(),
-                typography::BODY_SMALL,
-                if spec.error {
-                    theme.error
-                } else {
-                    theme.on_surface_variant
-                },
-            )
-            .px_4(),
-        );
-    }
-    column
-}
-
-/// Text field outlined M3: label + supporting text + ikon leading.
+/// Text field style aktif (varian outlined M3 / padanannya).
 pub fn outlined_text_field(
     theme: &Theme,
     id: impl Into<ElementId>,
     spec: &TextField<'_>,
 ) -> Stateful<Div> {
-    text_field_shell(theme, id, spec, false)
+    theme.style().text_field(theme, id.into(), spec, false)
 }
 
-/// Text field filled M3: permukaan terisi + indikator bawah.
+/// Text field style aktif (varian filled M3 / padanannya).
 pub fn filled_text_field(
     theme: &Theme,
     id: impl Into<ElementId>,
     spec: &TextField<'_>,
 ) -> Stateful<Div> {
-    text_field_shell(theme, id, spec, true)
+    theme.style().text_field(theme, id.into(), spec, true)
 }
 
-/// Field lama = outlined M3 tanpa supporting/leading.
+/// Field lama = outlined tanpa supporting/leading.
 pub fn text_field(
     theme: &Theme,
     id: &'static str,
@@ -445,8 +197,8 @@ pub fn text_field(
     outlined_text_field(theme, id, &spec)
 }
 
-/// Tab M3 dengan indikator aktif (garis primary 3px radius penuh)
-/// dan ikon opsional.
+/// Tab style aktif (indikator/pill/blok/kurung siku/underline
+/// tergantung style) dengan ikon opsional. Nama lama dipertahankan.
 pub fn m3_tab(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -454,40 +206,12 @@ pub fn m3_tab(
     text: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    let fg = if selected {
-        theme.primary
-    } else {
-        theme.on_surface_variant
-    };
-    let hover_bg = mix(theme.bg, fg, state_layer::HOVER);
-    let mut row = div().flex().items_center().gap_2().px_4().pt_2();
-    if let Some(icon_kind) = icon_kind {
-        row = row.child(icon(icon_kind, icon_size::MEDIUM, fg));
-    }
-    row = row.child(label(text, typography::TITLE_SMALL, fg));
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .child(row)
-        .child(
-            div()
-                .h(px(3.))
-                .w_full()
-                .rounded(radius::FULL)
-                .bg(if selected {
-                    theme.primary
-                } else {
-                    transparent()
-                }),
-        )
+    theme
+        .style()
+        .tab(theme, id.into(), icon_kind, text.into(), selected)
 }
 
-/// Item navigation rail M3: indikator pill + ikon + label kecil.
+/// Item navigation rail style aktif: indikator + ikon + label kecil.
 pub fn navigation_rail_item(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -495,37 +219,17 @@ pub fn navigation_rail_item(
     text: impl Into<SharedString>,
     active: bool,
 ) -> Stateful<Div> {
-    let (indicator, fg) = if active {
-        (theme.secondary_container, theme.on_secondary_container)
-    } else {
-        (transparent(), theme.on_surface_variant)
-    };
-    let hover = mix(theme.surface_container_low, fg, state_layer::HOVER);
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .py_1()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(56.))
-                .h(px(32.))
-                .rounded(radius::FULL)
-                .bg(indicator)
-                .child(icon(icon_kind, icon_size::LARGE, fg)),
-        )
-        .child(label(text, typography::LABEL_MEDIUM, fg))
+    theme.style().nav_item(
+        theme,
+        id.into(),
+        NavPlacement::Rail,
+        icon_kind,
+        text.into(),
+        active,
+    )
 }
 
-/// Item navigation drawer M3: baris pill penuh ikon + label,
-/// aktif = secondary-container.
+/// Item navigation drawer style aktif: baris ikon + label.
 pub fn navigation_drawer_item(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -533,31 +237,32 @@ pub fn navigation_drawer_item(
     text: impl Into<SharedString>,
     active: bool,
 ) -> Stateful<Div> {
-    let (bg, fg) = if active {
-        (theme.secondary_container, theme.on_secondary_container)
-    } else {
-        (transparent(), theme.on_surface_variant)
-    };
-    let hover = mix(theme.surface_container_low, fg, state_layer::HOVER);
-    let pressed = mix(theme.surface_container_low, fg, state_layer::PRESSED);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .h(px(56.))
-        .px_4()
-        .rounded(radius::FULL)
-        .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .child(icon(icon_kind, icon_size::LARGE, fg))
-        .child(label(text, typography::LABEL_LARGE, fg))
+    theme.style().nav_item(
+        theme,
+        id.into(),
+        NavPlacement::Drawer,
+        icon_kind,
+        text.into(),
+        active,
+    )
 }
 
-/// Switch M3: track 52x32, thumb membesar + ikon check saat on.
+fn small_label(theme: &Theme, text: &str, color: Rgba) -> Div {
+    let tokens = theme.tokens();
+    div()
+        .text_size(typography::LABEL_SMALL.size)
+        .line_height(typography::LABEL_SMALL.line_height)
+        .font_weight(tokens.label_weight)
+        .font_family(tokens.label_font())
+        .text_color(color)
+        .child(SharedString::from(tokens.transform_label(text)))
+}
+
+/// Switch mengikuti token style: track 52x32, radius chip style
+/// (pill di M3/glass/soft, kotak di brutalist/terminal, kecil di
+/// minimal), thumb + ikon check saat on.
 pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    let tokens = theme.tokens();
     let track = if on {
         theme.primary
     } else {
@@ -568,7 +273,7 @@ pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div
         .flex()
         .items_center()
         .justify_center()
-        .rounded(radius::FULL)
+        .rounded(px(tokens.radius_chip))
         .bg(thumb_color);
     thumb = if on {
         thumb
@@ -584,48 +289,69 @@ pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div
         .w(px(52.))
         .h(px(32.))
         .px_1()
-        .rounded(radius::FULL)
+        .rounded(px(tokens.radius_chip))
         .bg(track)
         .cursor_pointer()
         .child(thumb);
     element = if on {
         element.justify_end()
     } else {
-        element
-            .justify_start()
-            .border_1()
-            .border_color(theme.outline)
+        bordered(
+            element.justify_start(),
+            tokens.border_width.max(1.),
+            theme.outline,
+        )
     };
+    if tokens.border_width >= 3. {
+        element = bordered(element, 3., theme.outline);
+    }
     element
 }
 
-/// Checkbox M3 18px: tercentang = primary + ikon check.
+/// Checkbox 18px mengikuti radius field style; tercentang =
+/// primary + ikon check.
 pub fn checkbox(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
-    let mut element = div()
+    let tokens = theme.tokens();
+    let element = div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
         .size(px(18.))
-        .rounded(radius::XS)
+        .rounded(px(tokens.radius_field.min(6.)))
         .cursor_pointer();
-    element = if checked {
-        element
+    if checked {
+        let checked = element
             .bg(theme.primary)
-            .child(icon(Icon::Check, px(14.), theme.on_primary))
+            .child(icon(Icon::Check, px(14.), theme.on_primary));
+        if tokens.border_width >= 3. {
+            bordered(checked, 3., theme.outline)
+        } else {
+            checked
+        }
     } else {
-        element.border_1().border_color(theme.on_surface_variant)
-    };
-    element
+        bordered(
+            element,
+            tokens.border_width.max(1.),
+            theme.on_surface_variant,
+        )
+    }
 }
 
-/// Divider M3 (outline-variant, 1px, lebar penuh).
+/// Divider (outline-variant; tebal mengikuti border style,
+/// maks 2px supaya tidak mendominasi).
 pub fn divider(theme: &Theme) -> Div {
-    div().h(px(1.)).w_full().bg(theme.outline_variant)
+    let tokens = theme.tokens();
+    div()
+        .h(px(tokens.border_width.clamp(1., 2.)))
+        .w_full()
+        .bg(theme.outline_variant)
 }
 
-/// Badge M3 kecil (error container) untuk hitungan/status.
+/// Badge kecil (error) untuk hitungan/status; radius chip style.
 pub fn badge(theme: &Theme, text: impl Into<SharedString>) -> Div {
+    let tokens = theme.tokens();
+    let text: SharedString = text.into();
     div()
         .flex()
         .items_center()
@@ -633,18 +359,18 @@ pub fn badge(theme: &Theme, text: impl Into<SharedString>) -> Div {
         .min_w(px(16.))
         .h(px(16.))
         .px_1()
-        .rounded(radius::FULL)
+        .rounded(px(tokens.radius_chip))
         .bg(theme.error)
-        .child(label(text, typography::LABEL_SMALL, theme.on_error))
+        .child(small_label(theme, &text, theme.on_error))
 }
 
 /// Titik badge (indikator dirty/aktif tanpa angka).
 pub fn dot_badge(color: Rgba) -> Div {
-    div().size(px(8.)).rounded(radius::FULL).bg(color)
+    div().size(px(8.)).rounded(px(999.)).bg(color)
 }
 
-/// Snackbar M3: inverse-surface, ikon, pesan, aksi teks opsional.
-/// Seluruh permukaan bisa diklik (handler dipasang pemanggil).
+/// Snackbar style aktif: inverse-surface, ikon, pesan, aksi teks
+/// opsional. Seluruh permukaan bisa diklik (handler pemanggil).
 pub fn snackbar(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -652,6 +378,8 @@ pub fn snackbar(
     message: impl Into<SharedString>,
     action: Option<&str>,
 ) -> Stateful<Div> {
+    let tokens = theme.tokens();
+    let message: SharedString = message.into();
     let mut element = div()
         .id(id)
         .flex()
@@ -659,59 +387,85 @@ pub fn snackbar(
         .gap_3()
         .px_4()
         .py_3()
-        .rounded(radius::XS)
+        .rounded(px(tokens.radius_chip))
         .bg(theme.inverse_surface)
-        .shadow_md()
         .cursor_pointer()
         .child(icon(icon_kind, icon_size::MEDIUM, theme.inverse_on_surface))
-        .child(label(
-            message,
-            typography::BODY_MEDIUM,
-            theme.inverse_on_surface,
-        ));
+        .child(
+            div()
+                .text_size(typography::BODY_MEDIUM.size)
+                .line_height(typography::BODY_MEDIUM.line_height)
+                .font_family(tokens.label_font())
+                .text_color(theme.inverse_on_surface)
+                .child(message),
+        );
+    element = apply_shadow(element, &tokens, theme, 2);
+    if tokens.border_width >= 3. {
+        element = bordered(element, 3., theme.outline);
+    }
     if let Some(action) = action {
-        element = element.child(label(
-            action.to_string(),
-            typography::LABEL_LARGE,
-            theme.inverse_primary,
-        ));
+        element = element.child(small_label(theme, action, theme.inverse_primary));
     }
     element
 }
 
-/// Permukaan dialog M3: radius extra-large, surface-container-high,
-/// judul headline-small + isi body-medium.
+/// Permukaan dialog style aktif: radius kartu, surface-container-
+/// high, judul + isi mengikuti tipografi label style.
 pub fn dialog_surface(
     theme: &Theme,
     title: impl Into<SharedString>,
     body: impl Into<SharedString>,
 ) -> Div {
-    div()
+    let tokens = theme.tokens();
+    let title: SharedString = title.into();
+    let body: SharedString = body.into();
+    let element = div()
         .flex()
         .flex_col()
         .gap_4()
         .p_6()
-        .rounded(radius::XL)
+        .rounded(px(tokens.radius_card))
         .bg(theme.surface_container_high)
-        .shadow_lg()
-        .child(label(title, typography::HEADLINE_SMALL, theme.on_surface))
-        .child(label(
-            body,
-            typography::BODY_MEDIUM,
-            theme.on_surface_variant,
-        ))
+        .child(
+            div()
+                .text_size(typography::HEADLINE_SMALL.size)
+                .line_height(typography::HEADLINE_SMALL.line_height)
+                .font_weight(tokens.label_weight)
+                .font_family(tokens.label_font())
+                .text_color(theme.on_surface)
+                .child(SharedString::from(tokens.transform_label(&title))),
+        )
+        .child(
+            div()
+                .text_size(typography::BODY_MEDIUM.size)
+                .line_height(typography::BODY_MEDIUM.line_height)
+                .font_family(tokens.label_font())
+                .text_color(theme.on_surface_variant)
+                .child(body),
+        );
+    let element = apply_shadow(element, &tokens, theme, 2);
+    if tokens.border_width >= 3. {
+        bordered(element, 3., theme.outline)
+    } else {
+        element
+    }
 }
 
-/// Judul seksi bersama: ikon primary + label title-small.
+/// Judul seksi bersama: ikon primary + label title-small style.
 pub fn section_title(theme: &Theme, icon_kind: Icon, text: &str) -> Div {
+    let tokens = theme.tokens();
     div()
         .flex()
         .items_center()
         .gap_2()
         .child(icon(icon_kind, icon_size::MEDIUM, theme.primary))
-        .child(label(
-            text.to_string(),
-            typography::TITLE_SMALL,
-            theme.on_surface,
-        ))
+        .child(
+            div()
+                .text_size(typography::TITLE_SMALL.size)
+                .line_height(typography::TITLE_SMALL.line_height)
+                .font_weight(tokens.label_weight)
+                .font_family(tokens.label_font())
+                .text_color(theme.on_surface)
+                .child(SharedString::from(tokens.transform_label(text))),
+        )
 }

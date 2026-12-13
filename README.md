@@ -9,10 +9,14 @@ penting ditulis dalam Bahasa Indonesia.
 
 ![Editor POST dengan body JSON](docs/screenshots/editor-post.png)
 
-*Pratinjau tampilan Material 3 obsidian/cyan (mockup PIL dari
-token desain pkg/ui — rail, drawer, chip, FAB, tab indikator;
-bukan tangkapan layar asli, jendela GPUI asli perlu desktop).
-Katalog komponen + ikon: [docs/COMPONENTS.md](docs/COMPONENTS.md).*
+*Pratinjau tampilan style Material 3 obsidian/cyan (mockup PIL
+dari token desain pkg/ui; bukan tangkapan layar asli, jendela
+GPUI asli perlu desktop). Tema adalah sistem style komponen
+seperti launcher-tv — 6 style (Material 3, Glass, Brutalist,
+Soft, Terminal, Minimal Light), tiap style bahasa komponennya
+sendiri, diganti live di Settings dan tersimpan di
+settings.yaml. Mockup per style: docs/screenshots/style-*.png.
+Katalog komponen + style: [docs/COMPONENTS.md](docs/COMPONENTS.md).*
 
 ## Struktur modul
 
@@ -95,7 +99,7 @@ sebenarnya adalah layout di atas.
 |---|---|---|
 | `domain/` | `model/` (Request/Response/Collection/Environment, model WS/SSE, skema GraphQL, parser .proto), `contract/` (trait transport + repository), `service/` (signing auth, substitusi `{{variabel}}`, assertion, encoding), `usecase/` (struct + `execute()`). Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai interface, generics untuk DI, serde, unit test |
 | `core/` (paket `nyawit-core`) | Implementasi contract domain: `repository/` Yaml*Repository file YAML lokal, `transport/` HTTP reqwest + WebSocket tokio-tungstenite + SSE + GraphQL introspection + gRPC tonic/protox/prost-reflect, `service/` token OAuth2 + TLS proxy/CA/mTLS + logging | async/await, `Result` + `?`, implementasi trait crate lain, associated type |
-| `pkg/ui/` | Desain Material 3 obsidian/cyan: role warna, tipografi, state layer, ikon vektor SVG (33), komponen generik berikon (tombol, chip, kartu, field, tab, rail/drawer, switch) — katalog di docs/COMPONENTS.md | memisahkan desain bersama dari fitur |
+| `pkg/ui/` | Sistem style komponen (kontrak `ThemeStyle`, registry 6 style: Material3/Glass/Brutalist/Soft/Terminal/MinimalLight), token warna+struktural per style, ikon vektor SVG (33), komponen bersama berikon yang men-dispatch ke style aktif — katalog di docs/COMPONENTS.md | memisahkan desain bersama dari fitur |
 | `pkg/feature/collections/` | Sidebar pohon collection, badge method, item tree — UI-nya sendiri di `src/ui.rs` | entity GPUI, `EventEmitter` |
 | `pkg/feature/editor/` | Editor jenis request (HTTP/GraphQL/WebSocket/gRPC), method/URL/headers/auth/body, GraphQL docs explorer + visual builder — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
 | `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` | render dari state |

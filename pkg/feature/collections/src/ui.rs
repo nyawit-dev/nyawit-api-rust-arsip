@@ -1,9 +1,10 @@
 //! UI khas fitur collections: item drawer + chip method + judul.
-//! Dibangun dari primitif M3 pkg/ui (drawer item, chip, ikon).
+//! Dibangun dari kontrak style pkg/ui (drawer item, chip, ikon);
+//! radius/font mengikuti token style aktif.
 
 use ::ui::components;
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, typography};
+use ::ui::theme::{font, mix, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, SharedString, Stateful};
 
@@ -15,7 +16,7 @@ pub fn method_badge(theme: &Theme, method: &str) -> gpui::Div {
         .items_center()
         .h(gpui::px(24.))
         .px_2()
-        .rounded(radius::SM)
+        .rounded(gpui::px(theme.tokens().radius_chip))
         .bg(mix(theme.surface_container_low, color, 0.18))
         .text_color(color)
         .font_family(font::MONO)
@@ -24,8 +25,8 @@ pub fn method_badge(theme: &Theme, method: &str) -> gpui::Div {
         .child(SharedString::from(method.to_string()))
 }
 
-/// Item pohon collection/request sebagai navigation drawer item
-/// M3: folder untuk collection, send untuk request + chip method.
+/// Item pohon collection/request: folder untuk collection,
+/// send untuk request + chip method; bentuk mengikuti style.
 pub fn tree_item(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
@@ -47,10 +48,10 @@ pub fn tree_item(
         .min_h(gpui::px(40.))
         .px_3()
         .py_1()
-        .rounded(radius::FULL)
+        .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .text_color(fg)
-        .font_family(font::SANS)
+        .font_family(theme.tokens().label_font())
         .text_size(typography::LABEL_LARGE.size)
         .cursor_pointer()
         .hover(move |s| s.bg(hover));

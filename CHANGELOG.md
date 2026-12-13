@@ -2,6 +2,42 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.10.0] - 2026-12-14
+
+### Added
+- Sistem style tema seperti launcher-tv (keputusan pengguna:
+  tema bukan ganti warna, tiap style komponennya berbeda).
+  Kontrak `ThemeStyle` di `pkg/ui/src/style.rs`: tiap style
+  menyediakan button, icon-button, FAB, chip, card, panel,
+  text-field, tab, sidebar/nav item (rail+drawer), dan
+  backdrop di balik kontrak bersama; registry `style_of`
+  match exhaustive. Token struktural per style (radius
+  button/card/chip/field/nav/fab, ketebalan border, jenis
+  shadow, jenis tab/nav/field/backdrop, uppercase/mono label,
+  translusensi) + palet warna sendiri.
+- 6 style: Material3 (obsidian/cyan, pill, tab indikator,
+  elevasi M3), Glass (lapisan translusen di atas backdrop
+  aurora, radius besar, border lembut, tab pill), Brutalist
+  (sudut keras, border 3px, shadow offset tanpa blur, label
+  uppercase bold, tab blok, backdrop kertas+bar aksen), Soft
+  (neumorphic pill, shadow lembut luar/dalam, field+tab cekung
+  inset, backdrop wash pastel), Terminal (mono di mana-mana,
+  kotak, tab kurung siku `[ label ]`, nav prompt `>`, field
+  label `>`, backdrop scanline, hijau/amber di hitam),
+  MinimalLight (permukaan terang, border hairline, radius
+  kecil, field underline, tab underline tipis).
+- Fitur merender lewat kontrak: fungsi `components::*`
+  men-dispatch ke `theme.style()`, helper UI fitur memakai
+  token style aktif, shell menyalurkan tema sebagai state ke
+  semua fitur/tab (`set_theme`). Switch live di Settings
+  (chip per style + deskripsi), tersimpan
+  `theme_style: <slug>` di settings.yaml (domain
+  `Settings.theme_style`, settings lama tanpa field =
+  Material 3).
+- Mockup PIL per style `docs/screenshots/style-*.png`
+  (caption jujur di gambar: mockup dari token, bukan
+  tangkapan asli), katalog style di docs/COMPONENTS.md.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added

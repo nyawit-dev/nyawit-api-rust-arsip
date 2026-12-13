@@ -104,6 +104,13 @@ pub struct CollectionsView {
 }
 
 impl CollectionsView {
+    /// Ganti style tema live dari shell (Settings): tema baru
+    /// membawa palet + kontrak komponen style terpilih.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     pub fn new(theme: Theme, collections: Vec<Collection>, cx: &mut Context<Self>) -> Self {
         let expanded = (0..collections.len())
             .map(|index| format!("{index}:"))

@@ -88,6 +88,13 @@ pub struct ResponseView {
 }
 
 impl ResponseView {
+    /// Ganti style tema live dari shell (Settings): tema baru
+    /// membawa palet + kontrak komponen style terpilih.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             theme,

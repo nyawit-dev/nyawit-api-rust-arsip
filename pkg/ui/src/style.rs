@@ -1,0 +1,1760 @@
+//! Sistem style tema seperti launcher-tv: tema BUKAN ganti warna.
+//! Tiap style punya bahasa komponen sendiri — bentuk (radius),
+//! ketebalan border, jenis shadow, indikator tab, indikator
+//! navigasi, bentuk text field, backdrop, dan tipografi label —
+//! di balik kontrak bersama [`ThemeStyle`].
+//!
+//! Fitur menerima `Theme` dari shell (state aplikasi) dan merender
+//! lewat `theme.style()` / fungsi `components::*` yang men-dispatch
+//! ke kontrak ini; fitur tidak boleh meng-hardcode komponen
+//! Material 3. Registry [`style_of`] adalah `match` exhaustive:
+//! menambah style baru memaksa semua komponennya didefinisikan.
+//!
+//! Style: Material3 (obsidian/cyan), Glass (translusen, radius
+//! besar), Brutalist (sudut keras, border tebal, shadow offset,
+//! uppercase), Soft (neumorphic pill), Terminal (mono, kotak,
+//! scanline, hijau/amber), `MinimalLight` (terang, hairline).
+
+use gpui::{
+    div, prelude::*, px, rgb, BoxShadow, Div, ElementId, FontWeight, Rgba, SharedString, Stateful,
+    Styled,
+};
+
+use crate::components::{ButtonVariant, CardVariant, IconButtonVariant, TextField};
+use crate::icons::{icon, icon_size, Icon};
+use crate::theme::{font, mix, state_layer, typography, Theme, TypeStyle};
+
+/// Identitas style; slug sama dengan `domain::ThemeStyle` di
+/// settings.yaml (pemetaan exhaustive ada di shell app, pkg/ui
+/// tidak bergantung domain).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StyleId {
+    Material3,
+    Glass,
+    Brutalist,
+    Soft,
+    Terminal,
+    MinimalLight,
+}
+
+impl StyleId {
+    pub const ALL: [StyleId; 6] = [
+        StyleId::Material3,
+        StyleId::Glass,
+        StyleId::Brutalist,
+        StyleId::Soft,
+        StyleId::Terminal,
+        StyleId::MinimalLight,
+    ];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            StyleId::Material3 => "material3",
+            StyleId::Glass => "glass",
+            StyleId::Brutalist => "brutalist",
+            StyleId::Soft => "soft",
+            StyleId::Terminal => "terminal",
+            StyleId::MinimalLight => "minimal-light",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StyleId::Material3 => "Material 3",
+            StyleId::Glass => "Glass",
+            StyleId::Brutalist => "Brutalist",
+            StyleId::Soft => "Soft",
+            StyleId::Terminal => "Terminal",
+            StyleId::MinimalLight => "Minimal Light",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            StyleId::Material3 => "Obsidian/cyan, pill, indikator tab, elevasi M3",
+            StyleId::Glass => "Lapisan translusen di atas aurora, radius besar, border lembut",
+            StyleId::Brutalist => "Sudut keras, border 3px, shadow offset, label uppercase",
+            StyleId::Soft => "Neumorphic: pill, shadow lembut luar dan dalam",
+            StyleId::Terminal => "Mono di mana-mana, kotak, scanline, hijau/amber di hitam",
+            StyleId::MinimalLight => "Permukaan terang, border hairline, radius kecil",
+        }
+    }
+
+    pub fn from_slug(text: &str) -> Option<StyleId> {
+        StyleId::ALL
+            .into_iter()
+            .find(|style| style.slug() == text.trim().to_ascii_lowercase())
+    }
+}
+
+/// Bahasa shadow satu style.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShadowKind {
+    /// Elevasi Material 3 (`shadow_sm`/`md`/`lg`).
+    Elevation,
+    /// Glow lembut berwarna primary + highlight inset atas.
+    GlassGlow,
+    /// Shadow keras bergeser tanpa blur (brutalist).
+    OffsetHard,
+    /// Dua shadow lembut berlawanan arah (neumorphic).
+    Neumorphic,
+    /// Tanpa shadow (terminal).
+    None,
+    /// Garis bawah 1px sangat tipis (minimal).
+    Hairline,
+}
+
+/// Bentuk tab aktif satu style.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TabKind {
+    /// Garis indikator primary di bawah label (M3).
+    Indicator,
+    /// Pill translusen terisi (glass).
+    Pill,
+    /// Blok kotak terisi + border tebal (brutalist).
+    Block,
+    /// Pill cekung dengan shadow inset (soft).
+    InsetPill,
+    /// Teks mono berkurung siku `[ label ]` (terminal).
+    Bracket,
+    /// Garis bawah tipis 2px (minimal).
+    Underline,
+}
+
+/// Bentuk item navigasi aktif satu style.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NavKind {
+    /// Indikator pill secondary-container (M3).
+    Pill,
+    /// Pill translusen + border lembut (glass).
+    GlassPill,
+    /// Blok kotak + border tebal (brutalist).
+    BlockBar,
+    /// Pill cekung shadow inset (soft).
+    SoftInset,
+    /// Kotak + bar kiri + prompt `>` (terminal).
+    PromptBar,
+    /// Bar kiri tipis + latar sangat muda (minimal).
+    HairlineBar,
+}
+
+/// Bentuk text field satu style.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FieldKind {
+    /// Outlined/filled Material 3.
+    Outlined,
+    /// Translusen radius besar border lembut (glass).
+    Glass,
+    /// Kotak border tebal (brutalist).
+    Boxed,
+    /// Cekung shadow inset tanpa border (soft).
+    Inset,
+    /// Kotak hijau mono, label berprefix `>` (terminal).
+    TerminalBox,
+    /// Hanya garis bawah hairline (minimal).
+    Underline,
+}
+
+/// Latar jendela satu style.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BackdropKind {
+    /// Obsidian polos (M3).
+    Flat,
+    /// Bola aurora cyan/violet di belakang lapisan kaca (glass).
+    Aurora,
+    /// Kertas krem + bar aksen tebal (brutalist).
+    Paper,
+    /// Wash lembut dua bola pastel (soft).
+    SoftWash,
+    /// Garis scanline horizontal (terminal).
+    Scanlines,
+    /// Terang polos + hairline atas (minimal).
+    LightFlat,
+}
+
+/// Penempatan item navigasi: rail sempit atau drawer lebar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NavPlacement {
+    Rail,
+    Drawer,
+}
+
+/// Token satu style: palet warna + bahasa komponen struktural.
+/// Radius/border dalam px (f32) supaya bisa diuji bedanya.
+#[derive(Clone, Copy)]
+pub struct StyleTokens {
+    pub palette: Theme,
+    pub radius_button: f32,
+    pub radius_card: f32,
+    pub radius_chip: f32,
+    pub radius_field: f32,
+    pub radius_nav: f32,
+    pub radius_fab: f32,
+    pub border_width: f32,
+    pub shadow: ShadowKind,
+    pub tab: TabKind,
+    pub nav: NavKind,
+    pub field: FieldKind,
+    pub backdrop: BackdropKind,
+    pub uppercase_labels: bool,
+    pub mono_labels: bool,
+    pub translucent: bool,
+    pub label_weight: FontWeight,
+}
+
+impl StyleTokens {
+    pub fn label_font(&self) -> &'static str {
+        if self.mono_labels {
+            font::MONO
+        } else {
+            font::SANS
+        }
+    }
+
+    pub fn transform_label(&self, text: &str) -> String {
+        if self.uppercase_labels {
+            text.to_uppercase()
+        } else {
+            text.to_string()
+        }
+    }
+}
+
+/// Kontrak komponen satu style tema. Setiap style menyediakan
+/// SEMUA komponen ini; fitur merender lewat kontrak, bukan
+/// komponen Material 3 langsung.
+pub trait ThemeStyle {
+    fn id(&self) -> StyleId;
+    fn tokens(&self) -> StyleTokens;
+    fn button(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        variant: ButtonVariant,
+        icon_kind: Option<Icon>,
+        text: SharedString,
+    ) -> Stateful<Div>;
+    fn icon_button(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        icon_kind: Icon,
+        variant: IconButtonVariant,
+        selected: bool,
+    ) -> Stateful<Div>;
+    fn fab(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        icon_kind: Icon,
+        text: SharedString,
+    ) -> Stateful<Div>;
+    fn chip(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        icon_kind: Option<Icon>,
+        text: SharedString,
+        selected: bool,
+    ) -> Stateful<Div>;
+    fn card(&self, theme: &Theme, variant: CardVariant) -> Div;
+    fn panel(&self, theme: &Theme) -> Div;
+    fn text_field(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        spec: &TextField<'_>,
+        filled: bool,
+    ) -> Stateful<Div>;
+    fn tab(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        icon_kind: Option<Icon>,
+        text: SharedString,
+        selected: bool,
+    ) -> Stateful<Div>;
+    fn nav_item(
+        &self,
+        theme: &Theme,
+        id: ElementId,
+        placement: NavPlacement,
+        icon_kind: Icon,
+        text: SharedString,
+        active: bool,
+    ) -> Stateful<Div>;
+    /// Akar jendela: latar + dekorasi backdrop style ini. Shell
+    /// menambahkan isi sebagai child sesudahnya.
+    fn backdrop(&self, theme: &Theme) -> Div;
+}
+
+/// Registry style: match exhaustive, style baru tidak bisa lolos
+/// tanpa komponen lengkap.
+pub fn style_of(id: StyleId) -> &'static dyn ThemeStyle {
+    match id {
+        StyleId::Material3 => &Material3Style,
+        StyleId::Glass => &GlassStyle,
+        StyleId::Brutalist => &BrutalistStyle,
+        StyleId::Soft => &SoftStyle,
+        StyleId::Terminal => &TerminalStyle,
+        StyleId::MinimalLight => &MinimalLightStyle,
+    }
+}
+
+pub fn all_styles() -> [&'static dyn ThemeStyle; 6] {
+    StyleId::ALL.map(style_of)
+}
+
+pub struct Material3Style;
+pub struct GlassStyle;
+pub struct BrutalistStyle;
+pub struct SoftStyle;
+pub struct TerminalStyle;
+pub struct MinimalLightStyle;
+
+macro_rules! impl_theme_style {
+    ($struct_name:ty, $id:expr, $tokens:expr) => {
+        impl ThemeStyle for $struct_name {
+            fn id(&self) -> StyleId {
+                $id
+            }
+            fn tokens(&self) -> StyleTokens {
+                $tokens
+            }
+            fn button(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                variant: ButtonVariant,
+                icon_kind: Option<Icon>,
+                text: SharedString,
+            ) -> Stateful<Div> {
+                render_button(&self.tokens(), theme, id, variant, icon_kind, &text)
+            }
+            fn icon_button(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                icon_kind: Icon,
+                variant: IconButtonVariant,
+                selected: bool,
+            ) -> Stateful<Div> {
+                render_icon_button(&self.tokens(), theme, id, icon_kind, variant, selected)
+            }
+            fn fab(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                icon_kind: Icon,
+                text: SharedString,
+            ) -> Stateful<Div> {
+                render_fab(&self.tokens(), theme, id, icon_kind, &text)
+            }
+            fn chip(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                icon_kind: Option<Icon>,
+                text: SharedString,
+                selected: bool,
+            ) -> Stateful<Div> {
+                render_chip(&self.tokens(), theme, id, icon_kind, &text, selected)
+            }
+            fn card(&self, theme: &Theme, variant: CardVariant) -> Div {
+                render_card(&self.tokens(), theme, variant)
+            }
+            fn panel(&self, theme: &Theme) -> Div {
+                render_card(&self.tokens(), theme, CardVariant::Outlined).p_3()
+            }
+            fn text_field(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                spec: &TextField<'_>,
+                filled: bool,
+            ) -> Stateful<Div> {
+                render_text_field(&self.tokens(), theme, id, spec, filled)
+            }
+            fn tab(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                icon_kind: Option<Icon>,
+                text: SharedString,
+                selected: bool,
+            ) -> Stateful<Div> {
+                render_tab(&self.tokens(), theme, id, icon_kind, &text, selected)
+            }
+            fn nav_item(
+                &self,
+                theme: &Theme,
+                id: ElementId,
+                placement: NavPlacement,
+                icon_kind: Icon,
+                text: SharedString,
+                active: bool,
+            ) -> Stateful<Div> {
+                render_nav_item(
+                    &self.tokens(),
+                    theme,
+                    id,
+                    placement,
+                    icon_kind,
+                    &text,
+                    active,
+                )
+            }
+            fn backdrop(&self, theme: &Theme) -> Div {
+                render_backdrop(&self.tokens(), theme)
+            }
+        }
+    };
+}
+
+impl_theme_style!(Material3Style, StyleId::Material3, material3_tokens());
+impl_theme_style!(GlassStyle, StyleId::Glass, glass_tokens());
+impl_theme_style!(BrutalistStyle, StyleId::Brutalist, brutalist_tokens());
+impl_theme_style!(SoftStyle, StyleId::Soft, soft_tokens());
+impl_theme_style!(TerminalStyle, StyleId::Terminal, terminal_tokens());
+impl_theme_style!(
+    MinimalLightStyle,
+    StyleId::MinimalLight,
+    minimal_light_tokens()
+);
+
+fn alpha(color: Rgba, factor: f32) -> Rgba {
+    color.opacity(factor)
+}
+
+fn material3_tokens() -> StyleTokens {
+    StyleTokens {
+        palette: Theme::obsidian(),
+        radius_button: 999.,
+        radius_card: 12.,
+        radius_chip: 8.,
+        radius_field: 4.,
+        radius_nav: 999.,
+        radius_fab: 16.,
+        border_width: 1.,
+        shadow: ShadowKind::Elevation,
+        tab: TabKind::Indicator,
+        nav: NavKind::Pill,
+        field: FieldKind::Outlined,
+        backdrop: BackdropKind::Flat,
+        uppercase_labels: false,
+        mono_labels: false,
+        translucent: false,
+        label_weight: FontWeight::MEDIUM,
+    }
+}
+
+fn glass_tokens() -> StyleTokens {
+    let mut palette = Theme::obsidian();
+    palette.style_id = StyleId::Glass;
+    palette.bg = rgb(0x0b_10_26);
+    palette.mantle = alpha(rgb(0x14_1c_3a), 0.72);
+    palette.surface = alpha(rgb(0x1b_23_40), 0.62);
+    palette.border = alpha(rgb(0x9d_b8_e8), 0.35);
+    palette.divider = alpha(rgb(0x9d_b8_e8), 0.25);
+    palette.text = rgb(0xf2_f7_ff);
+    palette.text_muted = rgb(0xa9_bc_d8);
+    palette.accent = rgb(0x38_e1_ff);
+    palette.accent_dim = rgb(0x22_b8_cf);
+    palette.primary = rgb(0x38_e1_ff);
+    palette.on_primary = rgb(0x06_2a_38);
+    palette.primary_container = alpha(rgb(0x0e_4a_63), 0.75);
+    palette.on_primary_container = rgb(0xa5_f3_fc);
+    palette.secondary = rgb(0xa5_b4_fc);
+    palette.on_secondary = rgb(0x1e_1b_4b);
+    palette.secondary_container = alpha(rgb(0x31_2e_81), 0.65);
+    palette.on_secondary_container = rgb(0xe0_e7_ff);
+    palette.tertiary = rgb(0xf0_ab_fc);
+    palette.tertiary_container = alpha(rgb(0x70_1a_75), 0.6);
+    palette.surface_dim = rgb(0x0b_10_26);
+    palette.surface_bright = alpha(rgb(0x2a_35_5e), 0.7);
+    palette.surface_container_lowest = alpha(rgb(0x0e_14_2e), 0.6);
+    palette.surface_container_low = alpha(rgb(0x14_1c_3a), 0.55);
+    palette.surface_container = alpha(rgb(0x1b_23_40), 0.6);
+    palette.surface_container_high = alpha(rgb(0x23_2d_52), 0.65);
+    palette.surface_container_highest = alpha(rgb(0x2a_35_5e), 0.7);
+    palette.surface_variant = alpha(rgb(0x2a_35_5e), 0.65);
+    palette.on_surface = rgb(0xf2_f7_ff);
+    palette.on_surface_variant = rgb(0xc3_d2_ec);
+    palette.outline = alpha(rgb(0x9d_b8_e8), 0.55);
+    palette.outline_variant = alpha(rgb(0x9d_b8_e8), 0.3);
+    palette.inverse_surface = rgb(0xf2_f7_ff);
+    palette.inverse_on_surface = rgb(0x14_1c_3a);
+    palette.inverse_primary = rgb(0x0e_74_90);
+    StyleTokens {
+        palette,
+        radius_button: 999.,
+        radius_card: 24.,
+        radius_chip: 999.,
+        radius_field: 18.,
+        radius_nav: 999.,
+        radius_fab: 24.,
+        border_width: 1.,
+        shadow: ShadowKind::GlassGlow,
+        tab: TabKind::Pill,
+        nav: NavKind::GlassPill,
+        field: FieldKind::Glass,
+        backdrop: BackdropKind::Aurora,
+        uppercase_labels: false,
+        mono_labels: false,
+        translucent: true,
+        label_weight: FontWeight::MEDIUM,
+    }
+}
+
+fn brutalist_tokens() -> StyleTokens {
+    let mut palette = Theme::obsidian();
+    palette.style_id = StyleId::Brutalist;
+    palette.bg = rgb(0xff_f3_d6);
+    palette.mantle = rgb(0xff_e9_b8);
+    palette.surface = rgb(0xff_ff_ff);
+    palette.border = rgb(0x11_11_11);
+    palette.divider = rgb(0x11_11_11);
+    palette.text = rgb(0x11_11_11);
+    palette.text_muted = rgb(0x44_44_44);
+    palette.accent = rgb(0xff_d4_00);
+    palette.accent_dim = rgb(0xe6_be_00);
+    palette.success = rgb(0x1b_9e_57);
+    palette.warning = rgb(0xf5_9e_0b);
+    palette.danger = rgb(0xe6_39_46);
+    palette.primary = rgb(0xff_d4_00);
+    palette.on_primary = rgb(0x11_11_11);
+    palette.primary_container = rgb(0xff_d4_00);
+    palette.on_primary_container = rgb(0x11_11_11);
+    palette.secondary = rgb(0xff_6b_6b);
+    palette.on_secondary = rgb(0x11_11_11);
+    palette.secondary_container = rgb(0xff_b3_b3);
+    palette.on_secondary_container = rgb(0x11_11_11);
+    palette.tertiary = rgb(0x4d_96_ff);
+    palette.on_tertiary = rgb(0xff_ff_ff);
+    palette.tertiary_container = rgb(0xbf_db_fe);
+    palette.on_tertiary_container = rgb(0x11_11_11);
+    palette.surface_dim = rgb(0xff_f3_d6);
+    palette.surface_bright = rgb(0xff_ff_ff);
+    palette.surface_container_lowest = rgb(0xff_ff_ff);
+    palette.surface_container_low = rgb(0xff_ff_ff);
+    palette.surface_container = rgb(0xff_f3_d6);
+    palette.surface_container_high = rgb(0xff_ff_ff);
+    palette.surface_container_highest = rgb(0xff_e9_b8);
+    palette.surface_variant = rgb(0xff_e9_b8);
+    palette.on_surface = rgb(0x11_11_11);
+    palette.on_surface_variant = rgb(0x33_33_33);
+    palette.outline = rgb(0x11_11_11);
+    palette.outline_variant = rgb(0x11_11_11);
+    palette.error = rgb(0xe6_39_46);
+    palette.on_error = rgb(0xff_ff_ff);
+    palette.error_container = rgb(0xff_d6_db);
+    palette.on_error_container = rgb(0x11_11_11);
+    palette.inverse_surface = rgb(0x11_11_11);
+    palette.inverse_on_surface = rgb(0xff_ff_ff);
+    palette.inverse_primary = rgb(0xff_d4_00);
+    StyleTokens {
+        palette,
+        radius_button: 0.,
+        radius_card: 0.,
+        radius_chip: 0.,
+        radius_field: 0.,
+        radius_nav: 0.,
+        radius_fab: 0.,
+        border_width: 3.,
+        shadow: ShadowKind::OffsetHard,
+        tab: TabKind::Block,
+        nav: NavKind::BlockBar,
+        field: FieldKind::Boxed,
+        backdrop: BackdropKind::Paper,
+        uppercase_labels: true,
+        mono_labels: false,
+        translucent: false,
+        label_weight: FontWeight::BOLD,
+    }
+}
+
+fn soft_tokens() -> StyleTokens {
+    let mut palette = Theme::obsidian();
+    palette.style_id = StyleId::Soft;
+    palette.bg = rgb(0xe6_e9_f2);
+    palette.mantle = rgb(0xdf_e3_ef);
+    palette.surface = rgb(0xe9_ec_f5);
+    palette.border = rgb(0xc6_cb_dd);
+    palette.divider = rgb(0xd5_d9_e8);
+    palette.text = rgb(0x3a_40_58);
+    palette.text_muted = rgb(0x8a_90_a8);
+    palette.accent = rgb(0x7c_8c_f8);
+    palette.accent_dim = rgb(0x63_74_e8);
+    palette.success = rgb(0x3f_bf_8f);
+    palette.warning = rgb(0xe8_a3_3d);
+    palette.danger = rgb(0xe5_6b_8c);
+    palette.primary = rgb(0x7c_8c_f8);
+    palette.on_primary = rgb(0xff_ff_ff);
+    palette.primary_container = rgb(0xd6_db_fc);
+    palette.on_primary_container = rgb(0x35_40_8f);
+    palette.secondary = rgb(0x9d_a8_e8);
+    palette.on_secondary = rgb(0xff_ff_ff);
+    palette.secondary_container = rgb(0xdd_e3_f5);
+    palette.on_secondary_container = rgb(0x3a_40_58);
+    palette.tertiary = rgb(0xc4_a8_e8);
+    palette.on_tertiary = rgb(0xff_ff_ff);
+    palette.tertiary_container = rgb(0xe8_dd_f8);
+    palette.on_tertiary_container = rgb(0x4a_35_8f);
+    palette.surface_dim = rgb(0xe6_e9_f2);
+    palette.surface_bright = rgb(0xf0_f2_f9);
+    palette.surface_container_lowest = rgb(0xdf_e3_ef);
+    palette.surface_container_low = rgb(0xe6_e9_f2);
+    palette.surface_container = rgb(0xe9_ec_f5);
+    palette.surface_container_high = rgb(0xec_ef_f7);
+    palette.surface_container_highest = rgb(0xf0_f2_f9);
+    palette.surface_variant = rgb(0xdd_e3_f5);
+    palette.on_surface = rgb(0x3a_40_58);
+    palette.on_surface_variant = rgb(0x6a_70_8c);
+    palette.outline = rgb(0xb8_be_d4);
+    palette.outline_variant = rgb(0xd5_d9_e8);
+    palette.error = rgb(0xe5_6b_8c);
+    palette.on_error = rgb(0xff_ff_ff);
+    palette.error_container = rgb(0xfa_dd_e6);
+    palette.on_error_container = rgb(0x8f_2d_47);
+    palette.inverse_surface = rgb(0x3a_40_58);
+    palette.inverse_on_surface = rgb(0xf0_f2_f9);
+    palette.inverse_primary = rgb(0xa5_b0_fc);
+    StyleTokens {
+        palette,
+        radius_button: 999.,
+        radius_card: 28.,
+        radius_chip: 999.,
+        radius_field: 20.,
+        radius_nav: 999.,
+        radius_fab: 999.,
+        border_width: 0.,
+        shadow: ShadowKind::Neumorphic,
+        tab: TabKind::InsetPill,
+        nav: NavKind::SoftInset,
+        field: FieldKind::Inset,
+        backdrop: BackdropKind::SoftWash,
+        uppercase_labels: false,
+        mono_labels: false,
+        translucent: false,
+        label_weight: FontWeight::MEDIUM,
+    }
+}
+
+fn terminal_tokens() -> StyleTokens {
+    let mut palette = Theme::obsidian();
+    palette.style_id = StyleId::Terminal;
+    palette.bg = rgb(0x03_06_03);
+    palette.mantle = rgb(0x07_10_07);
+    palette.surface = rgb(0x07_10_07);
+    palette.border = rgb(0x2e_7d_3f);
+    palette.divider = rgb(0x17_3d_20);
+    palette.text = rgb(0xb9_ff_c7);
+    palette.text_muted = rgb(0x4e_7a_55);
+    palette.accent = rgb(0x33_ff_66);
+    palette.accent_dim = rgb(0x1f_cc_4d);
+    palette.success = rgb(0x33_ff_66);
+    palette.warning = rgb(0xff_b0_00);
+    palette.danger = rgb(0xff_55_55);
+    palette.primary = rgb(0x33_ff_66);
+    palette.on_primary = rgb(0x02_12_07);
+    palette.primary_container = rgb(0x0b_3d_1a);
+    palette.on_primary_container = rgb(0x7d_ff_9e);
+    palette.secondary = rgb(0xff_b0_00);
+    palette.on_secondary = rgb(0x12_0a_00);
+    palette.secondary_container = rgb(0x3d_2a_00);
+    palette.on_secondary_container = rgb(0xff_cf_5c);
+    palette.tertiary = rgb(0xff_b0_00);
+    palette.on_tertiary = rgb(0x12_0a_00);
+    palette.tertiary_container = rgb(0x3d_2a_00);
+    palette.on_tertiary_container = rgb(0xff_cf_5c);
+    palette.surface_dim = rgb(0x03_06_03);
+    palette.surface_bright = rgb(0x0d_20_0d);
+    palette.surface_container_lowest = rgb(0x02_04_02);
+    palette.surface_container_low = rgb(0x07_10_07);
+    palette.surface_container = rgb(0x0a_18_0a);
+    palette.surface_container_high = rgb(0x0d_20_0d);
+    palette.surface_container_highest = rgb(0x12_2b_12);
+    palette.surface_variant = rgb(0x12_2b_12);
+    palette.on_surface = rgb(0x9f_e8_ae);
+    palette.on_surface_variant = rgb(0x6f_b8_7c);
+    palette.outline = rgb(0x2e_7d_3f);
+    palette.outline_variant = rgb(0x17_3d_20);
+    palette.error = rgb(0xff_55_55);
+    palette.on_error = rgb(0x12_02_02);
+    palette.error_container = rgb(0x3d_0b_0b);
+    palette.on_error_container = rgb(0xff_9e_9e);
+    palette.inverse_surface = rgb(0x33_ff_66);
+    palette.inverse_on_surface = rgb(0x02_12_07);
+    palette.inverse_primary = rgb(0x02_12_07);
+    StyleTokens {
+        palette,
+        radius_button: 0.,
+        radius_card: 0.,
+        radius_chip: 0.,
+        radius_field: 0.,
+        radius_nav: 0.,
+        radius_fab: 0.,
+        border_width: 1.,
+        shadow: ShadowKind::None,
+        tab: TabKind::Bracket,
+        nav: NavKind::PromptBar,
+        field: FieldKind::TerminalBox,
+        backdrop: BackdropKind::Scanlines,
+        uppercase_labels: true,
+        mono_labels: true,
+        translucent: false,
+        label_weight: FontWeight::BOLD,
+    }
+}
+
+fn minimal_light_tokens() -> StyleTokens {
+    let mut palette = Theme::obsidian();
+    palette.style_id = StyleId::MinimalLight;
+    palette.bg = rgb(0xfa_fa_fa);
+    palette.mantle = rgb(0xf4_f4_f5);
+    palette.surface = rgb(0xff_ff_ff);
+    palette.border = rgb(0xe5_e7_eb);
+    palette.divider = rgb(0xe5_e7_eb);
+    palette.text = rgb(0x11_18_27);
+    palette.text_muted = rgb(0x6b_72_80);
+    palette.accent = rgb(0x25_63_eb);
+    palette.accent_dim = rgb(0x1d_4e_d8);
+    palette.success = rgb(0x16_a3_4a);
+    palette.warning = rgb(0xd9_77_06);
+    palette.danger = rgb(0xdc_26_26);
+    palette.primary = rgb(0x25_63_eb);
+    palette.on_primary = rgb(0xff_ff_ff);
+    palette.primary_container = rgb(0xdb_ea_fe);
+    palette.on_primary_container = rgb(0x1e_40_af);
+    palette.secondary = rgb(0x4b_55_63);
+    palette.on_secondary = rgb(0xff_ff_ff);
+    palette.secondary_container = rgb(0xe5_e7_eb);
+    palette.on_secondary_container = rgb(0x11_18_27);
+    palette.tertiary = rgb(0x7c_3a_ed);
+    palette.on_tertiary = rgb(0xff_ff_ff);
+    palette.tertiary_container = rgb(0xed_e9_fe);
+    palette.on_tertiary_container = rgb(0x4c_1d_95);
+    palette.surface_dim = rgb(0xfa_fa_fa);
+    palette.surface_bright = rgb(0xff_ff_ff);
+    palette.surface_container_lowest = rgb(0xff_ff_ff);
+    palette.surface_container_low = rgb(0xff_ff_ff);
+    palette.surface_container = rgb(0xf9_fa_fb);
+    palette.surface_container_high = rgb(0xf4_f4_f5);
+    palette.surface_container_highest = rgb(0xef_ef_ef);
+    palette.surface_variant = rgb(0xe5_e7_eb);
+    palette.on_surface = rgb(0x11_18_27);
+    palette.on_surface_variant = rgb(0x4b_55_63);
+    palette.outline = rgb(0xd1_d5_db);
+    palette.outline_variant = rgb(0xe5_e7_eb);
+    palette.error = rgb(0xdc_26_26);
+    palette.on_error = rgb(0xff_ff_ff);
+    palette.error_container = rgb(0xfe_e2_e2);
+    palette.on_error_container = rgb(0x7f_1d_1d);
+    palette.inverse_surface = rgb(0x11_18_27);
+    palette.inverse_on_surface = rgb(0xf9_fa_fb);
+    palette.inverse_primary = rgb(0x93_c5_fd);
+    StyleTokens {
+        palette,
+        radius_button: 6.,
+        radius_card: 8.,
+        radius_chip: 6.,
+        radius_field: 6.,
+        radius_nav: 6.,
+        radius_fab: 8.,
+        border_width: 1.,
+        shadow: ShadowKind::Hairline,
+        tab: TabKind::Underline,
+        nav: NavKind::HairlineBar,
+        field: FieldKind::Underline,
+        backdrop: BackdropKind::LightFlat,
+        uppercase_labels: false,
+        mono_labels: false,
+        translucent: false,
+        label_weight: FontWeight::MEDIUM,
+    }
+}
+
+// ---- Pembangun komponen bersama, digerakkan token struktural ----
+// Tiap style masuk lewat kontrak di atas; perbedaan bahasa
+// komponen lahir dari token strukturalnya (jenis tab/nav/field/
+// shadow/backdrop + radius/border/tipografi), bukan hanya warna.
+
+fn transparent() -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }
+}
+
+fn label_div(tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
+    div()
+        .text_size(style.size)
+        .line_height(style.line_height)
+        .font_weight(tokens.label_weight)
+        .font_family(tokens.label_font())
+        .text_color(color)
+        .child(SharedString::from(tokens.transform_label(text)))
+}
+
+fn body_div(tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
+    div()
+        .text_size(style.size)
+        .line_height(style.line_height)
+        .font_weight(style.weight)
+        .font_family(tokens.label_font())
+        .text_color(color)
+        .child(SharedString::from(text.to_string()))
+}
+
+/// Border selebar token style (0/1/2/3/4 px).
+pub fn bordered<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+    let element = match width.round() as i32 {
+        1 => element.border_1(),
+        2 => element.border_2(),
+        3 => element.border_3(),
+        4 => element.border_4(),
+        _ => return element,
+    };
+    element.border_color(color)
+}
+
+/// Border kanan selebar token style (rail/drawer sidebar).
+pub fn bordered_right<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+    let element = match width.round() as i32 {
+        1 => element.border_r_1(),
+        2 => element.border_r_2(),
+        3 => element.border_r_3(),
+        4 => element.border_r_4(),
+        _ => return element,
+    };
+    element.border_color(color)
+}
+
+/// Border atas selebar token style (status bar).
+pub fn bordered_top<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+    let element = match width.round() as i32 {
+        1 => element.border_t_1(),
+        2 => element.border_t_2(),
+        3 => element.border_t_3(),
+        4 => element.border_t_4(),
+        _ => return element,
+    };
+    element.border_color(color)
+}
+
+fn bordered_left<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+    let element = match width.round() as i32 {
+        1 => element.border_l_1(),
+        2 => element.border_l_2(),
+        3 => element.border_l_3(),
+        4 => element.border_l_4(),
+        _ => return element,
+    };
+    element.border_color(color)
+}
+
+fn bordered_bottom<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+    let element = match width.round() as i32 {
+        1 => element.border_b_1(),
+        2 => element.border_b_2(),
+        3 => element.border_b_3(),
+        4 => element.border_b_4(),
+        _ => return element,
+    };
+    element.border_color(color)
+}
+
+/// Shadow keluar sesuai bahasa style; `level` 1 kecil, 2 sedang.
+pub fn apply_shadow<T: Styled>(element: T, tokens: &StyleTokens, theme: &Theme, level: u8) -> T {
+    match tokens.shadow {
+        ShadowKind::Elevation => {
+            if level >= 2 {
+                element.shadow_md()
+            } else {
+                element.shadow_sm()
+            }
+        }
+        ShadowKind::GlassGlow => element.shadow(vec![
+            BoxShadow::new(px(0.), px(8.), alpha(theme.primary, 0.16).into()).blur_radius(px(24.)),
+            BoxShadow::new(px(0.), px(1.), alpha(theme.on_surface, 0.14).into())
+                .blur_radius(px(6.))
+                .inset(),
+        ]),
+        ShadowKind::OffsetHard => {
+            let offset = if level >= 2 { 6. } else { 4. };
+            element.shadow(vec![BoxShadow::new(
+                px(offset),
+                px(offset),
+                theme.outline.into(),
+            )])
+        }
+        ShadowKind::Neumorphic => element.shadow(vec![
+            BoxShadow::new(px(6.), px(6.), alpha(rgb(0x00_00_00), 0.16).into())
+                .blur_radius(px(12.)),
+            BoxShadow::new(px(-6.), px(-6.), alpha(rgb(0xff_ff_ff), 0.85).into())
+                .blur_radius(px(12.)),
+        ]),
+        ShadowKind::None => element,
+        ShadowKind::Hairline => element.shadow(vec![BoxShadow::new(
+            px(0.),
+            px(1.),
+            theme.outline_variant.into(),
+        )]),
+    }
+}
+
+/// Shadow cekung (field/tab/nav soft, highlight glass).
+fn apply_inset_shadow<T: Styled>(element: T, tokens: &StyleTokens, theme: &Theme) -> T {
+    match tokens.shadow {
+        ShadowKind::Neumorphic => element.shadow(vec![
+            BoxShadow::new(px(4.), px(4.), alpha(rgb(0x00_00_00), 0.14).into())
+                .blur_radius(px(8.))
+                .inset(),
+            BoxShadow::new(px(-4.), px(-4.), alpha(rgb(0xff_ff_ff), 0.8).into())
+                .blur_radius(px(8.))
+                .inset(),
+        ]),
+        ShadowKind::GlassGlow => element.shadow(vec![BoxShadow::new(
+            px(0.),
+            px(1.),
+            alpha(theme.on_surface, 0.16).into(),
+        )
+        .blur_radius(px(6.))
+        .inset()]),
+        _ => element,
+    }
+}
+
+fn button_colors(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    variant: ButtonVariant,
+) -> (Rgba, Rgba, Option<Rgba>) {
+    let plain_bg = if tokens.translucent {
+        alpha(theme.surface_container_high, 0.45)
+    } else {
+        theme.bg
+    };
+    match variant {
+        ButtonVariant::Filled => (theme.primary, theme.on_primary, None),
+        ButtonVariant::Tonal => (
+            theme.secondary_container,
+            theme.on_secondary_container,
+            None,
+        ),
+        ButtonVariant::Elevated => (theme.surface_container_low, theme.primary, None),
+        ButtonVariant::Outlined => (plain_bg, theme.primary, Some(theme.outline)),
+        ButtonVariant::Text => (plain_bg, theme.primary, None),
+    }
+}
+
+/// Border wajib gaya keras/kaca: brutalist & terminal membingkai
+/// semua tombol, glass memberi border lembut pada permukaan terisi.
+fn frame_color(tokens: &StyleTokens, theme: &Theme) -> Option<Rgba> {
+    if tokens.border_width >= 3. || tokens.field == FieldKind::TerminalBox {
+        Some(theme.outline)
+    } else if tokens.translucent {
+        Some(alpha(theme.on_surface, 0.35))
+    } else {
+        None
+    }
+}
+
+fn render_button(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    variant: ButtonVariant,
+    icon_kind: Option<Icon>,
+    text: &SharedString,
+) -> Stateful<Div> {
+    let (bg, fg, border) = button_colors(tokens, theme, variant);
+    let hover = mix(bg, fg, state_layer::HOVER);
+    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
+    let mut element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(40.))
+        .px_4()
+        .rounded(px(tokens.radius_button))
+        .bg(bg)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
+    if let Some(border) = border.or_else(|| frame_color(tokens, theme)) {
+        element = bordered(element, tokens.border_width.max(1.), border);
+    }
+    if variant == ButtonVariant::Elevated
+        || matches!(
+            tokens.shadow,
+            ShadowKind::OffsetHard | ShadowKind::Neumorphic | ShadowKind::GlassGlow
+        ) && variant != ButtonVariant::Text
+    {
+        element = apply_shadow(element, tokens, theme, 1);
+    }
+    if let Some(icon_kind) = icon_kind {
+        element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
+    }
+    element.child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+}
+
+fn render_icon_button(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    icon_kind: Icon,
+    variant: IconButtonVariant,
+    selected: bool,
+) -> Stateful<Div> {
+    let plain_bg = if tokens.translucent {
+        alpha(theme.surface_container_high, 0.45)
+    } else {
+        theme.bg
+    };
+    let (bg, fg, border) = match (variant, selected) {
+        (IconButtonVariant::Filled, true) => (theme.primary, theme.on_primary, None),
+        (IconButtonVariant::Filled, false) => {
+            (theme.surface_container_highest, theme.primary, None)
+        }
+        (IconButtonVariant::Tonal | IconButtonVariant::Standard, true) => (
+            theme.secondary_container,
+            theme.on_secondary_container,
+            None,
+        ),
+        (IconButtonVariant::Tonal, false) => (
+            theme.surface_container_highest,
+            theme.on_surface_variant,
+            None,
+        ),
+        (IconButtonVariant::Outlined, true) => {
+            (theme.inverse_surface, theme.inverse_on_surface, None)
+        }
+        (IconButtonVariant::Outlined, false) => {
+            (plain_bg, theme.on_surface_variant, Some(theme.outline))
+        }
+        (IconButtonVariant::Standard, false) => (plain_bg, theme.on_surface_variant, None),
+    };
+    let hover = mix(bg, fg, state_layer::HOVER);
+    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
+    let mut element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(40.))
+        .rounded(px(tokens.radius_button))
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed));
+    if let Some(border) = border.or_else(|| frame_color(tokens, theme)) {
+        element = bordered(element, tokens.border_width.max(1.), border);
+    }
+    if selected && tokens.shadow == ShadowKind::Neumorphic {
+        element = apply_inset_shadow(element, tokens, theme);
+    }
+    element.child(icon(icon_kind, icon_size::LARGE, fg))
+}
+
+fn render_fab(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    icon_kind: Icon,
+    text: &SharedString,
+) -> Stateful<Div> {
+    let bg = theme.primary_container;
+    let fg = theme.on_primary_container;
+    let hover = mix(bg, fg, state_layer::HOVER);
+    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
+    let mut element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(56.))
+        .px_5()
+        .rounded(px(tokens.radius_fab))
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed));
+    if let Some(border) = frame_color(tokens, theme) {
+        element = bordered(element, tokens.border_width.max(1.), border);
+    }
+    element = apply_shadow(element, tokens, theme, 2);
+    element
+        .child(icon(icon_kind, icon_size::LARGE, fg))
+        .child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+}
+
+fn render_chip(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    icon_kind: Option<Icon>,
+    text: &SharedString,
+    selected: bool,
+) -> Stateful<Div> {
+    let (bg, fg) = if selected && tokens.field == FieldKind::TerminalBox {
+        (theme.primary, theme.on_primary)
+    } else if selected {
+        (theme.secondary_container, theme.on_secondary_container)
+    } else {
+        (theme.surface_container_low, theme.on_surface_variant)
+    };
+    let hover = mix(bg, fg, state_layer::HOVER);
+    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
+    let mut element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(32.))
+        .px_3()
+        .rounded(px(tokens.radius_chip))
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed));
+    if !selected || tokens.border_width >= 3. {
+        let border = if tokens.border_width >= 3. || tokens.field == FieldKind::TerminalBox {
+            theme.outline
+        } else {
+            theme.outline_variant
+        };
+        element = bordered(element, tokens.border_width.max(1.), border);
+    }
+    if selected && tokens.shadow == ShadowKind::Neumorphic {
+        element = apply_inset_shadow(element, tokens, theme);
+    }
+    if selected {
+        element = element.child(icon(Icon::Check, icon_size::SMALL, fg));
+    } else if let Some(icon_kind) = icon_kind {
+        element = element.child(icon(icon_kind, icon_size::SMALL, fg));
+    }
+    element.child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+}
+
+fn render_card(tokens: &StyleTokens, theme: &Theme, variant: CardVariant) -> Div {
+    let base = div().rounded(px(tokens.radius_card)).p_4();
+    match variant {
+        CardVariant::Elevated => {
+            apply_shadow(base.bg(theme.surface_container_low), tokens, theme, 1)
+        }
+        CardVariant::Filled => {
+            let filled = base.bg(theme.surface_container_highest);
+            if tokens.shadow == ShadowKind::Neumorphic {
+                apply_inset_shadow(filled, tokens, theme)
+            } else {
+                filled
+            }
+        }
+        CardVariant::Outlined => {
+            let outlined = bordered(
+                base.bg(theme.surface),
+                tokens.border_width.max(1.),
+                if tokens.border_width >= 3. {
+                    theme.outline
+                } else {
+                    theme.outline_variant
+                },
+            );
+            if tokens.shadow == ShadowKind::OffsetHard {
+                apply_shadow(outlined, tokens, theme, 1)
+            } else if tokens.translucent {
+                apply_inset_shadow(outlined, tokens, theme)
+            } else {
+                outlined
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn render_text_field(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    spec: &TextField<'_>,
+    filled: bool,
+) -> Stateful<Div> {
+    let label_color = if spec.error {
+        theme.error
+    } else if spec.active {
+        theme.primary
+    } else {
+        theme.on_surface_variant
+    };
+    let border_color = if spec.error {
+        theme.error
+    } else if spec.active {
+        theme.primary
+    } else {
+        theme.outline
+    };
+    let mut field = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(56.))
+        .px_4()
+        .py_2()
+        .text_color(theme.on_surface)
+        .font_family(if spec.mono || tokens.mono_labels {
+            font::MONO
+        } else {
+            font::SANS
+        })
+        .text_size(typography::BODY_LARGE.size)
+        .line_height(typography::BODY_LARGE.line_height);
+    field = match tokens.field {
+        FieldKind::Outlined => {
+            if filled {
+                field
+                    .bg(theme.surface_container_highest)
+                    .rounded_t(px(4.))
+                    .border_b_2()
+                    .border_color(border_color)
+            } else {
+                bordered(
+                    field
+                        .bg(theme.surface_container_low)
+                        .rounded(px(tokens.radius_field)),
+                    1.,
+                    border_color,
+                )
+            }
+        }
+        FieldKind::Glass => bordered(
+            field
+                .bg(alpha(theme.surface_container_high, 0.5))
+                .rounded(px(tokens.radius_field)),
+            1.,
+            if spec.active || spec.error {
+                border_color
+            } else {
+                alpha(theme.on_surface, 0.35)
+            },
+        ),
+        FieldKind::Boxed => {
+            let boxed = bordered(field.bg(theme.surface), 3., border_color);
+            if spec.active {
+                apply_shadow(boxed, tokens, theme, 1)
+            } else {
+                boxed
+            }
+        }
+        FieldKind::Inset => {
+            let inset = apply_inset_shadow(
+                field
+                    .bg(theme.surface_container)
+                    .rounded(px(tokens.radius_field)),
+                tokens,
+                theme,
+            );
+            if spec.active || spec.error {
+                bordered(inset, 1., border_color)
+            } else {
+                inset
+            }
+        }
+        FieldKind::TerminalBox => bordered(field.bg(theme.surface_dim), 1., border_color),
+        FieldKind::Underline => bordered_bottom(
+            field.bg(transparent()).px_1(),
+            if spec.active { 2. } else { 1. },
+            border_color,
+        ),
+    };
+    if let Some(leading) = spec.leading {
+        field = field.child(icon(leading, icon_size::LARGE, theme.on_surface_variant));
+    }
+    let value = if spec.value.is_empty() {
+        " ".to_string()
+    } else {
+        spec.value.to_string()
+    };
+    field = field.child(div().flex_1().child(SharedString::from(value)));
+    if spec.error {
+        field = field.child(icon(Icon::Close, icon_size::MEDIUM, theme.error));
+    }
+    let label_text = if tokens.field == FieldKind::TerminalBox {
+        format!("> {}", spec.label)
+    } else {
+        spec.label.to_string()
+    };
+    let mut column = div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label_div(
+            tokens,
+            &label_text,
+            typography::LABEL_MEDIUM,
+            label_color,
+        ))
+        .child(field);
+    if let Some(supporting) = spec.supporting {
+        column = column.child(
+            body_div(
+                tokens,
+                supporting,
+                typography::BODY_SMALL,
+                if spec.error {
+                    theme.error
+                } else {
+                    theme.on_surface_variant
+                },
+            )
+            .px_4(),
+        );
+    }
+    column
+}
+
+#[allow(clippy::too_many_lines)]
+fn render_tab(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    icon_kind: Option<Icon>,
+    text: &SharedString,
+    selected: bool,
+) -> Stateful<Div> {
+    match tokens.tab {
+        TabKind::Indicator | TabKind::Underline => {
+            let fg = if selected {
+                theme.primary
+            } else {
+                theme.on_surface_variant
+            };
+            let hover_bg = mix(theme.bg, fg, state_layer::HOVER);
+            let mut row = div().flex().items_center().gap_2().px_4().pt_2();
+            if let Some(icon_kind) = icon_kind {
+                row = row.child(icon(icon_kind, icon_size::MEDIUM, fg));
+            }
+            row = row.child(label_div(tokens, text, typography::TITLE_SMALL, fg));
+            let bar_height = if tokens.tab == TabKind::Underline {
+                2.
+            } else {
+                3.
+            };
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .child(row)
+                .child(
+                    div()
+                        .h(px(bar_height))
+                        .w_full()
+                        .rounded(px(tokens.radius_chip))
+                        .bg(if selected {
+                            theme.primary
+                        } else {
+                            transparent()
+                        }),
+                )
+        }
+        TabKind::Pill | TabKind::InsetPill | TabKind::Block => {
+            let (bg, fg) = if selected && tokens.tab == TabKind::Block {
+                (theme.primary, theme.on_primary)
+            } else if selected {
+                (theme.secondary_container, theme.on_secondary_container)
+            } else {
+                (transparent(), theme.on_surface_variant)
+            };
+            let hover = mix(theme.surface_container_low, fg, state_layer::HOVER);
+            let mut element = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(40.))
+                .px_4()
+                .rounded(px(tokens.radius_nav))
+                .bg(bg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover));
+            if tokens.tab == TabKind::Block {
+                element = bordered(
+                    element.bg(if selected { bg } else { theme.surface }),
+                    3.,
+                    theme.outline,
+                );
+                if selected {
+                    element = apply_shadow(element, tokens, theme, 1);
+                }
+            } else if tokens.tab == TabKind::Pill && selected {
+                element = bordered(element, 1., alpha(theme.on_surface, 0.35));
+            } else if tokens.tab == TabKind::InsetPill && selected {
+                element = apply_inset_shadow(element, tokens, theme);
+            }
+            if let Some(icon_kind) = icon_kind {
+                element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
+            }
+            element.child(label_div(tokens, text, typography::TITLE_SMALL, fg))
+        }
+        TabKind::Bracket => {
+            let fg = if selected {
+                theme.primary
+            } else {
+                theme.on_surface_variant
+            };
+            let shown = if selected {
+                format!("[ {} ]", tokens.transform_label(text))
+            } else {
+                format!("  {}  ", tokens.transform_label(text))
+            };
+            let mut element = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(40.))
+                .px_3()
+                .cursor_pointer()
+                .hover({
+                    let hover = mix(theme.bg, fg, state_layer::HOVER);
+                    move |s| s.bg(hover)
+                });
+            if let Some(icon_kind) = icon_kind {
+                element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
+            }
+            element.child(
+                div()
+                    .font_family(font::MONO)
+                    .text_size(typography::TITLE_SMALL.size)
+                    .font_weight(if selected {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(fg)
+                    .child(SharedString::from(shown)),
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn render_nav_item(
+    tokens: &StyleTokens,
+    theme: &Theme,
+    id: ElementId,
+    placement: NavPlacement,
+    icon_kind: Icon,
+    text: &SharedString,
+    active: bool,
+) -> Stateful<Div> {
+    let (bg, fg) = if active && tokens.nav == NavKind::BlockBar {
+        (theme.primary, theme.on_primary)
+    } else if active {
+        (theme.secondary_container, theme.on_secondary_container)
+    } else {
+        (transparent(), theme.on_surface_variant)
+    };
+    let hover = mix(theme.surface_container_low, fg, state_layer::HOVER);
+    let pressed = mix(theme.surface_container_low, fg, state_layer::PRESSED);
+    match placement {
+        NavPlacement::Rail => {
+            let mut indicator = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(56.))
+                .h(px(32.))
+                .rounded(px(tokens.radius_nav))
+                .bg(bg);
+            indicator = match tokens.nav {
+                NavKind::BlockBar => bordered(
+                    indicator.bg(if active { bg } else { theme.surface }),
+                    3.,
+                    theme.outline,
+                ),
+                NavKind::GlassPill if active => {
+                    bordered(indicator, 1., alpha(theme.on_surface, 0.35))
+                }
+                NavKind::SoftInset if active => apply_inset_shadow(indicator, tokens, theme),
+                NavKind::PromptBar | NavKind::HairlineBar if active => bordered_left(
+                    indicator,
+                    if tokens.nav == NavKind::PromptBar {
+                        3.
+                    } else {
+                        2.
+                    },
+                    theme.primary,
+                ),
+                _ => indicator,
+            };
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .py_1()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(indicator.child(icon(icon_kind, icon_size::LARGE, fg)))
+                .child(label_div(tokens, text, typography::LABEL_MEDIUM, fg))
+        }
+        NavPlacement::Drawer => {
+            let mut element = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(px(56.))
+                .px_4()
+                .rounded(px(tokens.radius_nav))
+                .bg(bg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed));
+            element = match tokens.nav {
+                NavKind::BlockBar => {
+                    let blocked = bordered(
+                        element.bg(if active { bg } else { theme.surface }),
+                        3.,
+                        theme.outline,
+                    );
+                    if active {
+                        apply_shadow(blocked, tokens, theme, 1)
+                    } else {
+                        blocked
+                    }
+                }
+                NavKind::GlassPill if active => {
+                    bordered(element, 1., alpha(theme.on_surface, 0.35))
+                }
+                NavKind::SoftInset if active => apply_inset_shadow(element, tokens, theme),
+                NavKind::PromptBar | NavKind::HairlineBar if active => bordered_left(
+                    element,
+                    if tokens.nav == NavKind::PromptBar {
+                        3.
+                    } else {
+                        2.
+                    },
+                    theme.primary,
+                ),
+                _ => element,
+            };
+            if tokens.nav == NavKind::PromptBar {
+                element = element.child(label_div(
+                    tokens,
+                    if active { ">" } else { " " },
+                    typography::LABEL_LARGE,
+                    theme.primary,
+                ));
+            }
+            element
+                .child(icon(icon_kind, icon_size::LARGE, fg))
+                .child(label_div(tokens, text, typography::LABEL_LARGE, fg))
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn render_backdrop(tokens: &StyleTokens, theme: &Theme) -> Div {
+    let root = div()
+        .relative()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .size_full()
+        .bg(theme.surface_dim)
+        .text_color(theme.text);
+    match tokens.backdrop {
+        BackdropKind::Flat => root,
+        BackdropKind::Aurora => root
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-140.))
+                    .left(px(180.))
+                    .size(px(460.))
+                    .rounded(px(999.))
+                    .bg(alpha(theme.primary, 0.16)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(320.))
+                    .left(px(-120.))
+                    .size(px(380.))
+                    .rounded(px(999.))
+                    .bg(alpha(theme.tertiary, 0.14)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(120.))
+                    .left(px(760.))
+                    .size(px(300.))
+                    .rounded(px(999.))
+                    .bg(alpha(theme.secondary, 0.12)),
+            ),
+        BackdropKind::Paper => root
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .w_full()
+                    .h(px(6.))
+                    .bg(theme.primary),
+            )
+            .child(bordered(
+                div()
+                    .absolute()
+                    .top(px(560.))
+                    .left(px(1020.))
+                    .size(px(180.)),
+                3.,
+                alpha(theme.outline, 0.25),
+            )),
+        BackdropKind::SoftWash => root
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-100.))
+                    .left(px(240.))
+                    .size(px(420.))
+                    .rounded(px(999.))
+                    .bg(alpha(theme.primary, 0.14)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(420.))
+                    .left(px(-80.))
+                    .size(px(340.))
+                    .rounded(px(999.))
+                    .bg(alpha(theme.tertiary, 0.12)),
+            ),
+        BackdropKind::Scanlines => {
+            let mut lines = div()
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .size_full()
+                .flex()
+                .flex_col();
+            for _ in 0..220 {
+                lines = lines
+                    .child(div().h(px(3.)).w_full())
+                    .child(div().h(px(1.)).w_full().bg(alpha(theme.primary, 0.05)));
+            }
+            root.child(lines)
+        }
+        BackdropKind::LightFlat => root.child(
+            div()
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .w_full()
+                .h(px(1.))
+                .bg(theme.outline_variant),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_exhaustive_dan_slug_roundtrip() {
+        assert_eq!(StyleId::ALL.len(), 6);
+        let mut slugs = Vec::new();
+        for id in StyleId::ALL {
+            let style = style_of(id);
+            assert_eq!(style.id(), id);
+            assert_eq!(StyleId::from_slug(id.slug()), Some(id));
+            assert!(!slugs.contains(&id.slug()), "slug duplikat {}", id.slug());
+            slugs.push(id.slug());
+            assert_eq!(style.tokens().palette.style_id, id);
+        }
+        assert_eq!(all_styles().len(), 6);
+        assert_eq!(StyleId::from_slug("tidak-ada"), None);
+    }
+
+    #[test]
+    fn token_tiap_style_berbeda_bukan_hanya_warna() {
+        for (index, left) in StyleId::ALL.iter().enumerate() {
+            for right in &StyleId::ALL[index + 1..] {
+                let a = style_of(*left).tokens();
+                let b = style_of(*right).tokens();
+                let shape_a = (
+                    a.radius_button,
+                    a.radius_card,
+                    a.radius_chip,
+                    a.radius_field,
+                    a.border_width,
+                );
+                let shape_b = (
+                    b.radius_button,
+                    b.radius_card,
+                    b.radius_chip,
+                    b.radius_field,
+                    b.border_width,
+                );
+                assert_ne!(shape_a, shape_b, "{left:?} vs {right:?} bentuk sama");
+                let kinds_a = (a.shadow, a.tab, a.nav, a.field, a.backdrop);
+                let kinds_b = (b.shadow, b.tab, b.nav, b.field, b.backdrop);
+                assert_ne!(kinds_a, kinds_b, "{left:?} vs {right:?} komponen sama");
+                assert_ne!(a.palette.bg, b.palette.bg, "{left:?} vs {right:?} bg sama");
+            }
+        }
+    }
+
+    #[test]
+    fn ciri_khas_tiap_style() {
+        let m3 = style_of(StyleId::Material3).tokens();
+        assert_eq!(m3.palette.primary, rgb(0x00_f0_ff));
+        assert_eq!(m3.tab, TabKind::Indicator);
+
+        let glass = style_of(StyleId::Glass).tokens();
+        assert!(glass.translucent);
+        assert!(glass.palette.surface_container_low.a < 1.0);
+        assert!(glass.radius_card >= 24.);
+
+        let brutalist = style_of(StyleId::Brutalist).tokens();
+        assert_eq!(brutalist.radius_button, 0.);
+        assert_eq!(brutalist.border_width, 3.);
+        assert_eq!(brutalist.shadow, ShadowKind::OffsetHard);
+        assert!(brutalist.uppercase_labels);
+        assert_eq!(brutalist.transform_label("Kirim"), "KIRIM");
+
+        let soft = style_of(StyleId::Soft).tokens();
+        assert_eq!(soft.shadow, ShadowKind::Neumorphic);
+        assert_eq!(soft.field, FieldKind::Inset);
+        assert_eq!(soft.radius_button, 999.);
+
+        let terminal = style_of(StyleId::Terminal).tokens();
+        assert!(terminal.mono_labels);
+        assert_eq!(terminal.label_font(), font::MONO);
+        assert_eq!(terminal.radius_card, 0.);
+        assert_eq!(terminal.backdrop, BackdropKind::Scanlines);
+        assert!(terminal.palette.bg.r < 0.05 && terminal.palette.primary.g > 0.9);
+
+        let minimal = style_of(StyleId::MinimalLight).tokens();
+        assert!(minimal.palette.bg.r > 0.9, "minimal harus terang");
+        assert!(minimal.radius_card <= 8.);
+        assert_eq!(minimal.field, FieldKind::Underline);
+    }
+}

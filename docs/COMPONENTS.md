@@ -1,15 +1,82 @@
-# Katalog Komponen Material 3 — pkg/ui
+# Katalog Komponen & Style Tema — pkg/ui
 
-Desain Nyawit API adalah **Material 3** dengan identitas
-**obsidian + electric cyan** dipertahankan: surface gelap obsidian,
-primary electric cyan. Semua tombol memakai ikon vektor; tidak ada
-tombol teks-saja di aplikasi.
+Tema Nyawit API adalah **sistem style komponen** seperti
+launcher-tv (keputusan pengguna 2026-12-14): tema bukan ganti
+warna, tiap style punya bahasa komponen sendiri — bentuk,
+border, shadow, indikator tab, indikator navigasi, bentuk text
+field, backdrop, dan tipografi label — di balik kontrak bersama
+`ThemeStyle`. Semua tombol memakai ikon vektor; tidak ada tombol
+teks-saja di aplikasi.
 
 Aturan modul tetap: `pkg/ui` hanya berisi token + primitif generik
 bersama. Komponen khas fitur tinggal di `pkg/feature/*/src/ui.rs`
-dan dibangun dari primitif di sini.
+dan dibangun dari kontrak/primitif di sini. **Fitur tidak boleh
+meng-hardcode komponen Material 3**: fungsi `components::*`
+men-dispatch ke `theme.style()`, helper UI fitur memakai
+`theme.tokens()`, dan shell menyalurkan tema sebagai state ke
+semua fitur/tab (`set_theme`) sehingga switch di Settings
+berlaku live. Pilihan tersimpan `theme_style: <slug>` di
+settings.yaml (domain `Settings.theme_style`; settings lama
+tanpa field = Material 3).
 
-## Token (`pkg/ui/src/theme.rs`)
+## Kontrak `ThemeStyle` (`pkg/ui/src/style.rs`)
+
+Setiap style menyediakan SEMUA komponen ini:
+
+```rust
+pub trait ThemeStyle {
+    fn id(&self) -> StyleId;
+    fn tokens(&self) -> StyleTokens; // palet + token struktural
+    fn button(...) -> Stateful<Div>;
+    fn icon_button(...) -> Stateful<Div>;
+    fn fab(...) -> Stateful<Div>;
+    fn chip(...) -> Stateful<Div>;
+    fn card(...) -> Div;
+    fn panel(...) -> Div;
+    fn text_field(...) -> Stateful<Div>;
+    fn tab(...) -> Stateful<Div>;
+    fn nav_item(..., placement: NavPlacement) -> Stateful<Div>; // rail/drawer
+    fn backdrop(...) -> Div; // akar jendela + dekorasi style
+}
+pub fn style_of(id: StyleId) -> &'static dyn ThemeStyle // match exhaustive
+```
+
+Registry exhaustive: menambah style baru memaksa token +
+semua komponennya didefinisikan (test memeriksa registry,
+slug roundtrip, dan token tiap style berbeda bukan hanya
+warna). Token struktural (`StyleTokens`): radius
+button/card/chip/field/nav/fab, `border_width`, `shadow`
+(Elevation/GlassGlow/OffsetHard/Neumorphic/None/Hairline),
+`tab` (Indicator/Pill/Block/InsetPill/Bracket/Underline),
+`nav` (Pill/GlassPill/BlockBar/SoftInset/PromptBar/
+HairlineBar), `field` (Outlined/Glass/Boxed/Inset/
+TerminalBox/Underline), `backdrop` (Flat/Aurora/Paper/
+SoftWash/Scanlines/LightFlat), `uppercase_labels`,
+`mono_labels`, `translucent`, `label_weight`, plus palet
+`Theme` style itu.
+
+## Katalog style (6)
+
+| Style | Slug | Bahasa komponen |
+|---|---|---|
+| **Material 3** | `material3` | Obsidian/cyan (identitas sejak v0.5.0): button pill, kartu radius 12, chip radius 8, field outlined/filled, tab indikator primary 3px, nav pill secondary-container, elevasi shadow M3, backdrop obsidian polos |
+| **Glass** | `glass` | Lapisan translusen (alpha permukaan < 1) di atas backdrop aurora cyan/violet, radius kartu 24/field 18/chip pill, border lembut alpha, glow primary + highlight inset, tab pill kaca, nav pill kaca, field kaca |
+| **Brutalist** | `brutalist` | Sudut keras radius 0 di semua komponen, border 3px hitam, shadow offset 4–6px tanpa blur, label uppercase bold, kertas krem + kuning, tab blok terisi, nav blok, field kotak (aktif ber-shadow offset), backdrop kertas + bar aksen |
+| **Soft** | `soft` | Neumorphic: permukaan lavender-abu satu keluarga warna, button/chip/nav pill, kartu radius 28, tanpa border, shadow lembut dua arah (gelap kanan-bawah + terang kiri-atas), field/tab/nav aktif cekung shadow inset, backdrop wash pastel |
+| **Terminal** | `terminal` | Mono di mana-mana + uppercase, kotak radius 0, hijau `#33FF66`/amber di hitam, tanpa shadow, tab kurung siku `[ LABEL ]`, nav bar kiri + prompt `>`, field kotak hijau label `> …`, backdrop scanline |
+| **Minimal Light** | `minimal-light` | Permukaan terang putih/abu sangat muda, aksen biru, border hairline 1px, radius kecil 6–8, shadow hairline, field hanya garis bawah (underline), tab underline tipis 2px, nav bar kiri tipis, backdrop terang polos |
+
+Mockup per style: `docs/screenshots/style-material3.png`,
+`style-glass.png`, `style-brutalist.png`, `style-soft.png`,
+`style-terminal.png`, `style-minimal-light.png` — **mockup PIL
+dari token style, bukan tangkapan layar asli** (caption sama
+tertulis di gambarnya; jendela GPUI asli perlu desktop).
+
+Bagian di bawah mendokumentasikan token Material 3 (style
+bawaan) sebagai acuan role warna; style lain memakai role yang
+sama dengan palet + token strukturalnya sendiri.
+
+## Token warna Material 3 (`pkg/ui/src/theme.rs`)
 
 ### Role warna M3
 
@@ -28,7 +95,10 @@ dan dibangun dari primitif di sini.
 | `inverse_surface` / `inverse_on_surface` / `inverse_primary` | `#E6EDF3` / `#1C2128` / `#0E7490` | snackbar |
 
 Field lama (`bg`, `mantle`, `surface`, `accent`, `text_muted`, …)
-dipertahankan sebagai alias; komponen baru wajib memakai role M3.
+dipertahankan sebagai alias; komponen baru wajib memakai role
+warna. `Theme` juga membawa `style_id` style aktif:
+`Theme::for_style(id)`, `theme.style()` (kontrak), dan
+`theme.tokens()` (token struktural).
 
 ### State layer
 
@@ -76,10 +146,15 @@ edit, layers, terminal, palette`.
 Menambah ikon: varian enum `Icon` + markup di `markup()` +
 daftarkan di `Icon::ALL` (test memeriksa nama unik + shell SVG).
 
-## Komponen (`pkg/ui/src/components.rs`)
+## Komponen bersama (`pkg/ui/src/components.rs`)
 
 Semua komponen interaktif mengembalikan `Stateful<Div>` ber-id;
 pemanggil memasang `on_mouse_down(cx.listener(...))` sendiri.
+Fungsi di sini men-dispatch ke kontrak style aktif; catatan M3
+di tabel adalah wujudnya pada style Material 3 — style lain
+mengubah bentuk/border/shadow/tab/nav/field sesuai katalog di
+atas. Komponen kecil (switch/checkbox/divider/badge/snackbar/
+dialog/section_title) mengikuti token style aktif.
 
 | Komponen | Fungsi | Catatan M3 |
 |---|---|---|
@@ -103,11 +178,15 @@ pemanggil memasang `on_mouse_down(cx.listener(...))` sendiri.
 
 ## Pemakaian di aplikasi
 
-- **Shell (app)**: navigation rail (Semua/Koleksi/Env/Cookie/
-  Riwayat/Settings, memfilter drawer) + drawer obsidian, tab
-  request pill berikon + titik dirty, icon button tutup tab,
-  tombol Tab tonal berikon plus, Settings outlined berikon,
-  panel Settings kartu elevated + switch M3, status bar berikon bolt.
+- **Shell (app)**: akar jendela = backdrop style aktif,
+  navigation rail (Semua/Koleksi/Env/Cookie/Riwayat/Settings,
+  memfilter drawer) + drawer, tab request berikon + titik
+  dirty, icon button tutup tab, tombol Tab tonal berikon plus,
+  Settings outlined berikon, panel Settings kartu elevated +
+  pemilih style tema (chip per style, switch live, tersimpan
+  settings.yaml) + switch, status bar berikon bolt. Tema
+  disalurkan ke semua fitur/tab dan diganti live lewat
+  `set_theme` tiap view.
 - **Editor**: chip method berikon chevron-down + opsi chip method
   berwarna, URL outlined field berikon globe + supporting text,
   extended FAB Kirim/Hubungkan/Panggil (ikon send/plug/bolt),
@@ -134,5 +213,6 @@ pemanggil memasang `on_mouse_down(cx.listener(...))` sendiri.
 ## Screenshot
 
 `docs/screenshots/*.png` adalah **mockup PIL dari token desain
-ini** (rail, drawer, chip, FAB, tab indikator), bukan tangkapan
-layar asli — jendela GPUI asli perlu desktop untuk diambil.
+ini** — `main-window.png`/`editor-post.png` untuk Material 3 dan
+`style-*.png` per style tema — bukan tangkapan layar asli;
+jendela GPUI asli perlu desktop untuk diambil.

@@ -11,7 +11,8 @@
 
 use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{radius, typography};
+use ::ui::style::{bordered_right, StyleId};
+use ::ui::theme::typography;
 use ::ui::Theme;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -22,7 +23,7 @@ use std::time::Duration;
 use domain::contract::{GrpcTransport, WebSocketTransport};
 use domain::models::{
     ApiRequest, ApiResponse, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind,
-    ResponseExample, Settings,
+    ResponseExample, Settings, ThemeStyle,
 };
 use domain::response_tools::TimelineEntry;
 use domain::scripting::{PromptFn, Variable};
@@ -102,6 +103,30 @@ enum SettingField {
     PromptVars,
 }
 
+/// Pemetaan exhaustive style tersimpan (domain) <-> style
+/// komponen (pkg/ui); slug keduanya sama.
+fn style_id_of(style: ThemeStyle) -> StyleId {
+    match style {
+        ThemeStyle::Material3 => StyleId::Material3,
+        ThemeStyle::Glass => StyleId::Glass,
+        ThemeStyle::Brutalist => StyleId::Brutalist,
+        ThemeStyle::Soft => StyleId::Soft,
+        ThemeStyle::Terminal => StyleId::Terminal,
+        ThemeStyle::MinimalLight => StyleId::MinimalLight,
+    }
+}
+
+fn theme_style_of(id: StyleId) -> ThemeStyle {
+    match id {
+        StyleId::Material3 => ThemeStyle::Material3,
+        StyleId::Glass => ThemeStyle::Glass,
+        StyleId::Brutalist => ThemeStyle::Brutalist,
+        StyleId::Soft => ThemeStyle::Soft,
+        StyleId::Terminal => ThemeStyle::Terminal,
+        StyleId::MinimalLight => ThemeStyle::MinimalLight,
+    }
+}
+
 struct Shell {
     theme: Theme,
     container: AppContainer,
@@ -137,7 +162,6 @@ struct Shell {
 impl Shell {
     #[allow(clippy::too_many_lines)]
     fn new(cx: &mut Context<Self>) -> Self {
-        let theme = Theme::obsidian();
         // Composition root: satu AppContainer me-wiring semua
         // contract -> implementasi -> use case (lihat di.rs).
         let container = AppContainer::new();
@@ -161,6 +185,9 @@ impl Shell {
             .as_ref()
             .and_then(|uc| uc.execute_load().ok())
             .unwrap_or_default();
+        // Style tema dari settings.yaml (default Material 3);
+        // tema ini disalurkan ke semua fitur sebagai state shell.
+        let theme = Theme::for_style(style_id_of(settings.theme_style));
 
         let session = container
             .storage
@@ -1406,6 +1433,34 @@ impl Shell {
         self.status_left = "settings tersimpan".into();
     }
 
+    /// Ganti style tema live: shell + semua fitur (termasuk tab)
+    /// menerima tema baru, pilihan tersimpan ke settings.yaml.
+    fn apply_style(&mut self, id: StyleId, cx: &mut Context<Self>) {
+        self.settings.theme_style = theme_style_of(id);
+        self.theme = Theme::for_style(id);
+        let theme = self.theme;
+        self.collections
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.runner.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.environments
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.history
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        self.cookies
+            .update(cx, |view, cx| view.set_theme(theme, cx));
+        for tab in &self.tabs {
+            tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.response
+                .update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.websocket
+                .update(cx, |view, cx| view.set_theme(theme, cx));
+            tab.grpc.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        self.persist_settings();
+        self.status_left = format!("style tema: {}", id.label()).into();
+        cx.notify();
+    }
+
     fn persist_settings(&self) {
         if let Some(uc) = &self.container.manage_settings {
             let _ = uc.execute_save(&self.settings);
@@ -1859,15 +1914,13 @@ impl Shell {
             .gap_3()
             .py_4()
             .bg(theme.surface_container_low)
-            .border_r_1()
-            .border_color(theme.outline_variant)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_center()
                     .size(px(48.))
-                    .rounded(radius::LG)
+                    .rounded(px(theme.tokens().radius_card))
                     .bg(theme.primary_container)
                     .child(icon(
                         Icon::Bolt,
@@ -1875,6 +1928,11 @@ impl Shell {
                         theme.on_primary_container,
                     )),
             );
+        rail = bordered_right(
+            rail,
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
+        );
         for (id, icon_kind, label, candidate) in [
             ("rail-all", Icon::Layers, "Semua", SidebarSection::All),
             (
@@ -1944,8 +2002,6 @@ impl Shell {
             .gap_4()
             .p_4()
             .bg(theme.surface_container_low)
-            .border_r_1()
-            .border_color(theme.outline_variant)
             .child(
                 div()
                     .flex()
@@ -1954,14 +2010,21 @@ impl Shell {
                     .child(icon(Icon::Bolt, icon_size::LARGE, theme.primary))
                     .child(
                         div()
-                            .font_family(::ui::theme::font::SANS)
+                            .font_family(theme.tokens().label_font())
                             .text_size(typography::TITLE_LARGE.size)
-                            .font_weight(typography::TITLE_LARGE.weight)
+                            .font_weight(theme.tokens().label_weight)
                             .text_color(theme.on_surface)
-                            .child("Nyawit API"),
+                            .child(SharedString::from(
+                                theme.tokens().transform_label("Nyawit API"),
+                            )),
                     ),
             )
             .child(components::divider(&theme));
+        drawer = bordered_right(
+            drawer,
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
+        );
         if matches!(section, SidebarSection::All | SidebarSection::Environments) {
             drawer = drawer.child(self.environments.clone());
         }
@@ -2000,7 +2063,7 @@ impl Shell {
                 ui::request_tab(
                     &theme,
                     ("tab", index),
-                    title,
+                    &title,
                     index == self.active_tab,
                     dirty,
                 )
@@ -2110,7 +2173,42 @@ impl Shell {
     #[allow(clippy::too_many_lines)]
     fn render_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        // Pemilih style tema: chip per style, klik = ganti live
+        // (komponen semua fitur berubah) + tersimpan settings.yaml.
+        let mut style_chips = div().flex().flex_wrap().gap_2();
+        for (index, id) in StyleId::ALL.into_iter().enumerate() {
+            style_chips = style_chips.child(
+                components::filter_chip(
+                    &theme,
+                    ("style-chip", index),
+                    id.label(),
+                    theme.style_id == id,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.apply_style(id, cx)),
+                ),
+            );
+        }
+        let style_picker = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::section_title(
+                &theme,
+                Icon::Palette,
+                "Style tema",
+            ))
+            .child(style_chips)
+            .child(
+                div()
+                    .font_family(theme.tokens().label_font())
+                    .text_size(typography::BODY_SMALL.size)
+                    .text_color(theme.on_surface_variant)
+                    .child(SharedString::from(theme.style_id.description())),
+            );
         ui::settings_panel(&theme, self.settings.timeout_secs)
+            .child(style_picker)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_settings_key))
             .child(
@@ -2325,12 +2423,11 @@ impl Render for Shell {
             };
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(theme.surface_dim)
-            .text_color(theme.text)
+        // Akar jendela = backdrop style aktif (aurora/scanline/
+        // kertas/wash/polos), isi ditambahkan sesudahnya.
+        theme
+            .style()
+            .backdrop(&theme)
             .child(
                 div()
                     .flex()

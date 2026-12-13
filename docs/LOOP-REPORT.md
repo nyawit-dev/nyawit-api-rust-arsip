@@ -175,3 +175,35 @@ batch 5), lalu batch 7 workspace/docs-lanjutan/Git/AI/
 preferences. Batas batch ini: drag-drop diganti geser+menu,
 preview HTML teks (tanpa webview), OpenCollection/presets/
 protobuf-proxy-certs per collection/Docker belum.
+
+## Putaran 10 — Batch tema/style komponen v0.10.0
+Diubah: sistem style tema seperti launcher-tv sesuai keputusan
+pengguna (tema bukan ganti warna). Kontrak `ThemeStyle` di
+pkg/ui/src/style.rs — tiap style menyediakan button,
+icon-button, FAB, chip, card, panel, text-field, tab,
+sidebar/nav item (rail+drawer), backdrop; registry `style_of`
+match exhaustive; token struktural per style (radius
+button/card/chip/field/nav/fab, border, shadow
+Elevation/GlassGlow/OffsetHard/Neumorphic/None/Hairline, tab
+Indicator/Pill/Block/InsetPill/Bracket/Underline, nav
+Pill/GlassPill/BlockBar/SoftInset/PromptBar/HairlineBar, field
+Outlined/Glass/Boxed/Inset/TerminalBox/Underline, backdrop
+Flat/Aurora/Paper/SoftWash/Scanlines/LightFlat, uppercase/mono
+label, translusensi) + palet sendiri. 6 style: Material3
+obsidian/cyan, Glass translusen+aurora radius besar, Brutalist
+kotak border 3px shadow offset uppercase, Soft neumorphic pill
+inset, Terminal mono kotak scanline tab `[ ]` nav `>`,
+MinimalLight terang hairline underline. Fitur merender lewat
+kontrak (components::* dispatch ke theme.style(), helper fitur
+memakai theme.tokens(), tidak hardcode M3); shell menyalurkan
+tema ke semua fitur/tab (set_theme), switch live di Settings
+(chip per style + deskripsi), tersimpan `theme_style` di
+settings.yaml (domain Settings.theme_style, lama = Material3).
+Mockup PIL per style docs/screenshots/style-*.png (caption
+jujur bukan tangkapan asli), katalog style docs/COMPONENTS.md.
+22 tema warna asli -> 6 style lebih dalam (catatan PARITY).
+Berikutnya: sisa batch 6 mock server + command palette +
+shortcut lengkap, lalu batch 7 workspace/docs-lanjutan/Git/AI/
+preferences. Batas batch ini: preferences lengkap +
+keybindings kustom belum; jendela asli per style belum
+terlihat (mockup PIL, perlu desktop pengguna).

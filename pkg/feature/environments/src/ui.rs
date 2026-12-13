@@ -1,4 +1,4 @@
-//! UI khas fitur environments: baris environment drawer M3.
+//! UI khas fitur environments: baris environment drawer style aktif.
 
 use ::ui::components;
 use ::ui::Icon;

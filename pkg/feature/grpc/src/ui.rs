@@ -2,7 +2,7 @@
 
 use ::ui::components::{self, CardVariant};
 use ::ui::icons::{icon, icon_size, Icon};
-use ::ui::theme::{font, mix, radius, state_layer, typography};
+use ::ui::theme::{font, mix, state_layer, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, SharedString, Stateful};
 
@@ -32,7 +32,7 @@ pub fn method_row(
         .min_h(gpui::px(40.))
         .px_3()
         .py_1()
-        .rounded(radius::FULL)
+        .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .font_family(font::MONO)
         .text_size(typography::BODY_MEDIUM.size)

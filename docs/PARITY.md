@@ -56,7 +56,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | CLI import + docs generate | ✅ | 🟡 import auto-detect + export --format + codegen ✅; docs generate belum | 🟡 |
 | Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | ❌ | ❌ |
 | AI assistant beta (chat, inline, generate script) | ✅ | ❌ | ❌ |
-| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar, 1 tema Material 3 obsidian/cyan (v0.5.0) | 🟡 |
+| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar + sistem style komponen 6 style (Material3/Glass/Brutalist/Soft/Terminal/MinimalLight, v0.10.0); preferences lengkap + keybindings kustom belum | 🟡 |
 | Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ❌ | ❌ |
 | Shortcut lengkap kustom | ✅ | 🟡 4 shortcut | 🟡 |
 | Multi-tab, history, environments UI, import auto-detect + export YAML GUI | ✅ | ✅ | ✅ |
@@ -76,7 +76,7 @@ batch 4 v0.8.0.
 3. ~~Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel~~ ✅ v0.7.0 (batas di catatan batch 3)
 4. ~~Migrasi+YAML: pkg/migration, import Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL, storage YAML, export, codegen~~ ✅ v0.8.0 (batas di catatan batch 4)
 5. ~~Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap~~ ✅ v0.9.0 (batas di catatan batch 5)
-6. Mock server + tema banyak + command palette + shortcut + session restore
+6. Mock server + ~~tema banyak~~ (sistem style komponen v0.10.0, lihat catatan batch tema) + command palette + shortcut + session restore
 7. Workspace + docs/examples + Git dasar + AI assist (endpoint OpenAI-compatible) + preferences
 
 Item yang benar-benar mustahil di GPUI/headless akan didokumentasikan di sini
@@ -303,3 +303,30 @@ dengan alasan, bukan diam-diam dilewati.
   Export Postman menulis description + saved response.
   Batas tersisa batch ini: OpenCollection, presets/protobuf/
   proxy/certs per collection, command palette, Docker CLI.
+
+## Catatan batch tema/style (v0.10.0)
+
+- Keputusan pengguna: tema = style komponen seperti
+  launcher-tv, bukan ganti warna. 22 tema warna aplikasi asli
+  diganti sistem style kita: lebih sedikit (6) tapi lebih
+  dalam — tiap style bahasa komponennya sendiri di balik
+  kontrak `ThemeStyle` pkg/ui (button/icon-button/FAB/chip/
+  card/panel/text-field/tab/nav rail+drawer/backdrop),
+  registry `style_of` match exhaustive, token struktural
+  (radius/border/shadow/tab/nav/field/backdrop/uppercase/
+  mono/translusen) + palet per style.
+- Style: Material3 obsidian/cyan (pill, tab indikator,
+  elevasi), Glass (translusen + aurora, radius besar),
+  Brutalist (kotak, border 3px, shadow offset, uppercase),
+  Soft (neumorphic pill, inset), Terminal (mono, kotak,
+  scanline, tab `[ ]`, nav `>`), MinimalLight (terang,
+  hairline, field underline). Fitur merender lewat kontrak
+  (`components::*` dispatch ke `theme.style()`, helper fitur
+  memakai `theme.tokens()`); shell menyalurkan tema ke semua
+  fitur/tab, switch live di Settings, tersimpan
+  `theme_style` di settings.yaml (lama tanpa field =
+  Material 3).
+- Mockup PIL per style docs/screenshots/style-*.png (bukan
+  tangkapan asli), katalog docs/COMPONENTS.md. Sisa batch 6:
+  mock server, command palette, shortcut lengkap; preferences
+  lengkap + keybindings kustom tetap batch 7.

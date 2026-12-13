@@ -1,4 +1,5 @@
-//! Token desain Material 3 dengan identitas Nyawit dipertahankan:
+//! Token warna per style + skala M3. Style Material3 memakai
+//! identitas Nyawit dipertahankan:
 //! obsidian slate sebagai surface gelap, electric cyan sebagai
 //! primary. Nama role mengikuti M3 (primary/on-primary/container,
 //! surface-container bertingkat, outline, error) supaya komponen
@@ -8,8 +9,14 @@
 
 use gpui::{px, rgb, FontWeight, Pixels, Rgba};
 
+use crate::style::{style_of, StyleId, StyleTokens, ThemeStyle};
+
 #[derive(Clone, Copy)]
 pub struct Theme {
+    /// Style komponen aktif (kontrak `ThemeStyle`); palet warna di
+    /// bawah adalah milik style ini. Fitur menerima `Theme` dari
+    /// shell dan merender lewat kontrak, bukan komponen M3 langsung.
+    pub style_id: StyleId,
     pub bg: Rgba,
     pub mantle: Rgba,
     pub surface: Rgba,
@@ -59,6 +66,7 @@ pub struct Theme {
 impl Theme {
     pub fn obsidian() -> Self {
         Self {
+            style_id: StyleId::Material3,
             bg: rgb(0x0d_11_17),
             mantle: rgb(0x16_1b_22),
             surface: rgb(0x21_26_2d),
@@ -104,6 +112,22 @@ impl Theme {
             inverse_primary: rgb(0x0e_74_90),
             scrim: rgb(0x00_00_00),
         }
+    }
+
+    /// Tema lengkap (palet + bahasa komponen) untuk satu style.
+    pub fn for_style(style_id: StyleId) -> Self {
+        style_of(style_id).tokens().palette
+    }
+
+    /// Kontrak komponen style aktif.
+    pub fn style(&self) -> &'static dyn ThemeStyle {
+        style_of(self.style_id)
+    }
+
+    /// Token struktural style aktif (radius/border/shadow/jenis
+    /// tab/nav/field/backdrop/tipografi label).
+    pub fn tokens(&self) -> StyleTokens {
+        self.style().tokens()
     }
 
     /// Warna badge per method HTTP (token DESIGN.md).

@@ -1345,6 +1345,70 @@ impl ClientCert {
     }
 }
 
+/// Style tema UI: bukan sekadar warna — tiap style punya bahasa
+/// komponen sendiri (bentuk, border, shadow, tipografi, backdrop)
+/// di balik kontrak `ThemeStyle` pkg/ui, seperti launcher-tv.
+/// Nilai tersimpan di `settings.yaml` sebagai slug kebab-case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeStyle {
+    /// Material 3 obsidian/cyan (bawaan sejak v0.5.0).
+    #[default]
+    Material3,
+    /// Lapisan translusen, radius besar, border lembut.
+    Glass,
+    /// Sudut keras, border tebal, shadow offset, label uppercase.
+    Brutalist,
+    /// Neumorphic: pill, shadow lembut luar/dalam.
+    Soft,
+    /// Mono di mana-mana, kotak, scanline, hijau/amber di hitam.
+    Terminal,
+    /// Permukaan terang, border hairline, radius kecil.
+    MinimalLight,
+}
+
+impl ThemeStyle {
+    pub fn all() -> [ThemeStyle; 6] {
+        [
+            ThemeStyle::Material3,
+            ThemeStyle::Glass,
+            ThemeStyle::Brutalist,
+            ThemeStyle::Soft,
+            ThemeStyle::Terminal,
+            ThemeStyle::MinimalLight,
+        ]
+    }
+
+    /// Slug yang tersimpan di settings.yaml.
+    pub fn slug(self) -> &'static str {
+        match self {
+            ThemeStyle::Material3 => "material3",
+            ThemeStyle::Glass => "glass",
+            ThemeStyle::Brutalist => "brutalist",
+            ThemeStyle::Soft => "soft",
+            ThemeStyle::Terminal => "terminal",
+            ThemeStyle::MinimalLight => "minimal-light",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeStyle::Material3 => "Material 3",
+            ThemeStyle::Glass => "Glass",
+            ThemeStyle::Brutalist => "Brutalist",
+            ThemeStyle::Soft => "Soft",
+            ThemeStyle::Terminal => "Terminal",
+            ThemeStyle::MinimalLight => "Minimal Light",
+        }
+    }
+
+    pub fn from_slug(text: &str) -> Option<ThemeStyle> {
+        ThemeStyle::all()
+            .into_iter()
+            .find(|style| style.slug() == text.trim().to_ascii_lowercase())
+    }
+}
+
 /// Pengaturan global yang persisten di disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -1383,6 +1447,10 @@ pub struct Settings {
     /// Nilai prompt variable `{{?nama}}` yang diisi di GUI Settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_variables: Vec<Variable>,
+    /// Style tema komponen (kontrak `ThemeStyle` pkg/ui); diganti
+    /// live dari Settings, tersimpan di settings.yaml.
+    #[serde(default)]
+    pub theme_style: ThemeStyle,
 }
 
 fn default_script_timeout() -> u64 {
@@ -1410,6 +1478,7 @@ impl Default for Settings {
             script_timeout_secs: default_script_timeout(),
             global_variables: Vec::new(),
             prompt_variables: Vec::new(),
+            theme_style: ThemeStyle::Material3,
         }
     }
 }
@@ -1508,5 +1577,24 @@ mod tests {
         let text = serde_json::to_string(&req).expect("serialisasi");
         let back: ApiRequest = serde_json::from_str(&text).expect("deserialisasi");
         assert_eq!(back, req);
+    }
+
+    #[test]
+    fn theme_style_settings_roundtrip_dan_default_lama() {
+        for style in ThemeStyle::all() {
+            assert_eq!(ThemeStyle::from_slug(style.slug()), Some(style));
+            let settings = Settings {
+                theme_style: style,
+                ..Settings::default()
+            };
+            let text = serde_json::to_string(&settings).expect("serialisasi settings");
+            assert!(text.contains(&format!("\"theme_style\":\"{}\"", style.slug())));
+            let back: Settings = serde_json::from_str(&text).expect("deserialisasi settings");
+            assert_eq!(back.theme_style, style);
+        }
+        // settings.yaml lama tanpa theme_style -> Material 3.
+        let lama: Settings = serde_json::from_str("{}").expect("settings kosong");
+        assert_eq!(lama.theme_style, ThemeStyle::Material3);
+        assert_eq!(ThemeStyle::from_slug("tidak-ada"), None);
     }
 }
