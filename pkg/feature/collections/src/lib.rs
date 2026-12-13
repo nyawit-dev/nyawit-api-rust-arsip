@@ -141,6 +141,20 @@ impl CollectionsView {
         cx.notify();
     }
 
+    /// Fokus field pencarian sidebar (Ctrl+F dari shell).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = ActiveField::Search;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Fokus field import (Ctrl+O dari shell).
+    pub fn focus_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = ActiveField::Import;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn emit_changed(&self, index: usize, previous_name: Option<String>, cx: &mut Context<Self>) {
         if let Some(collection) = self.collections.get(index) {
             cx.emit(CollectionsEvent::Changed {

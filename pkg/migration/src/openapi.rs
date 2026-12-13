@@ -15,9 +15,10 @@
 
 use std::collections::BTreeMap;
 
+use domain::mock::{MockMatcher, MockResponseSpec, MockRoute, MockServerConfig};
 use domain::models::{
     ApiKeyPlacement, ApiRequest, Auth, Collection, Folder, FormField, Header, KeyValue, Method,
-    OAuth2Grant, RequestBody, RequestKind,
+    OAuth2Grant, RequestBody, RequestKind, ResponseExample,
 };
 use serde_json::{json, Map, Value};
 
@@ -482,6 +483,7 @@ pub fn import_openapi(text_input: &str) -> Result<ImportedCollection, String> {
                 auth: operation_auth(&root, operation, &schemes),
                 body,
                 folder,
+                examples: response_examples(&root, operation),
                 ..ApiRequest::new("", Method::Get, "")
             });
         }
@@ -493,6 +495,176 @@ pub fn import_openapi(text_input: &str) -> Result<ImportedCollection, String> {
         collection,
         environments: Vec::new(),
         format: crate::ImportFormat::OpenApi,
+    })
+}
+
+/// Contoh response dari `responses` operasi: status + contoh
+/// body media (example/examples/schema skeleton) + header
+/// contoh. Dipakai examples request dan mock server.
+fn response_examples(root: &Value, operation: &Value) -> Vec<ResponseExample> {
+    let mut examples = Vec::new();
+    let Some(responses) = operation.get("responses").and_then(Value::as_object) else {
+        return examples;
+    };
+    for (status_text, response) in responses {
+        let response = resolve(root, response);
+        let status: u16 = status_text.parse().unwrap_or(200);
+        let mut headers = Vec::new();
+        if let Some(header_map) = response.get("headers").and_then(Value::as_object) {
+            for (name, header) in header_map {
+                let header = resolve(root, header);
+                let value = header
+                    .get("example")
+                    .map_or_else(|| parameter_example(root, header), scalar);
+                headers.push(Header::new(name, value));
+            }
+        }
+        let mut body = String::new();
+        // OpenAPI 3: content.<mime>.example/schema.
+        if let Some(content) = response.get("content").and_then(Value::as_object) {
+            let media = content
+                .iter()
+                .find(|(mime, _)| mime.contains("json"))
+                .or_else(|| content.iter().next())
+                .map(|(mime, media)| (mime.clone(), media));
+            if let Some((mime, media)) = media {
+                if !headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case("content-type"))
+                {
+                    headers.push(Header::new("Content-Type", mime));
+                }
+                let example = media
+                    .get("example")
+                    .cloned()
+                    .or_else(|| {
+                        media
+                            .get("examples")
+                            .and_then(Value::as_object)
+                            .and_then(|examples| examples.values().next())
+                            .and_then(|example| resolve(root, example).get("value").cloned())
+                    })
+                    .unwrap_or_else(|| {
+                        schema_example(root, media.get("schema").unwrap_or(&Value::Null), 0)
+                    });
+                body = match &example {
+                    Value::String(text) => text.clone(),
+                    other => serde_json::to_string_pretty(other).unwrap_or_default(),
+                };
+            }
+        }
+        // Swagger 2: schema + examples langsung di response.
+        if body.is_empty() {
+            if let Some(example) = response
+                .get("examples")
+                .and_then(Value::as_object)
+                .and_then(|examples| examples.values().next())
+            {
+                body = match example {
+                    Value::String(text) => text.clone(),
+                    other => serde_json::to_string_pretty(other).unwrap_or_default(),
+                };
+            } else if let Some(schema) = response.get("schema") {
+                let example = schema_example(root, schema, 0);
+                body = serde_json::to_string_pretty(&example).unwrap_or_default();
+            }
+        }
+        let description = text(response, "description");
+        examples.push(ResponseExample {
+            name: if description.is_empty() {
+                format!("{status}")
+            } else {
+                format!("{status} {description}")
+            },
+            status,
+            headers,
+            body,
+            saved_at: String::new(),
+        });
+    }
+    examples.sort_by_key(|example| example.status);
+    examples
+}
+
+/// Buat mock server dari dokumen `OpenAPI`/Swagger: tiap
+/// operasi menjadi route dari response contohnya (status
+/// sukses terkecil yang dipilih; tanpa contoh = 200 `{}`).
+pub fn mock_from_openapi(text_input: &str, port: u16) -> Result<MockServerConfig, String> {
+    let root = parse_openapi_document(text_input)?;
+    if root.get("openapi").is_none() && root.get("swagger").is_none() {
+        return Err("bukan dokumen OpenAPI/Swagger".to_string());
+    }
+    let title = root
+        .pointer("/info/title")
+        .and_then(Value::as_str)
+        .unwrap_or("OpenAPI");
+    let base_path = {
+        let base = base_url(&root);
+        domain::mock::path_from_url(&base)
+    };
+    let mut routes = Vec::new();
+    let paths = root
+        .get("paths")
+        .and_then(Value::as_object)
+        .ok_or("dokumen OpenAPI tanpa paths")?;
+    for (path, item) in paths {
+        let item = resolve(&root, item);
+        for operation_name in OPERATIONS {
+            let Some(operation) = item.get(operation_name) else {
+                continue;
+            };
+            let method = operation_name.parse::<Method>().unwrap_or(Method::Get);
+            let full_path = if base_path == "/" {
+                path.clone()
+            } else {
+                format!("{}{path}", base_path.trim_end_matches('/'))
+            };
+            let examples = response_examples(&root, operation);
+            let chosen = examples
+                .iter()
+                .find(|example| (200..300).contains(&example.status))
+                .or_else(|| examples.first());
+            let summary = text(operation, "summary");
+            let operation_id = text(operation, "operationId");
+            let name = if !summary.is_empty() {
+                summary.to_string()
+            } else if !operation_id.is_empty() {
+                operation_id.to_string()
+            } else {
+                format!("{method} {path}")
+            };
+            routes.push(MockRoute {
+                name,
+                matcher: MockMatcher {
+                    method: Some(method),
+                    path: full_path,
+                    ..MockMatcher::default()
+                },
+                response: chosen.map_or_else(
+                    || MockResponseSpec {
+                        status: 200,
+                        headers: vec![Header::new("Content-Type", "application/json")],
+                        body: "{}".to_string(),
+                        delay_ms: 0,
+                    },
+                    |example| MockResponseSpec {
+                        status: example.status,
+                        headers: example.headers.clone(),
+                        body: example.body.clone(),
+                        delay_ms: 0,
+                    },
+                ),
+            });
+        }
+    }
+    if routes.is_empty() {
+        return Err("tidak ada operasi di dokumen OpenAPI ini".to_string());
+    }
+    Ok(MockServerConfig {
+        name: format!("Mock {title}"),
+        port,
+        source_collection: String::new(),
+        routes,
     })
 }
 

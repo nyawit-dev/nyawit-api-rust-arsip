@@ -29,6 +29,7 @@ use domain::contract::{
     OAuth2TokenRepository, RepositoryError, SettingsRepository,
 };
 use domain::cookies::CookieJar;
+use domain::mock::MockServerConfig;
 use domain::models::{Collection, Environment, HistoryEntry, Settings};
 use domain::SessionState;
 
@@ -225,6 +226,38 @@ impl Storage {
         self.save_oauth2_tokens(&records)
     }
 
+    /// Konfigurasi mock server tersimpan di `mocks.yaml`.
+    pub fn save_mocks(&self, mocks: &[MockServerConfig]) -> Result<(), StorageError> {
+        write_yaml(&self.root.join("mocks.yaml"), &mocks)
+    }
+
+    pub fn load_mocks(&self) -> Result<Vec<MockServerConfig>, StorageError> {
+        self.load_app_file("mocks.yaml", "mocks.json", Vec::new())
+    }
+
+    /// Folder cache/exports yang boleh dibersihkan dari
+    /// Preferences > Cache (bukan collection/settings).
+    pub fn cache_dirs(&self) -> Vec<PathBuf> {
+        vec![self.root.join("cache"), self.root.join("exports")]
+    }
+
+    /// Ukuran total cache+exports dalam byte.
+    pub fn cache_size_bytes(&self) -> u64 {
+        self.cache_dirs().iter().map(|dir| dir_size(dir)).sum()
+    }
+
+    /// Hapus isi cache+exports; mengembalikan byte yang bebas.
+    pub fn clear_cache(&self) -> Result<u64, StorageError> {
+        let before = self.cache_size_bytes();
+        for dir in self.cache_dirs() {
+            if dir.exists() {
+                fs::remove_dir_all(&dir)?;
+            }
+            fs::create_dir_all(&dir)?;
+        }
+        Ok(before)
+    }
+
     /// Muat file data aplikasi: YAML bila ada; JSON lama bila
     /// hanya itu yang ada (lalu migrasi ke YAML + hapus JSON);
     /// nilai default bila keduanya tidak ada.
@@ -326,6 +359,23 @@ impl OAuth2TokenRepository for Storage {
     fn save_oauth2_tokens(&self, records: &[OAuth2TokenRecord]) -> Result<(), RepositoryError> {
         Storage::save_oauth2_tokens(self, records).map_err(RepositoryError::from)
     }
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                dir_size(&path)
+            } else {
+                entry.metadata().map_or(0, |meta| meta.len())
+            }
+        })
+        .sum()
 }
 
 fn slug(name: &str) -> String {

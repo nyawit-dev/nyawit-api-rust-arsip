@@ -1,0 +1,35 @@
+name: Contoh Mock
+docs: Collection contoh untuk mock server (route dari response examples).
+requests:
+- name: daftar produk
+  method: GET
+  url: '{{baseUrl}}/produk'
+  headers: []
+  query_params: []
+  auth:
+    type: none
+  body: null
+  kind: http
+  examples:
+  - name: ok
+    status: 200
+    headers:
+    - name: Content-Type
+      value: application/json
+    body: '[{"id":1,"nama":"Kopi"}]'
+- name: detail produk
+  method: GET
+  url: '{{baseUrl}}/produk/{id}'
+  headers: []
+  query_params: []
+  auth:
+    type: none
+  body: null
+  kind: http
+  examples:
+  - name: ok
+    status: 200
+    headers:
+    - name: Content-Type
+      value: application/json
+    body: '{"id":1,"nama":"Kopi"}'

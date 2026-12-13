@@ -23,19 +23,24 @@ use domain::models::{Collection, Environment};
 pub mod bruno;
 pub mod codegen;
 pub mod curl;
+pub mod html_docs;
 pub mod insomnia;
 pub mod openapi;
+pub mod opencollection;
 pub mod postman;
 pub mod postman_script;
 pub mod usecase;
 pub mod wsdl;
 pub mod yaml;
+pub mod zip_archive;
 
 pub use bruno::{import_bruno_dir, parse_bru_environment, parse_bru_request};
 pub use codegen::{generate_code, CodegenTarget};
 pub use curl::parse_curl;
+pub use html_docs::generate_html_docs;
 pub use insomnia::import_insomnia;
-pub use openapi::{export_openapi, import_openapi};
+pub use openapi::{export_openapi, import_openapi, mock_from_openapi};
+pub use opencollection::{export_opencollection, import_opencollection};
 pub use postman::{
     export_postman, export_postman_environment, import_postman, import_postman_environment,
 };
@@ -45,6 +50,7 @@ pub use wsdl::import_wsdl;
 pub use yaml::{
     collection_from_yaml, collection_to_yaml, environment_from_yaml, environment_to_yaml,
 };
+pub use zip_archive::{export_collection_zip, import_collection_zip, read_zip, write_zip};
 
 /// Format sumber import yang dikenali auto-detect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +62,8 @@ pub enum ImportFormat {
     Wsdl,
     Yaml,
     Curl,
+    OpenCollection,
+    Zip,
 }
 
 impl ImportFormat {
@@ -68,9 +76,11 @@ impl ImportFormat {
             "wsdl" | "soap" => Ok(Self::Wsdl),
             "yaml" | "yml" | "nyawit" => Ok(Self::Yaml),
             "curl" => Ok(Self::Curl),
+            "opencollection" | "oc" => Ok(Self::OpenCollection),
+            "zip" => Ok(Self::Zip),
             other => Err(format!(
                 "format import tidak dikenal: {other} \
-                 (postman|bruno|openapi|insomnia|wsdl|yaml|curl)"
+                 (postman|bruno|openapi|insomnia|wsdl|yaml|curl|opencollection|zip)"
             )),
         }
     }
@@ -85,6 +95,8 @@ impl ImportFormat {
             Self::Wsdl => "WSDL",
             Self::Yaml => "YAML Nyawit",
             Self::Curl => "cURL",
+            Self::OpenCollection => "OpenCollection",
+            Self::Zip => "ZIP",
         }
     }
 }
@@ -105,6 +117,9 @@ pub enum ExportFormat {
     Postman,
     Yaml,
     OpenApi,
+    OpenCollection,
+    HtmlDocs,
+    Zip,
 }
 
 impl ExportFormat {
@@ -113,8 +128,11 @@ impl ExportFormat {
             "postman" => Ok(Self::Postman),
             "yaml" | "yml" | "nyawit" => Ok(Self::Yaml),
             "openapi" | "swagger" => Ok(Self::OpenApi),
+            "opencollection" | "oc" => Ok(Self::OpenCollection),
+            "html" | "docs" | "html-docs" => Ok(Self::HtmlDocs),
+            "zip" => Ok(Self::Zip),
             other => Err(format!(
-                "format export tidak dikenal: {other} (postman|yaml|openapi)"
+                "format export tidak dikenal: {other} (postman|yaml|openapi|opencollection|html|zip)"
             )),
         }
     }
@@ -125,6 +143,9 @@ impl ExportFormat {
             Self::Postman => "Postman",
             Self::Yaml => "YAML Nyawit",
             Self::OpenApi => "OpenAPI",
+            Self::OpenCollection => "OpenCollection",
+            Self::HtmlDocs => "Dokumentasi HTML",
+            Self::Zip => "ZIP",
         }
     }
 
@@ -135,6 +156,9 @@ impl ExportFormat {
             Self::Postman => "postman_collection.json",
             Self::Yaml => "nyawit.yaml",
             Self::OpenApi => "openapi.yaml",
+            Self::OpenCollection => "opencollection.yaml",
+            Self::HtmlDocs => "docs.html",
+            Self::Zip => "zip",
         }
     }
 }
@@ -145,6 +169,9 @@ pub fn export_collection(collection: &Collection, format: ExportFormat) -> Resul
         ExportFormat::Postman => Ok(export_postman(collection)),
         ExportFormat::Yaml => collection_to_yaml(collection),
         ExportFormat::OpenApi => export_openapi(collection),
+        ExportFormat::OpenCollection => export_opencollection(collection),
+        ExportFormat::HtmlDocs => Ok(generate_html_docs(collection)),
+        ExportFormat::Zip => Err("export ZIP biner: pakai export_collection_zip".to_string()),
     }
 }
 
@@ -153,7 +180,10 @@ pub fn export_environment(env: &Environment, format: ExportFormat) -> Result<Str
     match format {
         ExportFormat::Yaml => environment_to_yaml(env),
         ExportFormat::Postman => Ok(export_postman_environment(env)),
-        ExportFormat::OpenApi => Err("environment tidak bisa di-export ke OpenAPI".to_string()),
+        ExportFormat::OpenApi
+        | ExportFormat::OpenCollection
+        | ExportFormat::HtmlDocs
+        | ExportFormat::Zip => Err("environment hanya bisa di-export ke YAML/Postman".to_string()),
     }
 }
 
@@ -192,6 +222,9 @@ pub fn detect_format(text: &str, filename_hint: Option<&str>) -> Option<ImportFo
         }
         if value.get("info").is_some() && value.get("item").is_some() {
             return Some(ImportFormat::Postman);
+        }
+        if value.get("opencollection").is_some() {
+            return Some(ImportFormat::OpenCollection);
         }
         if value.get("requests").is_some() || value.get("variables").is_some() {
             return Some(ImportFormat::Yaml);
@@ -290,6 +323,8 @@ pub fn import_text_as(
                 format,
             })
         }
+        ImportFormat::OpenCollection => import_opencollection(text),
+        ImportFormat::Zip => Err("import ZIP lewat import_path (biner)".to_string()),
         ImportFormat::Curl => {
             let request = parse_curl(text)?;
             Ok(ImportedCollection {
@@ -309,7 +344,7 @@ pub fn import_text_as(
 pub fn import_text(text: &str, filename_hint: Option<&str>) -> Result<ImportedCollection, String> {
     let format = detect_format(text, filename_hint).ok_or_else(|| {
         "format tidak dikenali (didukung: Postman, Bruno .bru, OpenAPI/Swagger, \
-         Insomnia, WSDL, YAML Nyawit, cURL)"
+         Insomnia, WSDL, YAML Nyawit, cURL, OpenCollection, ZIP)"
             .to_string()
     })?;
     let name_hint = filename_hint
@@ -326,6 +361,14 @@ pub fn import_text(text: &str, filename_hint: Option<&str>) -> Result<ImportedCo
 pub fn import_path(path: &Path) -> Result<ImportedCollection, String> {
     if path.is_dir() {
         return import_bruno_dir(path);
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("gagal membaca {}: {e}", path.display()))?;
+        return import_collection_zip(&bytes);
     }
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("gagal membaca {}: {e}", path.display()))?;

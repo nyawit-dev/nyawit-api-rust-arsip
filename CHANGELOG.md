@@ -2,6 +2,49 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.11.0] - 2026-12-14
+
+### Added
+- Mock server (beta): model domain `MockServerConfig`/`MockRoute`
+  (matcher method/path pola `{id}`+`*`/header/query/body-contains,
+  response status/header/body/delay), server HTTP kecil core
+  (std TcpListener, start/stop/port, log request, 404 JSON),
+  GUI `pkg/feature/mock` (buat/clone/rename/hapus, dashboard
+  status/port/log, editor route, buat dari examples collection
+  atau file OpenAPI, tersimpan `mocks.yaml`), CLI
+  `mock serve collection.yaml --port 4010` (auto-detect OpenAPI
+  atau `--from-openapi`). Import OpenAPI kini membawa response
+  examples ke request.
+- Command palette Ctrl+K: cari fuzzy aksi/request/collection/
+  environment/settings, navigasi ↑/↓/Enter/Esc + klik, eksekusi
+  membuka request/collection, tab baru, kirim, settings per
+  seksi, import, runner, mock, terminal, export, dll.
+- Shortcut lengkap + keybinding kustom tersimpan settings.yaml
+  (editor per baris `slug = chord`, deteksi konflik, reset):
+  Ctrl+W/Shift+W/S/Shift+S/T/Shift+T/N/K/F/O/E/1-9/Tab,
+  Ctrl+Enter kirim, Ctrl+, preferences, Ctrl+=/-/0 zoom,
+  Ctrl+` terminal, Ctrl+Q keluar, Alt+Shift+F prettify.
+  Handler akar jendela shell; editor tidak lagi menelan Ctrl.
+- Preferences per seksi General/Display (font/zoom/style)/
+  Keybindings/Proxy/Certs/AI (placeholder endpoint+model)/
+  Beta (toggle mock/AI/collection-apps)/Cache (ukuran+bersihkan
+  cache+exports), auto-save toggle+delay, onboarding pertama,
+  notifikasi dalam aplikasi, changelog viewer, terminal
+  terintegrasi sederhana (perintah shell, batas 30 detik),
+  monitor proses (CPU/RAM/thread via /proc), cek pembaruan
+  GitHub Releases saat dibuka/manual (notifikasi saja, tidak
+  memasang diam-diam).
+- OpenCollection YAML dasar import/export (folder bersarang,
+  headers/params/body/auth/docs/tags/examples/scripts, varian
+  Bruno `info`+`http` diterima), export/import ZIP collection
+  (OpenCollection + YAML kita + README; reader/writer ZIP
+  stored/deflate sendiri, path traversal ditolak), dokumentasi
+  HTML satu file (sidebar, detail request, examples) via export
+  `--format html`, palette, dan CLI `docs generate`.
+- Dockerfile image CLI (multi-stage, entrypoint
+  `nyawit-api-cli`, volume /data, port mock 4010).
+- Contoh `examples/mock-collection.nyawit.yaml`.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added

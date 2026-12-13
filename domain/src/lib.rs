@@ -37,10 +37,17 @@ pub mod usecase;
 
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use contract as ports;
-pub use model::{cookies, graphql, grpc, models, scripting, session, sse, websocket};
+pub use model::{
+    actions, cookies, graphql, grpc, mock, models, scripting, session, sse, websocket,
+};
 pub use service::{assertions, auth, encoding, highlight, ntlm, response_tools, runner, tree};
 pub use usecase as usecases;
 
+pub use actions::{
+    action_for_chord, chord_from_parts, default_keybindings, effective_keybindings, fuzzy_score,
+    keybinding_conflicts, keybindings_to_text, normalize_chord, parse_keybindings_text,
+    search_palette, version_is_newer, AppAction, KeyBinding, PaletteAction, PaletteItem,
+};
 pub use assertions::{
     assertions_from_lines, assertions_to_lines, check_assertions, Assertion, AssertionResult,
 };
@@ -54,6 +61,10 @@ pub use cookies::{Cookie, CookieJar};
 pub use graphql::{parse_introspection, GqlOperation, GqlSchema, INTROSPECTION_QUERY};
 pub use grpc::{parse_proto, ProtoFile};
 pub use highlight::{highlight_json, validate_json, Token, TokenKind};
+pub use mock::{
+    matcher_matches, mock_from_collection, path_from_url, path_matches, IncomingMockRequest,
+    MockLogEntry, MockMatcher, MockResponseSpec, MockRoute, MockServerConfig,
+};
 pub use models::{
     folder_leaf, folder_parent, prompt_variables_in, soap_action_header, soap_envelope,
     substitute_with, ApiKeyPlacement, ApiRequest, ApiResponse, Auth, ClientCert, Collection,

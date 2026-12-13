@@ -81,6 +81,8 @@ async fn run(args: &[String]) -> Result<bool, String> {
         Some("sse") => cmd_sse(&args[1..]).await,
         Some("graphql") => cmd_graphql(&args[1..]).await,
         Some("grpc") => cmd_grpc(&args[1..]).await,
+        Some("mock") => cmd_mock(&args[1..]),
+        Some("docs") => cmd_docs(&args[1..]),
         _ => {
             print_help();
             Ok(false)
@@ -94,9 +96,11 @@ fn print_help() {
          Perintah:\n  \
          send <METHOD> <URL> [opsi]\n  \
          run <collection.nyawit.yaml> [--env env.yaml] [--tags a,b] [--exclude-tags c] [--folder path] [--only nama1,nama2] [--bail] [--delay MS] [--tests-only] [--data data.csv|data.json] [--reporter json|junit|html [--reporter-output file]] [opsi jaringan]\n  \
-         import <file|folder-bruno> [--format postman|bruno|openapi|insomnia|wsdl|yaml|curl] [--save]\n  \
+         import <file|folder-bruno> [--format postman|bruno|openapi|insomnia|wsdl|yaml|curl|opencollection|zip] [--save]\n  \
          import --curl 'curl https://...' [--save]\n  \
-         export <collection> [--format postman|yaml|openapi] [keluaran]\n  \
+         export <collection> [--format postman|yaml|openapi|opencollection|html|zip] [keluaran]\n  \
+         mock serve <collection.yaml|openapi.yaml> [--port 4010] [--host 127.0.0.1] [--from-openapi]\n  \
+         docs generate <collection> [keluaran.html]\n  \
          codegen curl|httpie|js|python|go|rust <collection> [--request nama]\n  \
          codegen <target> --curl 'curl https://...'\n  \
          cookies list|clear [domain]|add <domain> <nama=nilai> [path]|delete <domain> <nama> [path]\n  \
@@ -1073,11 +1077,11 @@ fn cmd_import(args: &[String]) -> Result<bool, String> {
                 Some(ImportFormat::Bruno) if path_ref.is_dir() => {
                     migration::import_bruno_dir(path_ref)?
                 }
-                Some(format) => {
+                Some(format) if format != ImportFormat::Zip => {
                     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
                     migration::import_text_as(&text, format, path)?
                 }
-                None => migration::import_path(path_ref)?,
+                _ => migration::import_path(path_ref)?,
             }
         }
         (None, None) => {
@@ -1143,6 +1147,13 @@ fn cmd_export(args: &[String]) -> Result<bool, String> {
     }
     let path = path.ok_or("file collection wajib diisi")?;
     let collection = load_collection_file(&path)?;
+    if format == ExportFormat::Zip {
+        let bytes = migration::export_collection_zip(&collection)?;
+        let out = out.unwrap_or_else(|| format!("{}.zip", collection.name.replace(' ', "-")));
+        std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
+        println!("Export ZIP ditulis ke {out}");
+        return Ok(true);
+    }
     let exported = ExportCollectionUseCase::new().execute(&collection, format)?;
     match out {
         Some(out) => {
@@ -1150,6 +1161,122 @@ fn cmd_export(args: &[String]) -> Result<bool, String> {
             println!("Export {} ditulis ke {out}", format.label());
         }
         None => println!("{exported}"),
+    }
+    Ok(true)
+}
+
+/// Mock server dari response examples collection atau operasi
+/// `OpenAPI`: `mock serve collection.yaml --port 4010`.
+fn cmd_mock(args: &[String]) -> Result<bool, String> {
+    if args.first().map(String::as_str) != Some("serve") {
+        return Err(
+            "pakai: mock serve <collection.yaml|openapi.yaml> [--port 4010] [--host 127.0.0.1] [--from-openapi]"
+                .to_string(),
+        );
+    }
+    let mut path: Option<String> = None;
+    let mut port: u16 = 4010;
+    let mut host = "127.0.0.1".to_string();
+    let mut from_openapi = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                port = value_at(args, i, "--port")?
+                    .parse()
+                    .map_err(|_| "port harus angka 0-65535")?;
+                i += 2;
+            }
+            "--host" => {
+                host = value_at(args, i, "--host")?;
+                i += 2;
+            }
+            "--from-openapi" => {
+                from_openapi = true;
+                i += 1;
+            }
+            other if other.starts_with("--port=") => {
+                port = other["--port=".len()..]
+                    .parse()
+                    .map_err(|_| "port harus angka 0-65535")?;
+                i += 1;
+            }
+            other => {
+                if path.is_some() {
+                    return Err(format!("argumen tidak dikenal: {other}"));
+                }
+                path = Some(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let path = path.ok_or("file collection/OpenAPI wajib diisi")?;
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let is_openapi =
+        from_openapi || migration::detect_format(&text, Some(&path)) == Some(ImportFormat::OpenApi);
+    let config = if is_openapi {
+        migration::mock_from_openapi(&text, port)?
+    } else {
+        let collection = migration::load_collection_text(&text, Some(&path))?;
+        domain::mock_from_collection(&collection, port)
+    };
+    let server = nyawit_core::start_mock_server(config.clone(), &host)?;
+    println!(
+        "Mock {} jalan di http://{}:{} ({} route) — Ctrl+C berhenti",
+        config.name,
+        host,
+        server.port,
+        config.routes.len()
+    );
+    for route in &config.routes {
+        println!(
+            "  {} {} -> {} {}",
+            route
+                .matcher
+                .method
+                .map_or_else(|| "*".to_string(), |method| method.to_string()),
+            route.matcher.path,
+            route.response.status,
+            route.name
+        );
+    }
+    // Layani selamanya; log request dicetak saat masuk.
+    let mut printed = 0usize;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let log = server.log();
+        for entry in log.iter().skip(printed) {
+            println!(
+                "{} {} {} -> {} {}",
+                entry.at, entry.method, entry.path, entry.status, entry.matched_route
+            );
+        }
+        printed = log.len();
+    }
+}
+
+/// Dokumentasi HTML: `docs generate collection.yaml [out.html]`.
+fn cmd_docs(args: &[String]) -> Result<bool, String> {
+    let rest: &[String] = if args.first().map(String::as_str) == Some("generate") {
+        &args[1..]
+    } else {
+        args
+    };
+    let path = rest
+        .first()
+        .ok_or("pakai: docs generate <collection> [keluaran.html]")?;
+    let collection = load_collection_file(path)?;
+    let html = migration::generate_html_docs(&collection);
+    match rest.get(1) {
+        Some(out) => {
+            std::fs::write(out, html).map_err(|e| e.to_string())?;
+            println!(
+                "Dokumentasi HTML {} ({} request) ditulis ke {out}",
+                collection.name,
+                collection.requests.len()
+            );
+        }
+        None => println!("{html}"),
     }
     Ok(true)
 }

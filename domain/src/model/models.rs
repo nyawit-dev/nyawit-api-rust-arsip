@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::model::actions::KeyBinding;
 use crate::model::scripting::{ScriptMode, Variable};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1410,6 +1411,7 @@ impl ThemeStyle {
 }
 
 /// Pengaturan global yang persisten di disk.
+#[allow(clippy::struct_excessive_bools)] // toggle preferences memang bool
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_timeout")]
@@ -1451,6 +1453,55 @@ pub struct Settings {
     /// live dari Settings, tersimpan di settings.yaml.
     #[serde(default)]
     pub theme_style: ThemeStyle,
+    /// Keybinding kustom (menimpa bawaan per aksi; kosong =
+    /// semua bawaan). Diedit di Preferences > Keybindings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keybindings: Vec<KeyBinding>,
+    /// Auto-save tab kotor berkala (Preferences > General).
+    #[serde(default)]
+    pub auto_save: bool,
+    #[serde(default = "default_auto_save_delay")]
+    pub auto_save_delay_secs: u64,
+    /// Ukuran font dasar UI (Preferences > Display).
+    #[serde(default = "default_font_size")]
+    pub font_size: u16,
+    /// Zoom UI persen 50..=200 (Ctrl+= / Ctrl+-).
+    #[serde(default = "default_zoom")]
+    pub zoom_percent: u16,
+    /// Dialog onboarding pertama sudah ditutup.
+    #[serde(default)]
+    pub onboarding_done: bool,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    /// Cek rilis GitHub saat aplikasi dibuka (hanya notifikasi,
+    /// tidak pernah memasang diam-diam).
+    #[serde(default = "default_true")]
+    pub check_updates_on_start: bool,
+    /// Endpoint AI `OpenAI`-compatible (placeholder preferences;
+    /// asisten AI batch 7).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_endpoint: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_model: String,
+    /// Toggle fitur beta (Preferences > Beta).
+    #[serde(default = "default_true")]
+    pub beta_mock_server: bool,
+    #[serde(default)]
+    pub beta_ai_assistant: bool,
+    #[serde(default)]
+    pub beta_collection_apps: bool,
+}
+
+fn default_auto_save_delay() -> u64 {
+    30
+}
+
+fn default_font_size() -> u16 {
+    14
+}
+
+fn default_zoom() -> u16 {
+    100
 }
 
 fn default_script_timeout() -> u64 {
@@ -1479,6 +1530,19 @@ impl Default for Settings {
             global_variables: Vec::new(),
             prompt_variables: Vec::new(),
             theme_style: ThemeStyle::Material3,
+            keybindings: Vec::new(),
+            auto_save: false,
+            auto_save_delay_secs: default_auto_save_delay(),
+            font_size: default_font_size(),
+            zoom_percent: default_zoom(),
+            onboarding_done: false,
+            notifications_enabled: true,
+            check_updates_on_start: true,
+            ai_endpoint: String::new(),
+            ai_model: String::new(),
+            beta_mock_server: true,
+            beta_ai_assistant: false,
+            beta_collection_apps: false,
         }
     }
 }

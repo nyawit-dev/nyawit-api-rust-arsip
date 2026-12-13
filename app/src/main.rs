@@ -17,10 +17,17 @@ use ::ui::Theme;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
 
+use domain::actions::{
+    action_for_chord, chord_from_parts, effective_keybindings, keybinding_conflicts,
+    keybindings_to_text, parse_keybindings_text, search_palette, AppAction, PaletteAction,
+    PaletteItem,
+};
 use domain::contract::{GrpcTransport, WebSocketTransport};
+use domain::mock::MockServerConfig;
 use domain::models::{
     ApiRequest, ApiResponse, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind,
     ResponseExample, Settings, ThemeStyle,
@@ -36,6 +43,7 @@ use feature_editor::{EditorEvent, EditorView};
 use feature_environments::{EnvironmentsEvent, EnvironmentsView};
 use feature_grpc::{GrpcCallConfig, GrpcEvent, GrpcView};
 use feature_history::{HistoryEvent, HistoryView};
+use feature_mock::{MockEvent, MockView};
 use feature_response::{ResponseEvent, ResponseView};
 use feature_runner::{RunnerEvent, RunnerView};
 use feature_websocket::{WebSocketEvent, WebSocketView};
@@ -88,9 +96,58 @@ enum SidebarSection {
     All,
     Collections,
     Runner,
+    Mock,
     Environments,
     Cookies,
     History,
+}
+
+/// Seksi Preferences (batch 6).
+#[derive(Clone, Copy, PartialEq)]
+enum PrefSection {
+    General,
+    Display,
+    Keybindings,
+    Proxy,
+    Certs,
+    Ai,
+    Beta,
+    Cache,
+}
+
+impl PrefSection {
+    fn all() -> [PrefSection; 8] {
+        [
+            PrefSection::General,
+            PrefSection::Display,
+            PrefSection::Keybindings,
+            PrefSection::Proxy,
+            PrefSection::Certs,
+            PrefSection::Ai,
+            PrefSection::Beta,
+            PrefSection::Cache,
+        ]
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            PrefSection::General => "General",
+            PrefSection::Display => "Display",
+            PrefSection::Keybindings => "Keybindings",
+            PrefSection::Proxy => "Proxy",
+            PrefSection::Certs => "Certs",
+            PrefSection::Ai => "AI",
+            PrefSection::Beta => "Beta",
+            PrefSection::Cache => "Cache",
+        }
+    }
+
+    fn from_label(label: &str) -> PrefSection {
+        PrefSection::all()
+            .into_iter()
+            .find(|section| section.label().eq_ignore_ascii_case(label))
+            .unwrap_or(PrefSection::General)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,6 +158,10 @@ enum SettingField {
     ClientCerts,
     GlobalVars,
     PromptVars,
+    Keybindings,
+    AiEndpoint,
+    AiModel,
+    TerminalInput,
 }
 
 /// Pemetaan exhaustive style tersimpan (domain) <-> style
@@ -127,11 +188,32 @@ fn theme_style_of(id: StyleId) -> ThemeStyle {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)] // state panel shell
 struct Shell {
     theme: Theme,
     container: AppContainer,
     collections: Entity<CollectionsView>,
     runner: Entity<RunnerView>,
+    mock: Entity<MockView>,
+    mock_servers: BTreeMap<String, nyawit_core::MockServerHandle>,
+    palette_open: bool,
+    palette_query: String,
+    palette_selected: usize,
+    pref_section: PrefSection,
+    keybindings_text: String,
+    ai_endpoint_text: String,
+    ai_model_text: String,
+    notifications: Vec<String>,
+    notifications_open: bool,
+    changelog_open: bool,
+    terminal_open: bool,
+    terminal_input: String,
+    terminal_output: Vec<String>,
+    terminal_rx: Option<Receiver<nyawit_core::TerminalResult>>,
+    update_rx: Option<Receiver<Result<nyawit_core::UpdateInfo, String>>>,
+    monitor_text: String,
+    last_cpu: (f64, std::time::Instant),
+    last_autosave: std::time::Instant,
     session: SessionState,
     watcher: Option<nyawit_core::DataWatcher>,
     runner_stop: Arc<AtomicBool>,
@@ -206,6 +288,12 @@ impl Shell {
                 cx,
             )
         });
+        let stored_mocks = container
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.load_mocks().ok())
+            .unwrap_or_default();
+        let mock = cx.new(|cx| MockView::new(theme, stored_mocks, stored_collections.clone(), cx));
         let environments = cx.new(|cx| {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
@@ -272,6 +360,19 @@ impl Shell {
                 this.status_left = format!("konfigurasi runner {} tersimpan", config.name).into();
                 cx.notify();
             }
+        });
+        let sub_mock = cx.subscribe(&mock, |this, _, event, cx| match event {
+            MockEvent::Changed(mocks) => {
+                if let Some(storage) = &this.container.storage {
+                    let _ = storage.save_mocks(mocks);
+                }
+            }
+            MockEvent::Start(config) => this.start_mock(config, cx),
+            MockEvent::Stop(name) => this.stop_mock(name, cx),
+            MockEvent::CreateFromCollection(name) => {
+                this.create_mock_from_collection(name, cx);
+            }
+            MockEvent::CreateFromOpenApi(path) => this.create_mock_from_openapi(path, cx),
         });
         let sub_cookies = cx.subscribe(&cookies, |this, _, event, cx| match event {
             CookiesEvent::Changed(jar) => {
@@ -358,6 +459,26 @@ impl Shell {
             container,
             collections,
             runner,
+            mock,
+            mock_servers: BTreeMap::new(),
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selected: 0,
+            pref_section: PrefSection::General,
+            keybindings_text: keybindings_to_text(&effective_keybindings(&settings.keybindings)),
+            ai_endpoint_text: settings.ai_endpoint.clone(),
+            ai_model_text: settings.ai_model.clone(),
+            notifications: Vec::new(),
+            notifications_open: false,
+            changelog_open: false,
+            terminal_open: false,
+            terminal_input: String::new(),
+            terminal_output: Vec::new(),
+            terminal_rx: None,
+            update_rx: None,
+            monitor_text: String::new(),
+            last_cpu: (0.0, std::time::Instant::now()),
+            last_autosave: std::time::Instant::now(),
             session,
             watcher,
             runner_stop: Arc::new(AtomicBool::new(false)),
@@ -385,6 +506,7 @@ impl Shell {
             _subscriptions: vec![
                 sub_collections,
                 sub_runner,
+                sub_mock,
                 sub_envs,
                 sub_history,
                 sub_cookies,
@@ -406,7 +528,14 @@ impl Shell {
             shell.active_tab = restored_active.min(shell.tabs.len() - 1);
         }
         shell.apply_dotenv(cx);
-        shell.start_watcher_loop(cx);
+        Shell::start_watcher_loop(cx);
+        if !shell.settings.onboarding_done {
+            shell.notify_user("Selamat datang di Nyawit API — Ctrl+K untuk command palette");
+        }
+        if shell.settings.check_updates_on_start {
+            shell.check_updates(cx);
+        }
+        shell.refresh_monitor();
         shell
     }
 
@@ -992,14 +1121,14 @@ impl Shell {
 
     /// Poll watcher notify tiap detik: collection berubah di disk
     /// -> auto-refresh sidebar+runner; `.env` berubah -> muat ulang.
-    fn start_watcher_loop(&mut self, cx: &mut Context<Self>) {
-        if self.watcher.is_none() {
-            return;
-        }
+    /// Loop detik shell: watcher file, log mock, auto-save,
+    /// hasil terminal, hasil cek pembaruan.
+    fn start_watcher_loop(cx: &mut Context<Self>) {
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             entity.update(cx, |this, cx| {
+                let mut changed = false;
                 let event = this
                     .watcher
                     .as_ref()
@@ -1007,16 +1136,685 @@ impl Shell {
                 if event.collections_changed {
                     this.refresh_collections(cx);
                     this.status_left = "collection berubah di disk — dimuat ulang".into();
+                    changed = true;
                 }
                 if event.dotenv_changed {
                     this.apply_dotenv(cx);
+                    changed = true;
                 }
-                if event.any() {
+                // Log mock server yang jalan -> dashboard.
+                let logs: Vec<(String, Vec<domain::mock::MockLogEntry>)> = this
+                    .mock_servers
+                    .iter()
+                    .map(|(name, server)| (name.clone(), server.log()))
+                    .collect();
+                if !logs.is_empty() {
+                    let view = this.mock.clone();
+                    view.update(cx, |view, cx| {
+                        for (name, log) in logs {
+                            view.set_log(name, log, cx);
+                        }
+                    });
+                }
+                // Auto-save tab kotor sesuai delay preferences.
+                if this.settings.auto_save
+                    && this.last_autosave.elapsed()
+                        >= Duration::from_secs(this.settings.auto_save_delay_secs.max(5))
+                {
+                    this.last_autosave = std::time::Instant::now();
+                    let dirty = this.tabs.iter().any(|tab| tab.editor.read(cx).is_dirty());
+                    if dirty {
+                        this.save_all_tabs(cx);
+                        this.status_left = "auto-save: tab tersimpan".into();
+                        changed = true;
+                    }
+                }
+                if let Some(rx) = &this.terminal_rx {
+                    if let Ok(result) = rx.try_recv() {
+                        this.terminal_output.push(format!("$ {}", result.command));
+                        if !result.output.trim().is_empty() {
+                            this.terminal_output.push(result.output);
+                        }
+                        if let Some(code) = result.exit_code {
+                            if code != 0 {
+                                this.terminal_output.push(format!("[exit {code}]"));
+                            }
+                        }
+                        this.terminal_rx = None;
+                        changed = true;
+                    }
+                }
+                if let Some(rx) = &this.update_rx {
+                    if let Ok(result) = rx.try_recv() {
+                        this.update_rx = None;
+                        match result {
+                            Ok(info) if info.newer => {
+                                this.notify_user(&format!(
+                                    "Pembaruan tersedia: {} ({}) — pasang manual dari {}",
+                                    info.tag, info.name, info.url
+                                ));
+                                this.status_left =
+                                    format!("pembaruan tersedia: {}", info.tag).into();
+                            }
+                            Ok(info) => {
+                                this.status_left =
+                                    format!("sudah versi terbaru ({})", info.tag).into();
+                            }
+                            Err(error) => {
+                                this.status_left = error.into();
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                if changed || event.any() {
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn notify_user(&mut self, message: &str) {
+        if self.settings.notifications_enabled {
+            self.notifications.push(message.to_string());
+            if self.notifications.len() > 50 {
+                self.notifications.drain(..self.notifications.len() - 50);
+            }
+        }
+    }
+
+    /// Cek rilis GitHub di thread latar (notifikasi saja,
+    /// tidak pernah memasang diam-diam).
+    fn check_updates(&mut self, _cx: &mut Context<Self>) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Result<nyawit_core::UpdateInfo, String>>();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime.block_on(nyawit_core::check_latest_release(
+                    "nyawit-dev/nyawit-api-rust",
+                    env!("CARGO_PKG_VERSION"),
+                )),
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = tx.send(result);
+        });
+        self.status_left = "mengecek pembaruan…".into();
+    }
+
+    fn refresh_monitor(&mut self) {
+        let stats = nyawit_core::process_stats();
+        let (last_cpu, last_at) = self.last_cpu;
+        let elapsed = last_at.elapsed().as_secs_f64();
+        let cpu_percent = if elapsed > 0.1 && stats.cpu_seconds >= last_cpu {
+            ((stats.cpu_seconds - last_cpu) / elapsed * 100.0).min(999.0)
+        } else {
+            0.0
+        };
+        self.last_cpu = (stats.cpu_seconds, std::time::Instant::now());
+        self.monitor_text = format!(
+            "pid {} · CPU {:.1}% · RAM {:.1} MiB · {} thread",
+            stats.pid, cpu_percent, stats.memory_mib, stats.threads
+        );
+        self.status_right = format!("CPU {:.0}% · {:.0} MiB", cpu_percent, stats.memory_mib).into();
+    }
+
+    fn run_terminal(&mut self, cx: &mut Context<Self>) {
+        let command = self.terminal_input.trim().to_string();
+        if command.is_empty() || self.terminal_rx.is_some() {
+            return;
+        }
+        self.terminal_input.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.terminal_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(nyawit_core::run_shell_command(&command));
+        });
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------
+    // Mock server (shell menjalankan server core)
+    // ---------------------------------------------------------
+
+    fn sync_mock_running(&self, cx: &mut Context<Self>) {
+        let running: BTreeMap<String, u16> = self
+            .mock_servers
+            .iter()
+            .map(|(name, server)| (name.clone(), server.port))
+            .collect();
+        let view = self.mock.clone();
+        view.update(cx, |view, cx| view.set_running(running, cx));
+    }
+
+    fn start_mock(&mut self, config: &MockServerConfig, cx: &mut Context<Self>) {
+        if let Some(old) = self.mock_servers.remove(&config.name) {
+            old.stop();
+        }
+        match nyawit_core::start_mock_server(config.clone(), "127.0.0.1") {
+            Ok(server) => {
+                let url = server.url();
+                self.mock_servers.insert(config.name.clone(), server);
+                self.status_left = format!("mock {} jalan di {url}", config.name).into();
+                self.notify_user(&format!("Mock {} jalan di {url}", config.name));
+            }
+            Err(error) => {
+                self.status_left = error.clone().into();
+                let view = self.mock.clone();
+                view.update(cx, |view, cx| view.set_status(error, cx));
+            }
+        }
+        self.sync_mock_running(cx);
+        cx.notify();
+    }
+
+    fn stop_mock(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(server) = self.mock_servers.remove(name) {
+            server.stop();
+            self.status_left = format!("mock {name} berhenti").into();
+        }
+        self.sync_mock_running(cx);
+        cx.notify();
+    }
+
+    fn push_mock(&mut self, mock: MockServerConfig, cx: &mut Context<Self>) {
+        let Some(storage) = &self.container.storage else {
+            self.status_left = "storage tidak tersedia".into();
+            cx.notify();
+            return;
+        };
+        let mut mocks = storage.load_mocks().unwrap_or_default();
+        mocks.retain(|existing| existing.name != mock.name);
+        let name = mock.name.clone();
+        let routes = mock.routes.len();
+        mocks.push(mock);
+        let _ = storage.save_mocks(&mocks);
+        let view = self.mock.clone();
+        view.update(cx, |view, cx| view.set_mocks(mocks, cx));
+        self.sidebar_section = SidebarSection::Mock;
+        self.status_left = format!("mock {name} dibuat ({routes} route)").into();
+        cx.notify();
+    }
+
+    fn create_mock_from_collection(&mut self, name: &str, cx: &mut Context<Self>) {
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        if let Some(collection) = collections.iter().find(|c| c.name == name) {
+            let mock = domain::mock_from_collection(collection, 4010);
+            self.push_mock(mock, cx);
+        } else {
+            self.status_left = format!("collection {name} tidak ditemukan").into();
+            cx.notify();
+        }
+    }
+
+    fn create_mock_from_openapi(&mut self, path: &str, cx: &mut Context<Self>) {
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| migration::mock_from_openapi(&text, 4010));
+        match result {
+            Ok(mock) => self.push_mock(mock, cx),
+            Err(error) => {
+                self.status_left = format!("mock dari OpenAPI gagal: {error}").into();
+                cx.notify();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // Command palette + shortcut global
+    // ---------------------------------------------------------
+
+    fn palette_items(&self, cx: &Context<Self>) -> Vec<PaletteItem> {
+        let bindings = effective_keybindings(&self.settings.keybindings);
+        let chord_of = |action: AppAction| {
+            bindings
+                .iter()
+                .find(|binding| binding.action == action)
+                .map_or_default(|binding| binding.chord.clone())
+        };
+        let mut items: Vec<PaletteItem> = AppAction::all()
+            .into_iter()
+            .filter(|action| !matches!(action, AppAction::GoToTab(_)))
+            .map(|action| {
+                PaletteItem::new(
+                    action.label(),
+                    chord_of(action),
+                    "Aksi",
+                    PaletteAction::App(action),
+                )
+            })
+            .collect();
+        for section in PrefSection::all() {
+            items.push(PaletteItem::new(
+                format!("Preferences: {}", section.label()),
+                "settings",
+                "Settings",
+                PaletteAction::OpenSettingsSection(section.label().to_string()),
+            ));
+        }
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        for collection in &collections {
+            items.push(PaletteItem::new(
+                collection.name.clone(),
+                format!("{} request", collection.requests.len()),
+                "Collection",
+                PaletteAction::OpenCollection(collection.name.clone()),
+            ));
+            for request in &collection.requests {
+                items.push(PaletteItem::new(
+                    request.name.clone(),
+                    format!("{} {}", request.method, request.url),
+                    collection.name.clone(),
+                    PaletteAction::OpenRequest {
+                        collection: collection.name.clone(),
+                        request: request.name.clone(),
+                    },
+                ));
+            }
+        }
+        let envs = self
+            .container
+            .manage_environments
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        for env in envs {
+            items.push(PaletteItem::new(
+                format!("Environment: {}", env.name),
+                format!("{} variabel", env.variables.len()),
+                "Environment",
+                PaletteAction::ActivateEnvironment(env.name),
+            ));
+        }
+        let _ = cx;
+        items
+    }
+
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_selected = 0;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn execute_palette_item(
+        &mut self,
+        item: PaletteItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        match item.action {
+            PaletteAction::App(action) => self.execute_action(action, window, cx),
+            PaletteAction::OpenSettingsSection(label) => {
+                self.pref_section = PrefSection::from_label(&label);
+                self.settings_open = true;
+                cx.notify();
+            }
+            PaletteAction::OpenCollection(name) => {
+                self.sidebar_section = SidebarSection::Collections;
+                self.session.push_recent(&name);
+                self.status_left = format!("collection {name}").into();
+                cx.notify();
+            }
+            PaletteAction::OpenRequest {
+                collection,
+                request,
+            } => {
+                let collections = self
+                    .container
+                    .manage_collections
+                    .as_ref()
+                    .and_then(|uc| uc.execute_list().ok())
+                    .unwrap_or_default();
+                if let Some(found) = collections.iter().find(|c| c.name == collection) {
+                    if let Some(found_request) = found.requests.iter().find(|r| r.name == request) {
+                        self.collection_auth = found.auth.clone();
+                        self.collection_context = Some(found.clone());
+                        let request = found_request.clone();
+                        self.load_into_active_tab(&request, cx);
+                        self.status_left = format!("membuka {}", request.name).into();
+                    }
+                }
+                cx.notify();
+            }
+            PaletteAction::ActivateEnvironment(name) => {
+                self.settings.active_environment = Some(name.clone());
+                self.persist_settings();
+                self.refresh_environments(cx);
+                self.status_left = format!("environment aktif: {name}").into();
+                cx.notify();
+            }
+        }
+    }
+
+    fn cycle_environment(&mut self, cx: &mut Context<Self>) {
+        let envs = self
+            .container
+            .manage_environments
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        if envs.is_empty() {
+            self.sidebar_section = SidebarSection::Environments;
+            self.status_left = "belum ada environment".into();
+            cx.notify();
+            return;
+        }
+        let current = self
+            .settings
+            .active_environment
+            .as_ref()
+            .and_then(|name| envs.iter().position(|env| &env.name == name));
+        let next = match current {
+            Some(index) if index + 1 < envs.len() => Some(envs[index + 1].name.clone()),
+            Some(_) => None,
+            None => Some(envs[0].name.clone()),
+        };
+        self.settings.active_environment.clone_from(&next);
+        self.persist_settings();
+        self.refresh_environments(cx);
+        self.status_left = match next {
+            Some(name) => format!("environment aktif: {name}").into(),
+            None => "tanpa environment".into(),
+        };
+        cx.notify();
+    }
+
+    /// Export collection konteks/pertama ke format batch 6
+    /// (HTML docs / ZIP / `OpenCollection`) di folder exports.
+    fn export_current_collection(
+        &mut self,
+        format: migration::ExportFormat,
+        cx: &mut Context<Self>,
+    ) {
+        let result = (|| -> Result<String, String> {
+            let collection = match &self.collection_context {
+                Some(collection) => collection.clone(),
+                None => self
+                    .container
+                    .manage_collections
+                    .as_ref()
+                    .ok_or("storage tidak tersedia")?
+                    .execute_list()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .next()
+                    .ok_or("belum ada collection")?,
+            };
+            let storage = self
+                .container
+                .storage
+                .as_ref()
+                .ok_or("storage tidak tersedia")?;
+            let dir = storage.root().join("exports");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let slug: String = collection
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let path = dir.join(format!("{slug}.{}", format.extension()));
+            if format == migration::ExportFormat::Zip {
+                let bytes = migration::export_collection_zip(&collection)?;
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            } else {
+                let text = self
+                    .container
+                    .export_collection
+                    .execute(&collection, format)?;
+                std::fs::write(&path, text).map_err(|e| e.to_string())?;
+            }
+            Ok(path.display().to_string())
+        })();
+        self.status_left = match result {
+            Ok(path) => format!("export {} ditulis ke {path}", format.label()).into(),
+            Err(error) => format!("export gagal: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn execute_action(&mut self, action: AppAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            AppAction::SendRequest => {
+                if let Some(tab) = self.tabs.get(self.active_tab) {
+                    let request = tab.editor.read(cx).build_request();
+                    self.send_request(&request, cx);
+                }
+            }
+            AppAction::SaveRequest => {
+                if let Some(tab) = self.tabs.get(self.active_tab) {
+                    let request = tab.editor.read(cx).build_request();
+                    self.save_request(&request, cx);
+                }
+            }
+            AppAction::SaveAll => self.save_all_tabs(cx),
+            AppAction::NewTab | AppAction::NewRequest => {
+                self.add_tab(cx);
+                self.active_tab = self.tabs.len() - 1;
+                self.persist_session(cx);
+                cx.notify();
+            }
+            AppAction::CloseTab => self.close_tab(self.active_tab, cx),
+            AppAction::CloseOtherTabs => {
+                while self.tabs.len() > 1 {
+                    let index = usize::from(self.active_tab == 0);
+                    let before = self.tabs.len();
+                    self.close_tab(index, cx);
+                    if self.tabs.len() == before {
+                        break;
+                    }
+                }
+                self.active_tab = 0;
+                cx.notify();
+            }
+            AppAction::ReopenClosedTab => self.reopen_closed_tab(cx),
+            AppAction::NextTab => {
+                if !self.tabs.is_empty() {
+                    self.active_tab = (self.active_tab + 1) % self.tabs.len();
+                }
+                cx.notify();
+            }
+            AppAction::PreviousTab => {
+                if !self.tabs.is_empty() {
+                    self.active_tab = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
+                }
+                cx.notify();
+            }
+            AppAction::GoToTab(index) => {
+                let index = usize::from(index).saturating_sub(1);
+                if index < self.tabs.len() {
+                    self.active_tab = index;
+                }
+                cx.notify();
+            }
+            AppAction::CommandPalette => self.open_palette(window, cx),
+            AppAction::SidebarSearch => {
+                self.sidebar_section = SidebarSection::Collections;
+                let view = self.collections.clone();
+                view.update(cx, |view, cx| view.focus_search(window, cx));
+                cx.notify();
+            }
+            AppAction::Import => {
+                self.sidebar_section = SidebarSection::Collections;
+                let view = self.collections.clone();
+                view.update(cx, |view, cx| view.focus_import(window, cx));
+                self.status_left = "tulis path file/folder import lalu Enter".into();
+                cx.notify();
+            }
+            AppAction::CycleEnvironment => self.cycle_environment(cx),
+            AppAction::Environments => {
+                self.sidebar_section = SidebarSection::Environments;
+                cx.notify();
+            }
+            AppAction::Collections => {
+                self.sidebar_section = SidebarSection::Collections;
+                cx.notify();
+            }
+            AppAction::Runner => {
+                self.sidebar_section = SidebarSection::Runner;
+                cx.notify();
+            }
+            AppAction::MockServer => {
+                self.sidebar_section = SidebarSection::Mock;
+                cx.notify();
+            }
+            AppAction::Cookies => {
+                self.sidebar_section = SidebarSection::Cookies;
+                cx.notify();
+            }
+            AppAction::History => {
+                self.sidebar_section = SidebarSection::History;
+                cx.notify();
+            }
+            AppAction::Preferences => {
+                self.settings_open = !self.settings_open;
+                cx.notify();
+            }
+            AppAction::ZoomIn => {
+                self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(200);
+                self.persist_settings();
+                self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
+                cx.notify();
+            }
+            AppAction::ZoomOut => {
+                self.settings.zoom_percent = self.settings.zoom_percent.saturating_sub(10).max(50);
+                self.persist_settings();
+                self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
+                cx.notify();
+            }
+            AppAction::ZoomReset => {
+                self.settings.zoom_percent = 100;
+                self.persist_settings();
+                self.status_left = "zoom 100%".into();
+                cx.notify();
+            }
+            AppAction::Prettify => {
+                if let Some(tab) = self.tabs.get(self.active_tab) {
+                    let editor = tab.editor.clone();
+                    editor.update(cx, feature_editor::EditorView::prettify_body);
+                }
+                self.status_left = "body di-prettify".into();
+                cx.notify();
+            }
+            AppAction::Terminal => {
+                self.terminal_open = !self.terminal_open;
+                if self.terminal_open {
+                    self.active_setting = Some(SettingField::TerminalInput);
+                    window.focus(&self.focus, cx);
+                }
+                cx.notify();
+            }
+            AppAction::Changelog => {
+                self.changelog_open = !self.changelog_open;
+                cx.notify();
+            }
+            AppAction::Notifications => {
+                self.notifications_open = !self.notifications_open;
+                cx.notify();
+            }
+            AppAction::CheckUpdates => self.check_updates(cx),
+            AppAction::ExportDocs => {
+                self.export_current_collection(migration::ExportFormat::HtmlDocs, cx);
+            }
+            AppAction::ExportZip => {
+                self.export_current_collection(migration::ExportFormat::Zip, cx);
+            }
+            AppAction::ExportOpenCollection => {
+                self.export_current_collection(migration::ExportFormat::OpenCollection, cx);
+            }
+            AppAction::Quit => cx.quit(),
+        }
+    }
+
+    /// Handler keyboard akar jendela: palette terbuka =
+    /// navigasi palette; selain itu chord -> aksi keybinding.
+    fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if self.palette_open {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.palette_open = false;
+                    cx.notify();
+                }
+                "down" => {
+                    self.palette_selected = self.palette_selected.saturating_add(1);
+                    cx.notify();
+                }
+                "up" => {
+                    self.palette_selected = self.palette_selected.saturating_sub(1);
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.palette_query.pop();
+                    self.palette_selected = 0;
+                    cx.notify();
+                }
+                "enter" => {
+                    let items = search_palette(&self.palette_items(cx), &self.palette_query, 12);
+                    if let Some(item) = items
+                        .get(self.palette_selected.min(items.len().saturating_sub(1)))
+                        .cloned()
+                    {
+                        self.execute_palette_item(item, window, cx);
+                    }
+                }
+                _ => {
+                    if !modifiers.control && !modifiers.platform {
+                        if let Some(text) = &event.keystroke.key_char {
+                            self.palette_query.push_str(text);
+                            self.palette_selected = 0;
+                            cx.notify();
+                        }
+                    }
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        // Field settings/terminal yang aktif ditangani
+        // on_settings_key; chord modifier tetap global.
+        let Some(chord) = chord_from_parts(
+            modifiers.control,
+            modifiers.platform,
+            modifiers.alt,
+            modifiers.shift,
+            &event.keystroke.key,
+        ) else {
+            return;
+        };
+        if !chord.contains('+') {
+            return;
+        }
+        let bindings = effective_keybindings(&self.settings.keybindings);
+        if let Some(action) = action_for_chord(&bindings, &chord) {
+            self.execute_action(action, window, cx);
+            cx.stop_propagation();
+        }
     }
 
     fn save_example(&mut self, index: usize, name: String, cx: &mut Context<Self>) {
@@ -1300,7 +2098,9 @@ impl Shell {
         let view = self.collections.clone();
         let runner_view = self.runner.clone();
         view.update(cx, |view, cx| view.set_collections(collections.clone(), cx));
-        runner_view.update(cx, |view, cx| view.set_collections(collections, cx));
+        runner_view.update(cx, |view, cx| view.set_collections(collections.clone(), cx));
+        let mock_view = self.mock.clone();
+        mock_view.update(cx, |view, cx| view.set_collections(collections, cx));
     }
 
     fn refresh_environments(&mut self, cx: &mut Context<Self>) {
@@ -1345,6 +2145,10 @@ impl Shell {
             SettingField::ClientCerts => &mut self.client_certs_text,
             SettingField::GlobalVars => &mut self.global_vars_text,
             SettingField::PromptVars => &mut self.prompt_vars_text,
+            SettingField::Keybindings => &mut self.keybindings_text,
+            SettingField::AiEndpoint => &mut self.ai_endpoint_text,
+            SettingField::AiModel => &mut self.ai_model_text,
+            SettingField::TerminalInput => &mut self.terminal_input,
         }
     }
 
@@ -1362,9 +2166,14 @@ impl Shell {
                 self.setting_text_mut(field).pop();
             }
             "enter" => {
-                if matches!(
+                if field == SettingField::TerminalInput {
+                    self.run_terminal(cx);
+                } else if matches!(
                     field,
-                    SettingField::ClientCerts | SettingField::GlobalVars | SettingField::PromptVars
+                    SettingField::ClientCerts
+                        | SettingField::GlobalVars
+                        | SettingField::PromptVars
+                        | SettingField::Keybindings
                 ) {
                     self.setting_text_mut(field).push('\n');
                 } else {
@@ -1429,6 +2238,31 @@ impl Shell {
         };
         self.settings.global_variables = parse_variables(&self.global_vars_text);
         self.settings.prompt_variables = parse_variables(&self.prompt_vars_text);
+        self.settings.ai_endpoint = self.ai_endpoint_text.trim().to_string();
+        self.settings.ai_model = self.ai_model_text.trim().to_string();
+        match parse_keybindings_text(&self.keybindings_text) {
+            Ok(bindings) => {
+                // Simpan hanya yang beda dari bawaan.
+                let defaults = domain::default_keybindings();
+                self.settings.keybindings = bindings
+                    .into_iter()
+                    .filter(|binding| {
+                        !defaults.iter().any(|default| {
+                            default.action == binding.action && default.chord == binding.chord
+                        })
+                    })
+                    .collect();
+                let conflicts =
+                    keybinding_conflicts(&effective_keybindings(&self.settings.keybindings));
+                if !conflicts.is_empty() {
+                    self.status_left =
+                        format!("peringatan konflik keybinding: {}", conflicts.join(", ")).into();
+                }
+            }
+            Err(error) => {
+                self.status_left = format!("keybinding tidak valid: {error}").into();
+            }
+        }
         self.persist_settings();
         self.status_left = "settings tersimpan".into();
     }
@@ -1442,6 +2276,7 @@ impl Shell {
         self.collections
             .update(cx, |view, cx| view.set_theme(theme, cx));
         self.runner.update(cx, |view, cx| view.set_theme(theme, cx));
+        self.mock.update(cx, |view, cx| view.set_theme(theme, cx));
         self.environments
             .update(cx, |view, cx| view.set_theme(theme, cx));
         self.history
@@ -1942,6 +2777,7 @@ impl Shell {
                 SidebarSection::Collections,
             ),
             ("rail-runner", Icon::Play, "Runner", SidebarSection::Runner),
+            ("rail-mock", Icon::Plug, "Mock", SidebarSection::Mock),
             (
                 "rail-environments",
                 Icon::Globe,
@@ -1994,8 +2830,9 @@ impl Shell {
                 }),
             ),
         );
+        let drawer_width = (300. * f32::from(self.settings.zoom_percent) / 100.).clamp(220., 520.);
         let mut drawer = div()
-            .w(px(300.))
+            .w(px(drawer_width))
             .h_full()
             .flex()
             .flex_col()
@@ -2034,6 +2871,14 @@ impl Shell {
         if matches!(section, SidebarSection::Runner) {
             drawer = drawer.child(self.runner.clone());
         }
+        if matches!(section, SidebarSection::Mock) {
+            drawer = drawer.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Dashboard + editor route mock di panel utama. CLI: mock serve collection.yaml --port 4010"),
+            );
+        }
         if !self.session.recent_collections.is_empty()
             && matches!(section, SidebarSection::All | SidebarSection::Collections)
         {
@@ -2051,6 +2896,7 @@ impl Shell {
         div().flex().h_full().child(rail).child(drawer)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let mut bar = div().flex().gap_2().items_center();
@@ -2128,6 +2974,50 @@ impl Shell {
         .child(
             components::button(
                 &theme,
+                "palette-open",
+                ButtonVariant::Outlined,
+                Some(Icon::Search),
+                "Ctrl+K",
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+            ),
+        )
+        .child(
+            components::button(
+                &theme,
+                "terminal-toggle",
+                ButtonVariant::Text,
+                Some(Icon::Terminal),
+                "Terminal",
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.execute_action(AppAction::Terminal, window, cx);
+                }),
+            ),
+        )
+        .child(
+            components::button(
+                &theme,
+                "notifications-toggle",
+                ButtonVariant::Text,
+                Some(Icon::Star),
+                format!("Notifikasi ({})", self.notifications.len()),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.notifications_open = !this.notifications_open;
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            components::button(
+                &theme,
                 "settings-toggle",
                 ButtonVariant::Outlined,
                 Some(Icon::Settings),
@@ -2156,7 +3046,11 @@ impl Shell {
         spec.leading = Some(match field {
             SettingField::ProxyUrl | SettingField::ProxyBypass => Icon::Globe,
             SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
-            SettingField::GlobalVars | SettingField::PromptVars => Icon::Code,
+            SettingField::GlobalVars | SettingField::PromptVars | SettingField::Keybindings => {
+                Icon::Code
+            }
+            SettingField::AiEndpoint | SettingField::AiModel => Icon::Bolt,
+            SettingField::TerminalInput => Icon::Terminal,
         });
         div().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
@@ -2173,230 +3067,892 @@ impl Shell {
     #[allow(clippy::too_many_lines)]
     fn render_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        // Pemilih style tema: chip per style, klik = ganti live
-        // (komponen semua fitur berubah) + tersimpan settings.yaml.
-        let mut style_chips = div().flex().flex_wrap().gap_2();
-        for (index, id) in StyleId::ALL.into_iter().enumerate() {
-            style_chips = style_chips.child(
+        // Chip seksi Preferences: General/Display/Keybindings/
+        // Proxy/Certs/AI/Beta/Cache.
+        let mut section_chips = div().flex().flex_wrap().gap_2();
+        for (index, section) in PrefSection::all().into_iter().enumerate() {
+            section_chips = section_chips.child(
                 components::filter_chip(
                     &theme,
-                    ("style-chip", index),
-                    id.label(),
-                    theme.style_id == id,
+                    ("pref-section", index),
+                    section.label(),
+                    self.pref_section == section,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| this.apply_style(id, cx)),
+                    cx.listener(move |this, _, _, cx| {
+                        this.pref_section = section;
+                        this.settings_open = true;
+                        cx.notify();
+                    }),
                 ),
             );
         }
-        let style_picker = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(components::section_title(
-                &theme,
-                Icon::Palette,
-                "Style tema",
-            ))
-            .child(style_chips)
-            .child(
-                div()
-                    .font_family(theme.tokens().label_font())
-                    .text_size(typography::BODY_SMALL.size)
-                    .text_color(theme.on_surface_variant)
-                    .child(SharedString::from(theme.style_id.description())),
-            );
-        ui::settings_panel(&theme, self.settings.timeout_secs)
-            .child(style_picker)
+        let mut panel = ui::settings_panel(&theme, self.settings.timeout_secs)
+            .child(section_chips)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_settings_key))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
+            .on_key_down(cx.listener(Self::on_settings_key));
+        match self.pref_section {
+            PrefSection::General => {
+                panel = panel
                     .child(
-                        components::button(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "timeout-minus",
+                                    ButtonVariant::Tonal,
+                                    Some(Icon::Clock),
+                                    "Timeout -5s",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.timeout_secs =
+                                            this.settings.timeout_secs.saturating_sub(5).max(1);
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "timeout-plus",
+                                    ButtonVariant::Tonal,
+                                    Some(Icon::Clock),
+                                    "Timeout +5s",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.timeout_secs += 5;
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        ui::toggle_row(
                             &theme,
-                            "timeout-minus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Clock),
-                            "Timeout -5s",
+                            "toggle-redirect",
+                            "Ikuti redirect",
+                            self.settings.follow_redirects,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.settings.timeout_secs =
-                                    this.settings.timeout_secs.saturating_sub(5).max(1);
+                                this.settings.follow_redirects = !this.settings.follow_redirects;
                                 this.persist_settings();
                                 cx.notify();
                             }),
                         ),
                     )
                     .child(
-                        components::button(
+                        ui::toggle_row(
                             &theme,
-                            "timeout-plus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Clock),
-                            "Timeout +5s",
+                            "toggle-tls",
+                            "Verifikasi TLS",
+                            self.settings.verify_tls,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.settings.timeout_secs += 5;
+                                this.settings.verify_tls = !this.settings.verify_tls;
                                 this.persist_settings();
                                 cx.notify();
                             }),
                         ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-cookies",
+                            "Cookie jar otomatis",
+                            self.settings.cookies_enabled,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.cookies_enabled = !this.settings.cookies_enabled;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-autosave",
+                            format!(
+                                "Auto-save tab (tiap {} detik)",
+                                self.settings.auto_save_delay_secs
+                            ),
+                            self.settings.auto_save,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.auto_save = !this.settings.auto_save;
+                                this.last_autosave = std::time::Instant::now();
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "autosave-minus",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Clock),
+                                    "Delay auto-save -10s",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.auto_save_delay_secs = this
+                                            .settings
+                                            .auto_save_delay_secs
+                                            .saturating_sub(10)
+                                            .max(5);
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "autosave-plus",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Clock),
+                                    "Delay auto-save +10s",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.auto_save_delay_secs += 10;
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-notifications",
+                            "Notifikasi dalam aplikasi",
+                            self.settings.notifications_enabled,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.notifications_enabled =
+                                    !this.settings.notifications_enabled;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-update-check",
+                            "Cek pembaruan saat dibuka (tanpa pasang otomatis)",
+                            self.settings.check_updates_on_start,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.check_updates_on_start =
+                                    !this.settings.check_updates_on_start;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "check-updates",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Refresh),
+                                    "Cek pembaruan sekarang",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.check_updates(cx);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "show-changelog",
+                                    ButtonVariant::Text,
+                                    Some(Icon::History),
+                                    "Changelog",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.changelog_open = !this.changelog_open;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "show-onboarding",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Star),
+                                    "Tampilkan onboarding lagi",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.onboarding_done = false;
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "script-mode",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Code),
+                            format!(
+                                "Script mode: {} (klik ganti safe/developer)",
+                                self.settings.script_mode.label()
+                            ),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.script_mode = this.settings.script_mode.next();
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(self.setting_field(
+                        cx,
+                        "global-vars",
+                        "Variabel global per baris kunci=nilai (!kunci = secret)",
+                        &self.global_vars_text.clone(),
+                        SettingField::GlobalVars,
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "prompt-vars",
+                        "Prompt variable {{?nama}} per baris nama=nilai",
+                        &self.prompt_vars_text.clone(),
+                        SettingField::PromptVars,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_sm().text_color(theme.text_muted).child(
+                                SharedString::from(format!(
+                                    "Monitor proses: {}",
+                                    self.monitor_text
+                                )),
+                            ))
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "monitor-refresh",
+                                    ButtonVariant::Text,
+                                    Some(Icon::Refresh),
+                                    "Segarkan",
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.refresh_monitor();
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    );
+            }
+            PrefSection::Display => {
+                let mut style_chips = div().flex().flex_wrap().gap_2();
+                for (index, id) in StyleId::ALL.into_iter().enumerate() {
+                    style_chips = style_chips.child(
+                        components::filter_chip(
+                            &theme,
+                            ("style-chip", index),
+                            id.label(),
+                            theme.style_id == id,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| this.apply_style(id, cx)),
+                        ),
+                    );
+                }
+                panel = panel
+                    .child(components::section_title(
+                        &theme,
+                        Icon::Palette,
+                        "Style tema",
+                    ))
+                    .child(style_chips)
+                    .child(
+                        div()
+                            .font_family(theme.tokens().label_font())
+                            .text_size(typography::BODY_SMALL.size)
+                            .text_color(theme.on_surface_variant)
+                            .child(SharedString::from(theme.style_id.description())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "font-minus",
+                                    ButtonVariant::Tonal,
+                                    Some(Icon::Edit),
+                                    format!("Font {}px -", self.settings.font_size),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.font_size =
+                                            this.settings.font_size.saturating_sub(1).max(10);
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "font-plus",
+                                    ButtonVariant::Tonal,
+                                    Some(Icon::Edit),
+                                    format!("Font {}px +", self.settings.font_size),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.settings.font_size =
+                                            (this.settings.font_size + 1).min(24);
+                                        this.persist_settings();
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "zoom-minus",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Search),
+                                    format!("Zoom {}% -", self.settings.zoom_percent),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.execute_action(AppAction::ZoomOut, window, cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "zoom-plus",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Search),
+                                    format!("Zoom {}% +", self.settings.zoom_percent),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.execute_action(AppAction::ZoomIn, window, cx);
+                                    }),
+                                ),
+                            ),
+                    );
+            }
+            PrefSection::Keybindings => {
+                let conflicts =
+                    keybinding_conflicts(&effective_keybindings(&self.settings.keybindings));
+                panel = panel
+                    .child(div().text_sm().text_color(theme.text_muted).child(
+                        "Satu baris per aksi: slug = chord (mis. send_request = ctrl+enter). \
+                             Chord kosong mematikan shortcut. Simpan untuk menerapkan.",
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "keybindings",
+                        "Keybindings",
+                        &self.keybindings_text.clone(),
+                        SettingField::Keybindings,
+                    ));
+                if !conflicts.is_empty() {
+                    panel = panel.child(div().text_sm().text_color(theme.error).child(
+                        SharedString::from(format!("Konflik chord: {}", conflicts.join(", "))),
+                    ));
+                }
+                panel = panel.child(
+                    components::button(
+                        &theme,
+                        "keybindings-reset",
+                        ButtonVariant::Text,
+                        Some(Icon::Refresh),
+                        "Kembalikan keybinding bawaan",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.keybindings.clear();
+                            this.keybindings_text = keybindings_to_text(&effective_keybindings(
+                                &this.settings.keybindings,
+                            ));
+                            this.persist_settings();
+                            cx.notify();
+                        }),
                     ),
+                );
+            }
+            PrefSection::Proxy => {
+                panel = panel
+                    .child(
+                        components::button(
+                            &theme,
+                            "proxy-mode",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Globe),
+                            format!(
+                                "Proxy: {} (klik ganti off/manual/system)",
+                                self.settings.proxy_mode.label()
+                            ),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.proxy_mode = this.settings.proxy_mode.next();
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(self.setting_field(
+                        cx,
+                        "proxy-url",
+                        "Proxy URL manual (http://host:port atau socks5://host:port)",
+                        &self.proxy_url_text.clone(),
+                        SettingField::ProxyUrl,
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "proxy-bypass",
+                        "Proxy bypass (koma: localhost,*.internal)",
+                        &self.proxy_bypass_text.clone(),
+                        SettingField::ProxyBypass,
+                    ));
+            }
+            PrefSection::Certs => {
+                panel = panel
+                    .child(self.setting_field(
+                        cx,
+                        "custom-ca",
+                        "CA kustom: path file PEM",
+                        &self.custom_ca_text.clone(),
+                        SettingField::CustomCa,
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "client-certs",
+                        "Sertifikat klien mTLS per baris: host=path.pem|.p12|passphrase",
+                        &self.client_certs_text.clone(),
+                        SettingField::ClientCerts,
+                    ));
+            }
+            PrefSection::Ai => {
+                panel = panel
+                    .child(div().text_sm().text_color(theme.text_muted).child(
+                        "Asisten AI (beta, batch 7): endpoint OpenAI-compatible + model \
+                             disimpan di sini; belum ada panggilan AI pada versi ini.",
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "ai-endpoint",
+                        "Endpoint AI (https://…/v1)",
+                        &self.ai_endpoint_text.clone(),
+                        SettingField::AiEndpoint,
+                    ))
+                    .child(self.setting_field(
+                        cx,
+                        "ai-model",
+                        "Model AI",
+                        &self.ai_model_text.clone(),
+                        SettingField::AiModel,
+                    ))
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-beta-ai",
+                            "Aktifkan asisten AI (beta)",
+                            self.settings.beta_ai_assistant,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.beta_ai_assistant = !this.settings.beta_ai_assistant;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    );
+            }
+            PrefSection::Beta => {
+                panel = panel
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-beta-mock",
+                            "Mock server (beta)",
+                            self.settings.beta_mock_server,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.beta_mock_server = !this.settings.beta_mock_server;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-beta-ai-2",
+                            "Asisten AI (beta)",
+                            self.settings.beta_ai_assistant,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.beta_ai_assistant = !this.settings.beta_ai_assistant;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::toggle_row(
+                            &theme,
+                            "toggle-beta-apps",
+                            "Collection Apps HTML/JS (beta, belum tersedia)",
+                            self.settings.beta_collection_apps,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.settings.beta_collection_apps =
+                                    !this.settings.beta_collection_apps;
+                                this.persist_settings();
+                                cx.notify();
+                            }),
+                        ),
+                    );
+            }
+            PrefSection::Cache => {
+                let size = self
+                    .container
+                    .storage
+                    .as_ref()
+                    .map_or(0, nyawit_core::Storage::cache_size_bytes);
+                panel =
+                    panel
+                        .child(div().text_sm().text_color(theme.text_muted).child(
+                            SharedString::from(format!(
+                                "Cache + exports: {:.1} KiB (collection/settings tidak disentuh)",
+                                f64::from(u32::try_from(size).unwrap_or(u32::MAX)) / 1024.0
+                            )),
+                        ))
+                        .child(
+                            components::button(
+                                &theme,
+                                "cache-clear",
+                                ButtonVariant::Outlined,
+                                Some(Icon::Trash),
+                                "Bersihkan cache + exports",
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    let result = this
+                                        .container
+                                        .storage
+                                        .as_ref()
+                                        .map(nyawit_core::Storage::clear_cache);
+                                    this.status_left = match result {
+                                        Some(Ok(bytes)) => {
+                                            format!("cache dibersihkan ({bytes} byte bebas)").into()
+                                        }
+                                        Some(Err(error)) => {
+                                            format!("bersihkan cache gagal: {error}").into()
+                                        }
+                                        None => "storage tidak tersedia".into(),
+                                    };
+                                    cx.notify();
+                                }),
+                            ),
+                        );
+            }
+        }
+        panel.child(
+            components::button(
+                &theme,
+                "settings-save",
+                ButtonVariant::Filled,
+                Some(Icon::Save),
+                "Simpan settings",
             )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.apply_settings_texts();
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+
+    fn render_palette(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let items = search_palette(&self.palette_items(cx), &self.palette_query, 12);
+        let selected = self.palette_selected.min(items.len().saturating_sub(1));
+        let mut column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(560.))
+            .child(components::section_title(
+                &theme,
+                Icon::Search,
+                "Command palette",
+            ))
             .child(
-                ui::toggle_row(
+                div()
+                    .text_size(px(f32::from(self.settings.font_size)))
+                    .text_color(theme.on_surface)
+                    .child(SharedString::from(format!("> {}▌", self.palette_query))),
+            );
+        if items.is_empty() {
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("(tidak ada hasil — Esc untuk tutup)"),
+            );
+        }
+        for (index, item) in items.into_iter().enumerate() {
+            let item_clone = item.clone();
+            column = column.child(
+                components::navigation_drawer_item(
                     &theme,
-                    "toggle-redirect",
-                    "Ikuti redirect",
-                    self.settings.follow_redirects,
+                    format!("palette-{index}"),
+                    Icon::Bolt,
+                    format!("{}  ·  {}  ·  {}", item.title, item.category, item.subtitle),
+                    index == selected,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.follow_redirects = !this.settings.follow_redirects;
-                        this.persist_settings();
-                        cx.notify();
+                    cx.listener(move |this, _, window, cx| {
+                        this.execute_palette_item(item_clone.clone(), window, cx);
                     }),
                 ),
-            )
-            .child(
-                ui::toggle_row(
+            );
+        }
+        div()
+            .flex()
+            .items_start()
+            .justify_center()
+            .pt_4()
+            .child(column)
+    }
+
+    fn render_onboarding(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        div().flex().items_start().justify_center().pt_4().child(
+            components::panel(&theme)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .w(px(520.))
+                .child(components::section_title(
                     &theme,
-                    "toggle-tls",
-                    "Verifikasi TLS",
-                    self.settings.verify_tls,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.verify_tls = !this.settings.verify_tls;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
+                    Icon::Bolt,
+                    "Selamat datang di Nyawit API",
+                ))
+                .child(div().text_sm().text_color(theme.text).child(
+                    "1. Buat/import collection di sidebar (Ctrl+O import, Ctrl+F cari).\n\
+                         2. Ctrl+Enter kirim request, Ctrl+S simpan, Ctrl+T tab baru.\n\
+                         3. Ctrl+K command palette: aksi, request, collection, settings.\n\
+                         4. Mock server dari examples collection/OpenAPI di rail Mock.\n\
+                         5. Preferences Ctrl+, : style tema, keybinding, proxy, certs, beta.",
+                ))
+                .child(
+                    components::button(
+                        &theme,
+                        "onboarding-done",
+                        ButtonVariant::Filled,
+                        Some(Icon::Check),
+                        "Mulai",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.onboarding_done = true;
+                            this.persist_settings();
+                            cx.notify();
+                        }),
+                    ),
                 ),
-            )
-            .child(
-                ui::toggle_row(
-                    &theme,
-                    "toggle-cookies",
-                    "Cookie jar otomatis",
-                    self.settings.cookies_enabled,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.cookies_enabled = !this.settings.cookies_enabled;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
-            )
+        )
+    }
+
+    fn render_terminal(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let mut column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Terminal,
+                "Terminal",
+            ));
+        for line in self.terminal_output.iter().rev().take(14).rev() {
+            column = column.child(
+                div()
+                    .font_family(theme.tokens().label_font())
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(line.clone())),
+            );
+        }
+        column
+            .child(self.setting_field(
+                cx,
+                "terminal-input",
+                "Perintah shell (Enter untuk jalan)",
+                &self.terminal_input.clone(),
+                SettingField::TerminalInput,
+            ))
             .child(
                 components::button(
                     &theme,
-                    "proxy-mode",
-                    ButtonVariant::Outlined,
-                    Some(Icon::Globe),
-                    format!(
-                        "Proxy: {} (klik ganti off/manual/system)",
-                        self.settings.proxy_mode.label()
-                    ),
+                    "terminal-run",
+                    ButtonVariant::Tonal,
+                    Some(Icon::Play),
+                    "Jalankan",
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.proxy_mode = this.settings.proxy_mode.next();
-                        this.persist_settings();
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, _, cx| this.run_terminal(cx)),
                 ),
             )
-            .child(self.setting_field(
-                cx,
-                "proxy-url",
-                "Proxy URL manual (http://host:port atau socks5://host:port)",
-                &self.proxy_url_text.clone(),
-                SettingField::ProxyUrl,
-            ))
-            .child(self.setting_field(
-                cx,
-                "proxy-bypass",
-                "Proxy bypass (koma: localhost,*.internal)",
-                &self.proxy_bypass_text.clone(),
-                SettingField::ProxyBypass,
-            ))
-            .child(self.setting_field(
-                cx,
-                "custom-ca",
-                "CA kustom: path file PEM",
-                &self.custom_ca_text.clone(),
-                SettingField::CustomCa,
-            ))
-            .child(self.setting_field(
-                cx,
-                "client-certs",
-                "Sertifikat klien mTLS per baris: host=path.pem|.p12|passphrase",
-                &self.client_certs_text.clone(),
-                SettingField::ClientCerts,
-            ))
-            .child(
-                components::button(
+    }
+
+    fn render_notifications(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let mut column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(components::section_title(&theme, Icon::Star, "Notifikasi"));
+        if self.notifications.is_empty() {
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("(belum ada notifikasi)"),
+            );
+        }
+        for note in self.notifications.iter().rev().take(12) {
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(note.clone())),
+            );
+        }
+        column.child(
+            components::button(
+                &theme,
+                "notifications-clear",
+                ButtonVariant::Text,
+                Some(Icon::Trash),
+                "Bersihkan",
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.notifications.clear();
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+
+    fn render_changelog(&self, _cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let changelog = include_str!("../../CHANGELOG.md");
+        let mut column =
+            components::panel(&theme)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(components::section_title(
                     &theme,
-                    "script-mode",
-                    ButtonVariant::Outlined,
-                    Some(Icon::Code),
-                    format!(
-                        "Script mode: {} (klik ganti safe/developer)",
-                        self.settings.script_mode.label()
-                    ),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.script_mode = this.settings.script_mode.next();
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(self.setting_field(
-                cx,
-                "global-vars",
-                "Variabel global per baris kunci=nilai (!kunci = secret)",
-                &self.global_vars_text.clone(),
-                SettingField::GlobalVars,
-            ))
-            .child(self.setting_field(
-                cx,
-                "prompt-vars",
-                "Prompt variable {{?nama}} per baris nama=nilai",
-                &self.prompt_vars_text.clone(),
-                SettingField::PromptVars,
-            ))
-            .child(
-                components::button(
-                    &theme,
-                    "settings-save",
-                    ButtonVariant::Filled,
-                    Some(Icon::Save),
-                    "Simpan settings",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.apply_settings_texts();
-                        cx.notify();
-                    }),
-                ),
-            )
+                    Icon::History,
+                    "Changelog",
+                ));
+        for line in changelog.lines().take(60) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            column = column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(line.to_string())),
+            );
+        }
+        column
     }
 }
 
@@ -2411,10 +3967,27 @@ impl Render for Shell {
             .gap_3()
             .p_4()
             .child(self.render_tab_bar(cx));
+        if !self.settings.onboarding_done {
+            main_column = main_column.child(self.render_onboarding(cx));
+        }
+        if self.palette_open {
+            main_column = main_column.child(self.render_palette(cx));
+        }
         if self.settings_open {
             main_column = main_column.child(self.render_settings(cx));
         }
-        if let Some(tab) = self.tabs.get(self.active_tab) {
+        if self.notifications_open {
+            main_column = main_column.child(self.render_notifications(cx));
+        }
+        if self.changelog_open {
+            main_column = main_column.child(self.render_changelog(cx));
+        }
+        if self.terminal_open {
+            main_column = main_column.child(self.render_terminal(cx));
+        }
+        if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
+            main_column = main_column.child(self.mock.clone());
+        } else if let Some(tab) = self.tabs.get(self.active_tab) {
             main_column = main_column.child(tab.editor.clone());
             main_column = match tab.kind {
                 RequestKind::WebSocket => main_column.child(tab.websocket.clone()),
@@ -2428,6 +4001,8 @@ impl Render for Shell {
         theme
             .style()
             .backdrop(&theme)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_root_key))
             .child(
                 div()
                     .flex()

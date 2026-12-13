@@ -91,7 +91,13 @@ pub fn request_tab(
 
 /// Baris settings: label + switch style aktif (baris bisa diklik;
 /// switch di dalam hanya penunjuk visual state).
-pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Stateful<Div> {
+pub fn toggle_row(
+    theme: &Theme,
+    id: &'static str,
+    label: impl Into<String>,
+    on: bool,
+) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
         .flex()
@@ -115,7 +121,7 @@ pub fn toggle_row(theme: &Theme, id: &'static str, label: &str, on: bool) -> Sta
                 .font_family(theme.tokens().label_font())
                 .text_size(typography::BODY_LARGE.size)
                 .text_color(theme.on_surface)
-                .child(SharedString::from(theme.tokens().transform_label(label))),
+                .child(SharedString::from(theme.tokens().transform_label(&label))),
         )
         .child(components::switch(theme, "toggle-switch-visual", on))
 }

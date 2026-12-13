@@ -48,7 +48,8 @@ nyawit-api-rust/
         ├── cookies/      Fitur cookie jar per domain
         ├── websocket/    Fitur panel WebSocket
         ├── grpc/         Fitur panel gRPC
-        └── runner/       Fitur runner collection (pilih/urut/tag/data file)
+        ├── runner/       Fitur runner collection (pilih/urut/tag/data file)
+        └── mock/         Fitur mock server (dashboard/editor route/log)
 ```
 
 ## Arsitektur: pola Kotlin -> Rust
@@ -105,7 +106,7 @@ sebenarnya adalah layout di atas.
 | `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/feature/websocket/` | Panel WebSocket connect/kirim/ping/log — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/feature/grpc/` | Panel gRPC proto/reflection, daftar method, data JSON, metadata, hasil — UI-nya sendiri di `src/ui.rs` | render dari state |
-| `pkg/migration/` | Konverter format saja: import Postman/Bruno (`.bru` sumber import)/OpenAPI 3/Swagger 2/Insomnia/WSDL/cURL, YAML milik sendiri, export Postman/YAML/OpenAPI, codegen curl/httpie/JS/Python/Go/Rust; use case import/export. Hanya bergantung model domain | parser teks, serde_yaml/serde_json, deteksi format |
+| `pkg/migration/` | Konverter format saja: import Postman/Bruno (`.bru` sumber import)/OpenAPI 3/Swagger 2/Insomnia/WSDL/cURL/OpenCollection/ZIP, YAML milik sendiri, export Postman/YAML/OpenAPI/OpenCollection/HTML docs/ZIP, codegen curl/httpie/JS/Python/Go/Rust; use case import/export. Hanya bergantung model domain | parser teks, serde_yaml/serde_json, deteksi format, ZIP stored/deflate |
 | `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI; `src/di.rs` composition root-nya | parsing argumen, `ExitCode`, `#[tokio::main]`, DI manual |
 | `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`); `src/di.rs` composition root-nya | composition root, background executor, DI manual |
 
@@ -151,8 +152,13 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   unary + server/client/bidi-streaming, metadata, server
   reflection v1/v1alpha, daftar method bisa diklik
 - **Tab request banyak** sekaligus, indikator perubahan (●),
-  shortcut Ctrl+Enter kirim, Ctrl+S simpan ke collection,
-  Ctrl+T tab baru, Ctrl+W tutup tab
+  **command palette Ctrl+K** (cari aksi/request/collection/
+  environment/settings), shortcut lengkap + **keybinding
+  kustom** (Ctrl+Enter kirim, Ctrl+S/Shift+S simpan,
+  Ctrl+T/Shift+T/N/W/Shift+W tab, Ctrl+1-9, Ctrl+F cari
+  sidebar, Ctrl+O import, Ctrl+E environment, Ctrl+,
+  preferences, Ctrl+=/-/0 zoom, Ctrl+` terminal, Ctrl+Q
+  keluar, Alt+Shift+F prettify)
 - **Environments**: buat/edit variabel, pilih yang aktif,
   substitusi `{{baseUrl}}`, `{{token}}`, dst. di URL/header/
   params/auth/body
@@ -163,9 +169,11 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   OpenAPI 3/Swagger 2 (JSON/YAML), Insomnia v4, WSDL (request SOAP),
   paste cURL, dan YAML kita sendiri; export Postman/YAML/OpenAPI;
   codegen snippet curl/HTTPie/JS fetch/Python requests/Go/Rust
-  reqwest. GUI: field import di sidebar menerima path file/folder
+  reqwest, **OpenCollection + ZIP** import/export, **HTML docs**
+  satu file. GUI: field import di sidebar menerima path file/folder
   format apa pun, tombol **Export YAML** per collection menulis
-  `exports/<nama>.nyawit.yaml` di folder data
+  `exports/<nama>.nyawit.yaml` di folder data; export
+  HTML/ZIP/OpenCollection lewat command palette
 - **Collections pohon bersarang**: folder `a/b/c`
   expand/collapse, CRUD + clone + copy/paste collection/folder/
   request, geser naik/turun + pindah folder, pencarian sidebar,
@@ -193,9 +201,17 @@ Bruno hanya sumber import, hasilnya disimpan sebagai YAML.
   (folder terdalam menang), termasuk di CLI `run`
 - **Cookie jar**: cookie response disimpan dan dikirim otomatis per
   domain/path, CRUD di sidebar dan CLI `cookies`
-- **Settings** persisten: timeout, ikuti redirect, verifikasi TLS,
-  proxy manual (http/socks5) + bypass / mode system, CA kustom,
-  sertifikat klien mTLS per host (PEM/P12), cookie on/off
+- **Mock server (beta)**: route dari response examples
+  collection atau operasi OpenAPI, matcher
+  method/path/header/query/body, delay, dashboard + editor
+  route + log di rail Mock, CLI `mock serve`
+- **Preferences** per seksi General/Display/Keybindings/Proxy/
+  Certs/AI/Beta/Cache: timeout, redirect, TLS, proxy, CA/mTLS,
+  cookie, auto-save + delay, font/zoom, keybinding kustom,
+  toggle beta, bersihkan cache; onboarding pertama,
+  notifikasi, changelog viewer, terminal terintegrasi,
+  monitor CPU/RAM proses, cek pembaruan GitHub (notifikasi
+  saja, tidak memasang diam-diam)
 - Collection tersimpan sebagai YAML local-first (`*.nyawit.yaml`), assertion
   status/body/JSON path, waktu respons dan ukuran
 - **Scripting `bru.*`** (QuickJS, sandbox safe/developer):
@@ -223,7 +239,9 @@ Postman collection/environment, folder Bruno (`bruno.json`,
 `collection.bru`, `folder.bru`, request `.bru`,
 `environments/*.bru` — **sumber import saja**, bukan format
 simpan), OpenAPI 3/Swagger 2, Insomnia export v4, WSDL (SOAP),
-teks cURL, dan YAML kita. Export: `--format postman|yaml|openapi`.
+teks cURL, OpenCollection, ZIP, dan YAML kita. Export:
+`--format postman|yaml|openapi|opencollection|html|zip`.
+Mock tersimpan di `mocks.yaml`.
 Contoh: `examples/collection.nyawit.yaml`,
 `examples/environment.nyawit-env.yaml`, `examples/bruno-collection/`.
 
@@ -243,7 +261,11 @@ cargo run -p cli -- send POST https://a.b/upload --binary berkas.bin --content-t
 cargo run -p cli -- import postman.json --save
 cargo run -p cli -- import examples/bruno-collection --save
 cargo run -p cli -- import --curl "curl https://httpbin.org/get" --save
-cargo run -p cli -- export examples/collection.nyawit.yaml --format yaml|postman|openapi [keluaran]
+cargo run -p cli -- export examples/collection.nyawit.yaml --format yaml|postman|openapi|opencollection|html|zip [keluaran]
+cargo run -p cli -- mock serve examples/mock-collection.nyawit.yaml --port 4010
+cargo run -p cli -- mock serve openapi.yaml --port 4010
+cargo run -p cli -- docs generate examples/collection.nyawit.yaml docs.html
+docker build -t nyawit-api-cli . && docker run --rm -p 4010:4010 -v "$PWD:/work" nyawit-api-cli mock serve /work/examples/mock-collection.nyawit.yaml --port 4010 --host 0.0.0.0
 cargo run -p cli -- codegen curl|httpie|js|python|go|rust examples/collection.nyawit.yaml
 cargo run -p cli -- history
 cargo run -p cli -- send GET https://a.b/terproteksi --digest user:pass

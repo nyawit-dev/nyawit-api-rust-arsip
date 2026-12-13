@@ -35,30 +35,30 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | ✅ semua termasuk SPARQL + Binary file (editor/CLI/mesin) | ✅ |
 | Prettify JSON/XML, bulk-edit tabel | ✅ | ✅ prettify JSON/XML + tabel/bulk-edit params/headers + data-type selector | ✅ |
 | Format .bru sebagai storage | ✅ | ⛔ keputusan pengguna 2026-12-14: .bru hanya sumber import (✅ batch 4), format simpan YAML kita | ⛔ |
-| YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 YAML kita ✅, pohon folder bersarang + CRUD/clone/copy-paste/geser/pindah GUI ✅ (drag-drop diganti geser+menu, GPUI); OpenCollection belum | 🟡 |
+| YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | ✅ YAML kita + OpenCollection dasar import/export, pohon folder bersarang + CRUD/clone/copy-paste/geser/pindah GUI (drag-drop diganti geser+menu, GPUI) | ✅ |
 | Multi-workspace | ✅ | ❌ | ❌ |
 | Collection settings (auth/headers/vars/script/tests/docs/presets/protobuf/proxy/certs) | ✅ | 🟡 panel Settings GUI collection+folder auth/headers/vars/script/tests/assertions/docs ✅; presets/protobuf/proxy/certs per collection belum | 🟡 |
 | File-watching auto-refresh + dotenv watcher | ✅ | ✅ notify: collections/*.yaml auto-refresh + .env folder data dimuat/diawasi | ✅ |
 | Snapshot/session restore tab, reopen closed, save all | ✅ | ✅ session.yaml restore tab, reopen closed, save all, recent collections | ✅ |
-| Command palette Ctrl+K, sidebar search, tags filter | ✅ | 🟡 sidebar search + filter tag ✅; command palette batch 6 | 🟡 |
-| Share/export ZIP/YAML/Postman, HTML docs | ✅ | 🟡 YAML/Postman/OpenAPI ✅; ZIP + HTML docs belum | 🟡 |
+| Command palette Ctrl+K, sidebar search, tags filter | ✅ | ✅ palette fuzzy aksi/request/collection/env/settings + sidebar search + filter tag | ✅ |
+| Share/export ZIP/YAML/Postman, HTML docs | ✅ | ✅ ZIP/OpenCollection/YAML/Postman/OpenAPI/HTML docs (GUI palette + CLI) | ✅ |
 | Env per-collection/global/workspace, scope berlapis, secret mask, .env editor, prompt vars, dynamic vars | ✅ | 🟡 scope runtime>folder>collection>environment>global>dynamic, secret mask log/UI, prompt vars CLI/GUI, dynamic vars; env workspace + .env editor belum | 🟡 |
 | Scripting pre/post/tests JS `bru.*`, sandbox safe/developer, external libs | ✅ | 🟡 QuickJS safe/developer (developer hanya via bru.*), bru.* lengkap batch 3, test/expect subset chai; external libs/require + async belum | 🟡 |
 | Assertions no-code | ✅ | ✅ tab Assertions editor + CLI --assert, warisan folder/collection | ✅ |
 | Runner collection/folder (pilih, urut, delay, tags, hasil live, stop) | ✅ | ✅ GUI runner (pilih/urut/delay/tag/folder/bail/tests-only/data file/config tersimpan/live+timeline/stop) + CLI setara | ✅ |
 | Response pane pretty/raw/preview HTML/hex/base64, search, copy, download, bookmark, timeline | ✅ | ✅ semua + header status/waktu/ukuran, layout v/h, error card, examples, render cap (preview HTML sebagai teks, GPUI tanpa webview) | ✅ |
 | Cookie jar CRUD per domain + script access | ✅ | ✅ CRUD GUI/CLI + otomatis + bru.cookies jar get/set/delete | ✅ |
-| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Bruno folder/Postman+env/Insomnia v4/OpenAPI3/Swagger2/WSDL/cURL/YAML ✅ auto-detect; OpenCollection/ZIP/OpenAPI sync/specs viewer belum | 🟡 |
-| Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | 🟡 Postman/YAML/OpenAPI/env (YAML+Postman) ✅; OpenCollection/HTML docs belum | 🟡 |
+| Import Bruno/OpenCollection/Postman/Insomnia/OpenAPI3/Swagger2/WSDL/ZIP, OpenAPI sync, API specs viewer | ✅ | 🟡 Bruno folder/Postman+env/Insomnia v4/OpenAPI3/Swagger2/WSDL/cURL/YAML/OpenCollection/ZIP ✅ auto-detect; OpenAPI sync/specs viewer belum | 🟡 |
+| Export Postman/OpenCollection/OpenAPI/env/HTML docs | ✅ | ✅ Postman/YAML/OpenAPI/OpenCollection/HTML docs/ZIP/env (YAML+Postman) | ✅ |
 | Code generation snippet (curl dll) | ✅ | ✅ curl/httpie/JS fetch/Python requests/Go/Rust reqwest (CLI `codegen`) | ✅ |
-| Mock server beta (examples/OpenAPI, matcher, log) | ✅ | ❌ | ❌ |
-| CLI run lengkap (reporter json/junit/html, tags, bail, delay, certs, Docker) | ✅ | 🟡 reporter json/junit/html + tags/exclude/only/folder/delay/bail/tests-only/data CSV-JSON + certs ✅; Docker belum | 🟡 |
-| CLI import + docs generate | ✅ | 🟡 import auto-detect + export --format + codegen ✅; docs generate belum | 🟡 |
+| Mock server beta (examples/OpenAPI, matcher, log) | ✅ | ✅ route examples/OpenAPI, matcher method/path/header/query/body, delay, dashboard+editor+log GUI, CLI `mock serve` | ✅ |
+| CLI run lengkap (reporter json/junit/html, tags, bail, delay, certs, Docker) | ✅ | ✅ reporter json/junit/html + tags/exclude/only/folder/delay/bail/tests-only/data CSV-JSON + certs + Dockerfile image CLI | ✅ |
+| CLI import + docs generate | ✅ | ✅ import auto-detect + export --format (termasuk zip/html/opencollection) + codegen + `docs generate` + `mock serve` | ✅ |
 | Git Studio (clone/stage/commit/branch/pull/push/stash/diff/konflik) | ✅ | ❌ | ❌ |
 | AI assistant beta (chat, inline, generate script) | ✅ | ❌ | ❌ |
-| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 settings dasar + sistem style komponen 6 style (Material3/Glass/Brutalist/Soft/Terminal/MinimalLight, v0.10.0); preferences lengkap + keybindings kustom belum | 🟡 |
-| Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ❌ | ❌ |
-| Shortcut lengkap kustom | ✅ | 🟡 4 shortcut | 🟡 |
+| Preferences lengkap, 22 tema, keybindings kustom | ✅ | 🟡 preferences per seksi General/Display/Keybindings/Proxy/Certs/AI/Beta/Cache + keybinding kustom + auto-save; 22 tema warna asli -> 6 style komponen (keputusan pengguna) | 🟡 |
+| Auto-updater, notifikasi, onboarding, terminal terintegrasi, system monitor | ✅ | ✅ cek rilis GitHub + notifikasi (tanpa pasang diam-diam), notifikasi, onboarding, changelog, terminal shell sederhana, monitor CPU/RAM proses | ✅ |
+| Shortcut lengkap kustom | ✅ | ✅ set lengkap (tab/sidebar/send/import/env/new/palette/zoom/preferences/quit/prettify/terminal) + kustom tersimpan | ✅ |
 | Multi-tab, history, environments UI, import auto-detect + export YAML GUI | ✅ | ✅ | ✅ |
 | CLI send/run/import/export/history | ✅ | ✅ | ✅ |
 
@@ -76,7 +76,7 @@ batch 4 v0.8.0.
 3. ~~Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel~~ ✅ v0.7.0 (batas di catatan batch 3)
 4. ~~Migrasi+YAML: pkg/migration, import Postman/Bruno/OpenAPI/Insomnia/WSDL/cURL, storage YAML, export, codegen~~ ✅ v0.8.0 (batas di catatan batch 4)
 5. ~~Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap~~ ✅ v0.9.0 (batas di catatan batch 5)
-6. Mock server + ~~tema banyak~~ (sistem style komponen v0.10.0, lihat catatan batch tema) + command palette + shortcut + session restore
+6. ~~Mock server + tema banyak (sistem style komponen v0.10.0) + command palette + shortcut + session restore~~ ✅ v0.11.0 (session restore batch 5)
 7. Workspace + docs/examples + Git dasar + AI assist (endpoint OpenAI-compatible) + preferences
 
 Item yang benar-benar mustahil di GPUI/headless akan didokumentasikan di sini
@@ -330,3 +330,51 @@ dengan alasan, bukan diam-diam dilewati.
   tangkapan asli), katalog docs/COMPONENTS.md. Sisa batch 6:
   mock server, command palette, shortcut lengkap; preferences
   lengkap + keybindings kustom tetap batch 7.
+
+## Catatan batch 6 (v0.11.0)
+
+- Mock server: model domain `model/mock.rs` (matcher
+  method/path `{id}`+`*`/header/query/body-contains, response
+  status/header/body/delay, `mock_from_collection` dari
+  response examples), server HTTP kecil core
+  `service/mock_server.rs` (std TcpListener thread-per-koneksi,
+  HTTP/1.1 content-length + chunked, start/stop/port 0 untuk
+  tes, log maks 500, 404 JSON) — bukan axum agar GUI/CLI
+  sinkron tanpa runtime tambahan. GUI `pkg/feature/mock`
+  (buat/clone/rename/hapus, dashboard, editor route, log,
+  buat dari collection/OpenAPI; server dijalankan shell,
+  tersimpan `mocks.yaml`). CLI `mock serve <file> --port`
+  auto-detect OpenAPI (`mock_from_openapi`: route dari
+  response contoh/schema, status sukses terkecil) atau
+  collection examples. Import OpenAPI kini mengisi examples
+  request dari `responses`.
+- Command palette + shortcut: model domain `model/actions.rs`
+  (`AppAction`, chord parse/normalisasi, keybinding bawaan +
+  kustom + konflik, pencarian fuzzy palette, banding versi).
+  Shell handler keyboard akar jendela mengeksekusi aksi;
+  editor berhenti menelan Ctrl (anti dobel). Palette Ctrl+K
+  mencari aksi/request/collection/environment/seksi settings.
+  Keybinding kustom di settings.yaml, diedit per baris di
+  Preferences > Keybindings.
+- Preferences per seksi General/Display/Keybindings/Proxy/
+  Certs/AI placeholder/Beta/Cache; auto-save toggle+delay
+  (loop detik shell), onboarding pertama, notifikasi,
+  changelog viewer (CHANGELOG tertanam), terminal shell
+  sederhana (thread, batas 30 dtk, output dipotong 64 KiB),
+  monitor proses /proc (Linux; platform lain pid saja),
+  cek pembaruan GitHub Releases (thread + reqwest, hanya
+  notifikasi). Zoom mengubah lebar drawer + tersimpan;
+  font size tersimpan + dipakai palette (sebagian teks fitur
+  masih ukuran token style — batas jujur).
+- Migrasi: `OpenCollection` YAML dasar import/export
+  (varian Bruno info+http diterima), ZIP export/import
+  (writer/reader stored/deflate sendiri via flate2, tolak
+  path traversal; isi opencollection.yaml + YAML kita +
+  README), HTML docs satu file + CLI `docs generate`,
+  export `--format opencollection|html|zip`, Dockerfile CLI.
+- Verifikasi: 133 test (domain 70, migration 28, core 28,
+  ui 7), clippy pedantic bersih, smoke CLI mock serve
+  collection + OpenAPI dengan curl (200 route contoh, 404,
+  log), docs generate, export ZIP/OpenCollection lalu import
+  kembali. Docker image belum di-build di VM ini (tidak ada
+  docker); Dockerfile multi-stage standar.

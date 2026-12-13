@@ -3,7 +3,9 @@
 //! mTLS), dan logging.
 
 pub mod logging;
+pub mod mock_server;
 pub mod oauth2;
 pub mod scripting;
+pub mod system;
 pub mod tls;
 pub mod watch;

@@ -22,10 +22,15 @@ pub mod transport;
 
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use repository::storage;
+pub use service::mock_server::{start_mock_server, MockServerHandle};
 pub use service::scripting::runner::{ScriptedResult, ScriptedRunner, SyncSender};
 pub use service::scripting::RquickJsScriptEngine;
+pub use service::system::{
+    check_latest_release, process_stats, run_shell_command, ProcessStats, TerminalResult,
+    UpdateInfo,
+};
 pub use service::watch::{load_dotenv, parse_dotenv, DataWatcher, WatchEvent};
-pub use service::{logging, oauth2, scripting, tls, watch};
+pub use service::{logging, mock_server, oauth2, scripting, system, tls, watch};
 pub use transport::{engine, graphql, grpc, sse, websocket};
 
 pub use repository::{

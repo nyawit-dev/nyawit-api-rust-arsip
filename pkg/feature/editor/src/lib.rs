@@ -393,6 +393,19 @@ impl EditorView {
         cx.notify();
     }
 
+    /// Prettify body JSON/XML (Alt+Shift+F dari shell).
+    pub fn prettify_body(&mut self, cx: &mut Context<Self>) {
+        self.body_text = match self.body_kind {
+            BodyKind::Json => serde_json::from_str::<serde_json::Value>(&self.body_text)
+                .and_then(|value| serde_json::to_string_pretty(&value))
+                .unwrap_or_else(|_| self.body_text.clone()),
+            BodyKind::Xml | BodyKind::Soap => prettify_xml(&self.body_text),
+            _ => self.body_text.clone(),
+        };
+        self.dirty = true;
+        cx.notify();
+    }
+
     pub fn examples(&self) -> Vec<ResponseExample> {
         self.examples.clone()
     }
@@ -499,15 +512,13 @@ impl EditorView {
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
-        let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        if ctrl {
-            match key {
-                "enter" => cx.emit(EditorEvent::Send(Box::new(self.build_request()))),
-                "s" => cx.emit(EditorEvent::Save(Box::new(self.build_request()))),
-                "t" => cx.emit(EditorEvent::NewTab),
-                "w" => cx.emit(EditorEvent::CloseTab),
-                _ => {}
-            }
+        // Shortcut Ctrl+... ditangani shell (keybinding kustom
+        // batch 6) lewat handler akar jendela; editor tidak
+        // menelan tombol modifier agar tidak dobel.
+        if event.keystroke.modifiers.control
+            || event.keystroke.modifiers.platform
+            || event.keystroke.modifiers.alt
+        {
             return;
         }
         match key {

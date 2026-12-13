@@ -207,3 +207,29 @@ shortcut lengkap, lalu batch 7 workspace/docs-lanjutan/Git/AI/
 preferences. Batas batch ini: preferences lengkap +
 keybindings kustom belum; jendela asli per style belum
 terlihat (mockup PIL, perlu desktop pengguna).
+
+## Putaran 11 — Batch 6 mock/palette/shortcut/preferences v0.11.0
+Diubah: mock server lengkap (model domain matcher
+method/path/header/query/body + response/delay, server HTTP
+kecil core start/stop/log, GUI pkg/feature/mock
+buat/clone/rename/hapus/dashboard/editor/log + buat dari
+examples collection/OpenAPI, CLI `mock serve --port`,
+mocks.yaml), command palette Ctrl+K fuzzy
+aksi/request/collection/env/settings, shortcut set lengkap +
+keybinding kustom tersimpan (editor + konflik), preferences
+per seksi General/Display/Keybindings/Proxy/Certs/AI
+placeholder/Beta/Cache, auto-save toggle+delay, onboarding,
+notifikasi, changelog viewer, terminal terintegrasi,
+monitor CPU/RAM proses, cek pembaruan GitHub (notifikasi
+saja), OpenCollection import/export, ZIP export/import,
+HTML docs + CLI `docs generate`, Dockerfile CLI, contoh
+mock-collection. 133 test lulus, clippy pedantic bersih,
+smoke CLI mock serve collection+OpenAPI via curl, docs
+generate, export/import ZIP+OpenCollection.
+Berikutnya: batch 7 workspace + docs/examples lanjutan +
+Git Studio + AI assistant + preferences sisa.
+Batas batch ini: zoom/font belum menskala semua teks fitur,
+monitor proses penuh hanya Linux (/proc), terminal bukan
+PTY penuh, AI masih placeholder preferences, Docker image
+belum di-build (tidak ada docker di VM), OpenAPI
+sync/specs viewer + Collection Apps belum.
