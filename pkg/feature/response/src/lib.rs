@@ -1,5 +1,6 @@
 //! feature-response: panel response dengan syntax highlighting JSON
-//! custom dan toggle pretty/raw.
+//! custom, toggle pretty/raw, dan log streaming SSE (mulai/berhenti
+//! memakai URL + headers + auth request aktif).
 
 use std::fmt::Write as _;
 
@@ -7,14 +8,21 @@ use ::ui::components;
 use ::ui::Theme;
 use domain::highlight::{highlight_json, TokenKind};
 use domain::models::ApiResponse;
-use gpui::{div, prelude::*, Context, MouseButton, SharedString, Window};
+use gpui::{div, prelude::*, Context, EventEmitter, MouseButton, SharedString, Window};
 
 mod ui;
+
+pub enum ResponseEvent {
+    StartSse,
+    StopSse,
+}
 
 pub struct ResponseView {
     theme: Theme,
     response: Option<ApiResponse>,
     pretty: bool,
+    stream_log: Vec<String>,
+    streaming: bool,
 }
 
 impl ResponseView {
@@ -23,6 +31,8 @@ impl ResponseView {
             theme,
             response: None,
             pretty: true,
+            stream_log: Vec::new(),
+            streaming: false,
         }
     }
 
@@ -33,6 +43,26 @@ impl ResponseView {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.response = None;
+        cx.notify();
+    }
+
+    /// Tambah baris log streaming SSE (dibatasi 200 baris).
+    pub fn append_stream_line(&mut self, line: String, cx: &mut Context<Self>) {
+        self.stream_log.push(line);
+        if self.stream_log.len() > 200 {
+            let excess = self.stream_log.len() - 200;
+            self.stream_log.drain(..excess);
+        }
+        cx.notify();
+    }
+
+    pub fn set_streaming(&mut self, streaming: bool, cx: &mut Context<Self>) {
+        self.streaming = streaming;
+        cx.notify();
+    }
+
+    pub fn clear_stream(&mut self, cx: &mut Context<Self>) {
+        self.stream_log.clear();
         cx.notify();
     }
 
@@ -80,6 +110,30 @@ impl ResponseView {
     }
 }
 
+impl ResponseView {
+    fn stream_panel(&self, theme: &Theme) -> gpui::Div {
+        let mut log_panel = components::panel(theme).flex().flex_col().gap_1();
+        log_panel = log_panel.child(ui::section_title(
+            theme,
+            if self.streaming {
+                "Stream SSE (berjalan)"
+            } else {
+                "Stream SSE"
+            },
+        ));
+        for line in self.stream_log.iter().rev().take(50).rev() {
+            log_panel = log_panel.child(
+                div()
+                    .text_sm()
+                    .font_family(::ui::theme::font::MONO)
+                    .text_color(theme.success)
+                    .child(SharedString::from(line.clone())),
+            );
+        }
+        log_panel
+    }
+}
+
 impl Render for ResponseView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
@@ -90,6 +144,42 @@ impl Render for ResponseView {
                 .justify_between()
                 .items_center()
                 .child(ui::section_title(&theme, "Response"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            components::ghost_button(
+                                &theme,
+                                "sse-toggle",
+                                if self.streaming {
+                                    "SSE: Berhenti"
+                                } else {
+                                    "SSE: Mulai stream"
+                                },
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.streaming {
+                                        cx.emit(ResponseEvent::StopSse);
+                                    } else {
+                                        cx.emit(ResponseEvent::StartSse);
+                                    }
+                                }),
+                            ),
+                        )
+                        .child(
+                            components::ghost_button(&theme, "sse-clear", "Bersihkan log")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.stream_log.clear();
+                                        cx.notify();
+                                    }),
+                                ),
+                        ),
+                )
                 .child(
                     components::ghost_button(
                         &theme,
@@ -136,6 +226,11 @@ impl Render for ResponseView {
                 column = column.child(body);
             }
         }
+        if self.streaming || !self.stream_log.is_empty() {
+            column = column.child(self.stream_panel(&theme));
+        }
         column
     }
 }
+
+impl EventEmitter<ResponseEvent> for ResponseView {}

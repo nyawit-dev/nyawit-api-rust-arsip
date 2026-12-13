@@ -5,7 +5,12 @@ use ::ui::Theme;
 use gpui::{div, prelude::*, Div, SharedString, Stateful};
 
 /// Tab editor (Headers/Body).
-pub fn editor_tab(theme: &Theme, id: &'static str, label: &str, selected: bool) -> Stateful<Div> {
+pub fn editor_tab(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px_3()

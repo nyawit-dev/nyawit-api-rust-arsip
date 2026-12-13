@@ -2,6 +2,30 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [0.4.0] - 2026-12-14
+
+### Added
+- WebSocket: model domain (konfigurasi, state, log), klien core
+  tokio-tungstenite ws/wss dengan headers + auth subset
+  (Bearer/Basic/API key/OAuth2), fitur GUI connect/kirim/ping/
+  close + log, CLI `ws URL [--send PESAN] [--header ...]`.
+- SSE: parser text/event-stream inkremental di domain
+  (event/id/data/retry), streaming core, log GUI di panel
+  response (Mulai/Berhenti), CLI `sse URL [--max-events N]`.
+- GraphQL: introspection + docs explorer (cari tipe/field,
+  dokumentasi per tipe) + visual query builder field root di
+  tab editor, CLI `graphql URL [--introspect|--search|--query]`.
+- gRPC dinamis: parser .proto di domain; core protox +
+  prost-reflect + tonic (tanpa protoc) untuk unary dan
+  server/client/bidi-streaming, metadata, server reflection
+  v1/v1alpha; fitur GUI panel gRPC, CLI
+  `grpc --proto file --method pkg.Service/Method --data JSON URL`
+  (atau `--reflection`, `--list`). Contoh `examples/echo.proto`.
+- Body XML dan SOAP (envelope + header SOAPAction otomatis)
+  di editor dan CLI (`--xml`, `--soap`, `--soap-action`).
+- Pemilih jenis request HTTP/GraphQL/WebSocket/gRPC di editor,
+  tersimpan di collection; panel tab mengikuti jenisnya.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

@@ -215,7 +215,9 @@ fn parse_body(body: Option<&Value>) -> RequestBody {
                 .pointer("/options/raw/language")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if language == "json" || serde_json::from_str::<Value>(&raw).is_ok() {
+            if language == "xml" {
+                RequestBody::Xml(raw)
+            } else if language == "json" || serde_json::from_str::<Value>(&raw).is_ok() {
                 RequestBody::Json(raw)
             } else {
                 RequestBody::Raw {
@@ -494,6 +496,18 @@ fn export_request(request: &ApiRequest) -> Value {
             req["body"] = json!({
                 "mode": "graphql",
                 "graphql": { "query": query, "variables": variables }
+            });
+        }
+        RequestBody::Xml(text) => {
+            req["body"] = json!({
+                "mode": "raw", "raw": text,
+                "options": { "raw": { "language": "xml" } }
+            });
+        }
+        RequestBody::Soap { envelope, .. } => {
+            req["body"] = json!({
+                "mode": "raw", "raw": envelope,
+                "options": { "raw": { "language": "xml" } }
             });
         }
     }

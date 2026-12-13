@@ -1,0 +1,276 @@
+//! feature-websocket: panel WebSocket — URL, headers handshake,
+//! connect/close/ping, kirim pesan teks, dan log pesan.
+//!
+//! Transport tinggal di core; fitur ini hanya state + event.
+//! Auth diambil dari tab Auth editor (subset Bearer/Basic/API
+//! key/OAuth2) dan dibawa lewat `load_request`.
+
+use ::ui::components;
+use ::ui::Theme;
+use domain::models::{ApiRequest, Auth, Header};
+use domain::websocket::{WsConfig, WsLog, WsLogEntry, WsState};
+use gpui::{
+    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
+};
+
+mod ui;
+
+pub enum WebSocketEvent {
+    Connect(Box<WsConfig>),
+    Send(String),
+    Ping,
+    Close,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Url,
+    Headers,
+    Message,
+}
+
+pub struct WebSocketView {
+    theme: Theme,
+    url: String,
+    headers_text: String,
+    message_text: String,
+    auth: Auth,
+    log: WsLog,
+    state: WsState,
+    active: Field,
+    focus: FocusHandle,
+}
+
+impl WebSocketView {
+    pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
+        Self {
+            theme,
+            url: "ws://localhost:9000/echo".to_string(),
+            headers_text: String::new(),
+            message_text: String::new(),
+            auth: Auth::None,
+            log: WsLog::default(),
+            state: WsState::Disconnected,
+            active: Field::Url,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Muat URL/headers/auth dari request editor.
+    pub fn load_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
+        if request.url.starts_with("ws://") || request.url.starts_with("wss://") {
+            self.url.clone_from(&request.url);
+        }
+        self.headers_text = request
+            .headers
+            .iter()
+            .map(|header| format!("{}: {}", header.name, header.value))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.auth = request.auth.clone();
+        cx.notify();
+    }
+
+    pub fn config(&self) -> WsConfig {
+        let mut config = WsConfig::new(self.url.trim().to_string());
+        config.auth = self.auth.clone();
+        for line in self.headers_text.lines() {
+            if let Some((name, value)) = line.split_once(':') {
+                if !name.trim().is_empty() {
+                    config.headers.push(Header::new(name.trim(), value.trim()));
+                }
+            }
+        }
+        config
+    }
+
+    pub fn push_log(&mut self, entry: WsLogEntry, cx: &mut Context<Self>) {
+        self.log.push(entry);
+        cx.notify();
+    }
+
+    pub fn set_state(&mut self, state: WsState, cx: &mut Context<Self>) {
+        self.state = state;
+        cx.notify();
+    }
+
+    pub fn state(&self) -> &WsState {
+        &self.state
+    }
+
+    fn active_text_mut(&mut self) -> &mut String {
+        match self.active {
+            Field::Url => &mut self.url,
+            Field::Headers => &mut self.headers_text,
+            Field::Message => &mut self.message_text,
+        }
+    }
+
+    fn send_message(&mut self, cx: &mut Context<Self>) {
+        if self.message_text.is_empty() {
+            return;
+        }
+        let message = std::mem::take(&mut self.message_text);
+        cx.emit(WebSocketEvent::Send(message));
+        cx.notify();
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "backspace" => {
+                self.active_text_mut().pop();
+            }
+            "enter" => {
+                if self.active == Field::Message {
+                    self.send_message(cx);
+                } else if self.active == Field::Headers {
+                    self.headers_text.push('\n');
+                } else {
+                    cx.emit(WebSocketEvent::Connect(Box::new(self.config())));
+                }
+            }
+            "tab" => {
+                self.active = match self.active {
+                    Field::Url => Field::Headers,
+                    Field::Headers => Field::Message,
+                    Field::Message => Field::Url,
+                };
+            }
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                        self.active_text_mut().push_str(text);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn text_area(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label: &str,
+        value: &str,
+        field: Field,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        div().child(
+            components::text_field(&theme, id, label, value, self.active == field, true)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.active = field;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
+        )
+    }
+}
+
+impl EventEmitter<WebSocketEvent> for WebSocketView {}
+
+impl Render for WebSocketView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let state = self.state.clone();
+        let mut log_column = div().flex().flex_col().gap_1().flex_1();
+        if self.log.entries.is_empty() {
+            log_column = log_column.child(ui::log_row(
+                &theme,
+                &WsLogEntry::system("(belum ada pesan — tekan Hubungkan)"),
+            ));
+        }
+        for entry in self.log.entries.iter().rev().take(50).rev() {
+            log_column = log_column.child(ui::log_row(&theme, entry));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(ui::section_title(&theme, "WebSocket"))
+                    .child(ui::state_badge(&theme, &state)),
+            )
+            .child(self.text_area(
+                cx,
+                "ws-url",
+                "URL WebSocket (ws:// atau wss://)",
+                &self.url.clone(),
+                Field::Url,
+            ))
+            .child(self.text_area(
+                cx,
+                "ws-headers",
+                "Headers handshake (satu per baris: Nama: nilai; auth dari tab Auth)",
+                &self.headers_text.clone(),
+                Field::Headers,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        components::primary_button(&theme, "ws-connect", "Hubungkan")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.emit(WebSocketEvent::Connect(Box::new(this.config())));
+                                }),
+                            ),
+                    )
+                    .child(
+                        components::ghost_button(&theme, "ws-close", "Putuskan").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Close)),
+                        ),
+                    )
+                    .child(
+                        components::ghost_button(&theme, "ws-ping", "Ping").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Ping)),
+                        ),
+                    )
+                    .child(
+                        components::ghost_button(&theme, "ws-clear", "Bersihkan log")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.log.clear();
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_start()
+                    .child(div().flex_1().child(self.text_area(
+                        cx,
+                        "ws-message",
+                        "Pesan teks (Enter untuk kirim)",
+                        &self.message_text.clone(),
+                        Field::Message,
+                    )))
+                    .child(
+                        components::primary_button(&theme, "ws-send", "Kirim pesan").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.send_message(cx)),
+                        ),
+                    ),
+            )
+            .child(log_column)
+    }
+}

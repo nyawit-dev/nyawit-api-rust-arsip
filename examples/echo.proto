@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package nyawit.echo.v1;
+
+// Contoh untuk CLI/GUI gRPC:
+//   cli grpc --proto examples/echo.proto \
+//     --method nyawit.echo.v1.EchoService/Echo \
+//     --data '{"message":"halo","count":1}' http://localhost:50051
+message EchoRequest {
+  string message = 1;
+  int32 count = 2;
+}
+
+message EchoResponse {
+  string message = 1;
+  int32 count = 2;
+}
+
+service EchoService {
+  rpc Echo (EchoRequest) returns (EchoResponse);
+  rpc Watch (EchoRequest) returns (stream EchoResponse);
+  rpc Collect (stream EchoRequest) returns (EchoResponse);
+  rpc Chat (stream EchoRequest) returns (stream EchoResponse);
+}

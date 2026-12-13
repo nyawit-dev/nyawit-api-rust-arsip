@@ -169,7 +169,10 @@ pub fn apply_auth_with_context(request: &ApiRequest, context: &AuthContext) -> A
 pub fn signing_body(request: &ApiRequest) -> Vec<u8> {
     match &request.body {
         RequestBody::None | RequestBody::Multipart(_) => Vec::new(),
-        RequestBody::Json(text) | RequestBody::Raw { text, .. } => text.as_bytes().to_vec(),
+        RequestBody::Json(text) | RequestBody::Raw { text, .. } | RequestBody::Xml(text) => {
+            text.as_bytes().to_vec()
+        }
+        RequestBody::Soap { envelope, .. } => envelope.as_bytes().to_vec(),
         RequestBody::FormUrlEncoded(rows) => encode_form(rows).into_bytes(),
         RequestBody::GraphQl { query, variables } => graphql_body(query, variables).into_bytes(),
     }

@@ -1,15 +1,22 @@
 //! feature-editor: editor request lengkap.
 //!
-//! Tab Params / Headers / Auth / Body, pilihan jenis body
-//! (JSON, raw, form, multipart, GraphQL), indikator validasi JSON,
-//! dan shortcut Ctrl+Enter/T/W/S. State tinggal di sini; shell
-//! menerima event.
+//! Pemilih jenis request (HTTP/GraphQL/WebSocket/gRPC), tab
+//! Params / Headers / Auth / Body / GraphQL (docs explorer +
+//! visual builder dari introspection), pilihan jenis body
+//! (JSON, raw, form, multipart, GraphQL, XML, SOAP), indikator
+//! validasi JSON, dan shortcut Ctrl+Enter/T/W/S. State tinggal
+//! di sini; shell menerima event.
 
 use ::ui::components;
 use ::ui::Theme;
 use domain::auth::{auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url};
+use std::collections::BTreeSet;
+
 use domain::encoding::{join_query, parse_key_value_lines, split_query};
-use domain::models::{ApiRequest, Auth, FormField, Header, Method, RequestBody};
+use domain::graphql::{GqlOperation, GqlSchema};
+use domain::models::{
+    ApiRequest, Auth, FormField, GrpcConfig, Header, Method, RequestBody, RequestKind,
+};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
 };
@@ -22,6 +29,9 @@ pub enum EditorEvent {
     NewTab,
     CloseTab,
     Changed,
+    KindChanged(RequestKind),
+    /// Minta shell mengambil introspection GraphQL.
+    Introspect(Box<ApiRequest>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,6 +41,7 @@ enum Field {
     Headers,
     Auth,
     Body,
+    GraphQlSearch,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,6 +50,7 @@ enum RequestTab {
     Headers,
     Auth,
     Body,
+    GraphQl,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -145,6 +157,8 @@ enum BodyKind {
     Form,
     Multipart,
     GraphQl,
+    Xml,
+    Soap,
 }
 
 impl BodyKind {
@@ -156,6 +170,8 @@ impl BodyKind {
             BodyKind::Form => "Form URL-encoded",
             BodyKind::Multipart => "Multipart (kunci=@file untuk upload)",
             BodyKind::GraphQl => "GraphQL (pisahkan variables dengan ---variables---)",
+            BodyKind::Xml => "XML",
+            BodyKind::Soap => "SOAP (baris SOAPAction: ... lalu ---envelope---)",
         }
     }
 
@@ -166,7 +182,9 @@ impl BodyKind {
             BodyKind::Raw => BodyKind::Form,
             BodyKind::Form => BodyKind::Multipart,
             BodyKind::Multipart => BodyKind::GraphQl,
-            BodyKind::GraphQl => BodyKind::None,
+            BodyKind::GraphQl => BodyKind::Xml,
+            BodyKind::Xml => BodyKind::Soap,
+            BodyKind::Soap => BodyKind::None,
         }
     }
 }
@@ -174,6 +192,8 @@ impl BodyKind {
 pub struct EditorView {
     theme: Theme,
     name: String,
+    kind: RequestKind,
+    grpc: Option<GrpcConfig>,
     method: Method,
     method_menu_open: bool,
     tab: RequestTab,
@@ -184,6 +204,12 @@ pub struct EditorView {
     auth_text: String,
     body_kind: BodyKind,
     body_text: String,
+    gql_schema: Option<GqlSchema>,
+    gql_status: String,
+    gql_search: String,
+    gql_operation: GqlOperation,
+    gql_selected: BTreeSet<String>,
+    gql_selected_type: Option<String>,
     active: Field,
     dirty: bool,
     focus: FocusHandle,
@@ -194,6 +220,8 @@ impl EditorView {
         Self {
             theme,
             name: "Request baru".to_string(),
+            kind: RequestKind::Http,
+            grpc: None,
             method: Method::Get,
             method_menu_open: false,
             tab: RequestTab::Params,
@@ -204,6 +232,12 @@ impl EditorView {
             auth_text: String::new(),
             body_kind: BodyKind::None,
             body_text: String::new(),
+            gql_schema: None,
+            gql_status: "tekan Introspection untuk memuat skema".to_string(),
+            gql_search: String::new(),
+            gql_operation: GqlOperation::Query,
+            gql_selected: BTreeSet::new(),
+            gql_selected_type: None,
             active: Field::Url,
             dirty: false,
             focus: cx.focus_handle(),
@@ -238,6 +272,27 @@ impl EditorView {
         self.dirty
     }
 
+    pub fn kind(&self) -> RequestKind {
+        self.kind
+    }
+
+    /// Skema hasil introspection dari shell (docs + builder).
+    pub fn set_graphql_schema(&mut self, schema: GqlSchema, cx: &mut Context<Self>) {
+        self.gql_status = format!(
+            "skema dimuat: {} tipe, query={}",
+            schema.user_types().len(),
+            schema.query_type.as_deref().unwrap_or("-")
+        );
+        self.gql_schema = Some(schema);
+        self.tab = RequestTab::GraphQl;
+        cx.notify();
+    }
+
+    pub fn set_graphql_status(&mut self, status: String, cx: &mut Context<Self>) {
+        self.gql_status = status;
+        cx.notify();
+    }
+
     pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
         self.dirty = false;
         cx.notify();
@@ -246,6 +301,8 @@ impl EditorView {
     /// Muat request dari collection/history ke editor.
     pub fn load_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         self.name.clone_from(&request.name);
+        self.kind = request.kind;
+        self.grpc.clone_from(&request.grpc);
         self.method = request.method;
         let (base, url_params) = split_query(&request.url);
         self.url = base;
@@ -280,6 +337,8 @@ impl EditorView {
             RequestBody::FormUrlEncoded(_) => BodyKind::Form,
             RequestBody::Multipart(_) => BodyKind::Multipart,
             RequestBody::GraphQl { .. } => BodyKind::GraphQl,
+            RequestBody::Xml(_) => BodyKind::Xml,
+            RequestBody::Soap { .. } => BodyKind::Soap,
         };
         self.body_text = request.body.editor_text();
         self.dirty = false;
@@ -293,6 +352,7 @@ impl EditorView {
             Field::Headers => &mut self.headers_text,
             Field::Auth => &mut self.auth_text,
             Field::Body => &mut self.body_text,
+            Field::GraphQlSearch => &mut self.gql_search,
         }
     }
 
@@ -328,13 +388,15 @@ impl EditorView {
                     Field::Params => Field::Headers,
                     Field::Headers => Field::Auth,
                     Field::Auth => Field::Body,
-                    Field::Body => Field::Url,
+                    Field::Body => Field::GraphQlSearch,
+                    Field::GraphQlSearch => Field::Url,
                 };
                 self.tab = match self.active {
                     Field::Params | Field::Url => RequestTab::Params,
                     Field::Headers => RequestTab::Headers,
                     Field::Auth => RequestTab::Auth,
                     Field::Body => RequestTab::Body,
+                    Field::GraphQlSearch => RequestTab::GraphQl,
                 };
             }
             _ => {
@@ -365,6 +427,8 @@ impl EditorView {
         }
         request.auth = self.build_auth();
         request.body = self.build_body();
+        request.kind = self.kind;
+        request.grpc.clone_from(&self.grpc);
         request
     }
 
@@ -406,6 +470,24 @@ impl EditorView {
                     None => (self.body_text.clone(), String::new()),
                 };
                 RequestBody::GraphQl { query, variables }
+            }
+            BodyKind::Xml => RequestBody::Xml(self.body_text.clone()),
+            BodyKind::Soap => {
+                let (action, envelope) = match self.body_text.split_once("---envelope---") {
+                    Some((head, envelope)) => {
+                        let action = head
+                            .lines()
+                            .find_map(|line| {
+                                line.trim()
+                                    .strip_prefix("SOAPAction:")
+                                    .map(|value| value.trim().to_string())
+                            })
+                            .unwrap_or_default();
+                        (action, envelope.trim().to_string())
+                    }
+                    None => (String::new(), self.body_text.clone()),
+                };
+                RequestBody::Soap { action, envelope }
             }
         }
     }
@@ -470,6 +552,12 @@ impl EditorView {
             ),
             ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
             ("tab-body", "Body", RequestTab::Body, Field::Body),
+            (
+                "tab-graphql",
+                "GraphQL Docs",
+                RequestTab::GraphQl,
+                Field::GraphQlSearch,
+            ),
         ] {
             row = row.child(
                 ui::editor_tab(&theme, id, label, tab == candidate).on_mouse_down(
@@ -565,7 +653,177 @@ impl EditorView {
                 }
                 column
             }
+            RequestTab::GraphQl => self.render_graphql_tab(cx),
         }
+    }
+
+    /// Docs explorer + visual builder GraphQL dari skema
+    /// introspection: cari tipe, lihat field, pilih field root,
+    /// hasilkan query ke tab Body.
+    fn render_graphql_tab(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let column = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        components::primary_button(&theme, "gql-introspect", "Introspection")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.gql_status = "mengambil introspection...".to_string();
+                                    cx.emit(EditorEvent::Introspect(Box::new(
+                                        this.build_request(),
+                                    )));
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        components::ghost_button(
+                            &theme,
+                            "gql-operation",
+                            format!("Operasi: {} (klik ganti)", self.gql_operation.label()),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.gql_operation = match this.gql_operation {
+                                    GqlOperation::Query => GqlOperation::Mutation,
+                                    GqlOperation::Mutation => GqlOperation::Subscription,
+                                    GqlOperation::Subscription => GqlOperation::Query,
+                                };
+                                this.gql_selected.clear();
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::ghost_button(&theme, "gql-build", "Buat query dari pilihan")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Some(schema) = &this.gql_schema {
+                                        let selected: Vec<String> =
+                                            this.gql_selected.iter().cloned().collect();
+                                        this.body_text =
+                                            schema.build_query(this.gql_operation, &selected);
+                                        this.body_kind = BodyKind::GraphQl;
+                                        this.kind = RequestKind::GraphQl;
+                                        this.tab = RequestTab::Body;
+                                        this.active = Field::Body;
+                                        this.dirty = true;
+                                        cx.emit(EditorEvent::KindChanged(this.kind));
+                                        cx.emit(EditorEvent::Changed);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(gpui::SharedString::from(self.gql_status.clone())),
+            )
+            .child(self.text_area(
+                cx,
+                "gql-search",
+                "Cari tipe/field GraphQL",
+                &self.gql_search.clone(),
+                Field::GraphQlSearch,
+            ));
+
+        let Some(schema) = &self.gql_schema else {
+            return column;
+        };
+        self.render_graphql_schema(column, schema, cx)
+    }
+
+    fn render_graphql_schema(
+        &self,
+        mut column: gpui::Div,
+        schema: &GqlSchema,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        // Field root operasi terpilih: klik untuk toggle pilihan.
+        let root_fields = schema.root_fields(self.gql_operation);
+        if !root_fields.is_empty() {
+            column = column.child(div().text_sm().text_color(theme.text_muted).child(
+                gpui::SharedString::from(format!(
+                    "Field root {} (klik untuk memilih):",
+                    self.gql_operation.label()
+                )),
+            ));
+            let mut row = div().flex().flex_wrap().gap_1();
+            for (index, field) in root_fields.iter().enumerate() {
+                let name = field.name.clone();
+                let selected = self.gql_selected.contains(&field.name);
+                row = row.child(
+                    ui::editor_tab(
+                        &theme,
+                        ("gql-root-field", index),
+                        &format!("{}: {}", field.name, field.type_name),
+                        selected,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if !this.gql_selected.remove(&name) {
+                                this.gql_selected.insert(name.clone());
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            column = column.child(row);
+        }
+        // Daftar tipe hasil pencarian: klik untuk docs-nya.
+        let types = schema.search_types(&self.gql_search);
+        column = column.child(div().text_sm().text_color(theme.text_muted).child(
+            gpui::SharedString::from(format!("{} tipe (klik untuk dokumentasi):", types.len())),
+        ));
+        let mut type_row = div().flex().flex_wrap().gap_1();
+        for (index, type_def) in types.iter().take(40).enumerate() {
+            let name = type_def.name.clone();
+            let selected = self.gql_selected_type.as_deref() == Some(type_def.name.as_str());
+            type_row = type_row.child(
+                ui::editor_tab(
+                    &theme,
+                    ("gql-type", index),
+                    &format!("{} {}", type_def.kind.label(), type_def.name),
+                    selected,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.gql_selected_type = Some(name.clone());
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        column = column.child(type_row);
+        if let Some(type_name) = &self.gql_selected_type {
+            if let Some(type_def) = schema.type_by_name(type_name) {
+                let docs = type_def.docs_lines().join("\n");
+                column = column.child(
+                    components::panel(&theme)
+                        .font_family(::ui::theme::font::MONO)
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(gpui::SharedString::from(docs)),
+                );
+            }
+        }
+        column
     }
 
     fn oauth2_authorize_hint(&self) -> Option<gpui::Div> {
@@ -614,7 +872,13 @@ impl Render for EditorView {
         let theme = self.theme;
         let url = self.url.clone();
         let active = self.active;
+        let kind = self.kind;
         let method_picker = self.render_method_picker(cx);
+        let send_label = match kind {
+            RequestKind::Http | RequestKind::GraphQl => "Kirim",
+            RequestKind::WebSocket => "Hubungkan",
+            RequestKind::Grpc => "Panggil",
+        };
 
         div()
             .flex()
@@ -627,6 +891,29 @@ impl Render for EditorView {
                     .flex()
                     .gap_2()
                     .items_start()
+                    .child(
+                        components::ghost_button(
+                            &theme,
+                            "request-kind",
+                            format!("Jenis: {} (klik ganti)", kind.label()),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.kind = this.kind.next();
+                                if this.kind == RequestKind::GraphQl
+                                    && this.body_kind == BodyKind::None
+                                {
+                                    this.body_kind = BodyKind::GraphQl;
+                                    this.method = Method::Post;
+                                }
+                                this.dirty = true;
+                                cx.emit(EditorEvent::KindChanged(this.kind));
+                                cx.emit(EditorEvent::Changed);
+                                cx.notify();
+                            }),
+                        ),
+                    )
                     .child(method_picker)
                     .child(div().flex_1().child(
                         components::text_field(
@@ -647,7 +934,7 @@ impl Render for EditorView {
                         ),
                     ))
                     .child(
-                        components::primary_button(&theme, "send-button", "Kirim").on_mouse_down(
+                        components::primary_button(&theme, "send-button", send_label).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 cx.emit(EditorEvent::Send(Box::new(this.build_request())));

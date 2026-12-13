@@ -16,6 +16,13 @@
 //!   cli import postman.json --save
 //!   cli export collection.json postman-out.json
 //!   cli history
+//!   cli ws <ws://localhost:9000/echo> --send halo --header 'X-App: nyawit'
+//!   cli sse <https://a.b/events> --max-events 5
+//!   cli graphql <https://a.b/graphql> --introspect
+//!   cli grpc --proto echo.proto --method pkg.Echo/Echo \
+//!       --data '{"message":"halo"}' <http://localhost:50051>
+//!   cli send POST <https://a.b/soap> --soap '<Envelope>...</Envelope>' \
+//!       --soap-action urn:Echo
 
 use std::process::ExitCode;
 
@@ -51,6 +58,10 @@ async fn run(args: &[String]) -> Result<bool, String> {
         Some("export") => cmd_export(&args[1..]),
         Some("cookies") => cmd_cookies(&args[1..]),
         Some("oauth2") => cmd_oauth2(&args[1..]).await,
+        Some("ws") => cmd_ws(&args[1..]).await,
+        Some("sse") => cmd_sse(&args[1..]).await,
+        Some("graphql") => cmd_graphql(&args[1..]).await,
+        Some("grpc") => cmd_grpc(&args[1..]).await,
         _ => {
             print_help();
             Ok(false)
@@ -68,12 +79,17 @@ fn print_help() {
          export <collection.json> [keluaran.json]\n  \
          cookies list|clear [domain]|add <domain> <nama=nilai> [path]|delete <domain> <nama> [path]\n  \
          oauth2 authorize-url|token [opsi oauth2]\n  \
+         ws <ws://URL> [--send PESAN]... [--header 'Nama: nilai'] [--expect N] [--timeout DETIK]\n  \
+         sse <URL> [--max-events N] [--header 'Nama: nilai']\n  \
+         graphql <URL> [--introspect] [--search TEKS] [--query QUERY] [--variables JSON]\n  \
+         grpc [--proto file.proto | --reflection] [--method pkg.Service/Method] [--data JSON]... [--metadata kunci=nilai] [--list] <URL>\n  \
          history\n\n\
          Opsi send:\n  \
          --header 'Nama: nilai'   --query kunci=nilai\n  \
          --body JSON              --raw TEKS [--content-type T]\n  \
          --form kunci=nilai       --multipart kunci=nilai|kunci=@file\n  \
          --graphql QUERY          --graphql-variables JSON\n  \
+         --xml TEKS               --soap ENVELOPE [--soap-action ACTION]\n  \
          --assert-status 200\n\n\
          Auth:\n  \
          --bearer TOKEN           --basic user:pass\n  \
@@ -257,6 +273,9 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
     let mut form_rows: Vec<KeyValue> = Vec::new();
     let mut multipart_fields: Vec<FormField> = Vec::new();
     let mut graphql_query: Option<String> = None;
+    let mut xml_body: Option<String> = None;
+    let mut soap_body: Option<String> = None;
+    let mut soap_action = String::new();
     let mut graphql_variables = String::new();
     let mut raw_content_type = "text/plain".to_string();
     let mut api_key_query = false;
@@ -328,6 +347,18 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
             }
             "--graphql-variables" => {
                 graphql_variables = value(i)?;
+                i += 2;
+            }
+            "--xml" => {
+                xml_body = Some(value(i)?);
+                i += 2;
+            }
+            "--soap" => {
+                soap_body = Some(value(i)?);
+                i += 2;
+            }
+            "--soap-action" => {
+                soap_action = value(i)?;
                 i += 2;
             }
             "--bearer" => {
@@ -454,6 +485,22 @@ fn parse_send(args: &[String]) -> Result<SendOptions, String> {
         request.body = RequestBody::GraphQl {
             query,
             variables: graphql_variables,
+        };
+    }
+    if let Some(xml) = xml_body {
+        request.body = if soap_action.is_empty() {
+            RequestBody::Xml(xml)
+        } else {
+            RequestBody::Soap {
+                action: soap_action.clone(),
+                envelope: xml,
+            }
+        };
+    }
+    if let Some(envelope) = soap_body {
+        request.body = RequestBody::Soap {
+            action: soap_action,
+            envelope,
         };
     }
     Ok(SendOptions { request, settings })
@@ -668,6 +715,370 @@ fn cmd_history() -> Result<bool, String> {
         );
     }
     Ok(true)
+}
+
+// ---------------------------------------------------------------------
+// Protokol batch 2: WebSocket, SSE, GraphQL, gRPC
+// ---------------------------------------------------------------------
+
+/// Auth subset untuk protokol non-HTTP: --bearer/--basic/--api-key.
+/// Mengembalikan jumlah argumen terpakai atau None.
+fn parse_simple_auth_flag(
+    args: &[String],
+    i: usize,
+    auth: &mut Auth,
+) -> Result<Option<usize>, String> {
+    let flag = args[i].as_str();
+    match flag {
+        "--bearer" => {
+            *auth = Auth::Bearer {
+                token: value_at(args, i, flag)?,
+            };
+            Ok(Some(2))
+        }
+        "--basic" => {
+            let raw = value_at(args, i, flag)?;
+            let (username, password) = raw.split_once(':').ok_or("format basic: user:pass")?;
+            *auth = Auth::Basic {
+                username: username.to_string(),
+                password: password.to_string(),
+            };
+            Ok(Some(2))
+        }
+        "--api-key" => {
+            let raw = value_at(args, i, flag)?;
+            let (key, value) = raw.split_once('=').ok_or("format api-key: kunci=nilai")?;
+            *auth = Auth::ApiKey {
+                key: key.to_string(),
+                value: value.to_string(),
+                placement: ApiKeyPlacement::Header,
+            };
+            Ok(Some(2))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn parse_header_flag(args: &[String], i: usize) -> Result<Option<(Header, usize)>, String> {
+    if args[i] == "--header" {
+        let raw = value_at(args, i, "--header")?;
+        let (name, value) = raw.split_once(':').ok_or("format header: 'Nama: nilai'")?;
+        Ok(Some((Header::new(name.trim(), value.trim()), 2)))
+    } else {
+        Ok(None)
+    }
+}
+
+async fn cmd_ws(args: &[String]) -> Result<bool, String> {
+    let url = args.first().ok_or("URL WebSocket wajib diisi")?.clone();
+    let mut config = domain::WsConfig::new(url);
+    let mut messages: Vec<String> = Vec::new();
+    let mut expect: Option<usize> = None;
+    let mut timeout_secs = 10u64;
+    let mut i = 1;
+    while i < args.len() {
+        if let Some((header, consumed)) = parse_header_flag(args, i)? {
+            config.headers.push(header);
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_simple_auth_flag(args, i, &mut config.auth)? {
+            i += consumed;
+            continue;
+        }
+        match args[i].as_str() {
+            "--send" => {
+                messages.push(value_at(args, i, "--send")?);
+                i += 2;
+            }
+            "--expect" => {
+                expect = Some(
+                    value_at(args, i, "--expect")?
+                        .parse()
+                        .map_err(|_| "--expect harus angka")?,
+                );
+                i += 2;
+            }
+            "--timeout" => {
+                timeout_secs = value_at(args, i, "--timeout")?
+                    .parse()
+                    .map_err(|_| "--timeout harus angka detik")?;
+                i += 2;
+            }
+            other => return Err(format!("opsi ws tidak dikenal: {other}")),
+        }
+    }
+    let timeout = std::time::Duration::from_secs(timeout_secs);
+    if messages.is_empty() && expect.is_none() {
+        // Mode dengar: tampilkan pesan sampai timeout.
+        let (handle, mut log_rx) = nyawit_core::connect_ws(&config).await?;
+        let deadline = tokio::time::Instant::now() + timeout;
+        while let Ok(Some(entry)) = tokio::time::timeout_at(deadline, log_rx.recv()).await {
+            println!("{}", entry.render());
+        }
+        handle.close();
+        return Ok(true);
+    }
+    let expect = expect.unwrap_or(messages.len());
+    let entries = nyawit_core::ws_roundtrip(&config, &messages, expect, timeout).await?;
+    for entry in &entries {
+        println!("{}", entry.render());
+    }
+    Ok(true)
+}
+
+async fn cmd_sse(args: &[String]) -> Result<bool, String> {
+    let url = args.first().ok_or("URL SSE wajib diisi")?.clone();
+    let mut request = ApiRequest::new("sse", Method::Get, url);
+    let mut settings = Settings::default();
+    let mut max_events: Option<usize> = None;
+    let mut i = 1;
+    while i < args.len() {
+        if let Some((header, consumed)) = parse_header_flag(args, i)? {
+            request.headers.push(header);
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_simple_auth_flag(args, i, &mut request.auth)? {
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
+            i += consumed;
+            continue;
+        }
+        match args[i].as_str() {
+            "--max-events" => {
+                max_events = Some(
+                    value_at(args, i, "--max-events")?
+                        .parse()
+                        .map_err(|_| "--max-events harus angka")?,
+                );
+                i += 2;
+            }
+            other => return Err(format!("opsi sse tidak dikenal: {other}")),
+        }
+    }
+    let count = nyawit_core::stream_sse(&request, &settings, max_events, |event| {
+        println!("{}", event.render());
+    })
+    .await?;
+    println!("({count} event diterima)");
+    Ok(true)
+}
+
+async fn cmd_graphql(args: &[String]) -> Result<bool, String> {
+    let url = args.first().ok_or("URL GraphQL wajib diisi")?.clone();
+    let mut request = ApiRequest::new("graphql", Method::Post, url);
+    let mut settings = Settings::default();
+    let mut query: Option<String> = None;
+    let mut variables = String::new();
+    let mut search: Option<String> = None;
+    let mut introspect = false;
+    let mut i = 1;
+    while i < args.len() {
+        if let Some((header, consumed)) = parse_header_flag(args, i)? {
+            request.headers.push(header);
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_simple_auth_flag(args, i, &mut request.auth)? {
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_network_flag(args, i, &mut settings)? {
+            i += consumed;
+            continue;
+        }
+        match args[i].as_str() {
+            "--query" => {
+                query = Some(value_at(args, i, "--query")?);
+                i += 2;
+            }
+            "--variables" => {
+                variables = value_at(args, i, "--variables")?;
+                i += 2;
+            }
+            "--search" => {
+                search = Some(value_at(args, i, "--search")?);
+                i += 2;
+            }
+            "--introspect" | "--types" => {
+                introspect = true;
+                i += 1;
+            }
+            other => return Err(format!("opsi graphql tidak dikenal: {other}")),
+        }
+    }
+    if let Some(query) = query {
+        request.body = RequestBody::GraphQl { query, variables };
+        return execute(&request, &settings).await;
+    }
+    let _ = introspect;
+    let schema = nyawit_core::graphql_introspect(&request, &settings).await?;
+    println!(
+        "Skema GraphQL: query={} mutation={} subscription={}",
+        schema.query_type.as_deref().unwrap_or("-"),
+        schema.mutation_type.as_deref().unwrap_or("-"),
+        schema.subscription_type.as_deref().unwrap_or("-"),
+    );
+    for operation in [
+        domain::graphql::GqlOperation::Query,
+        domain::graphql::GqlOperation::Mutation,
+        domain::graphql::GqlOperation::Subscription,
+    ] {
+        let fields = schema.root_fields(operation);
+        if !fields.is_empty() {
+            println!("\n{} root fields:", operation.label());
+            for field in fields {
+                println!("  {}: {}", field.name, field.type_name);
+            }
+        }
+    }
+    let types = schema.search_types(search.as_deref().unwrap_or(""));
+    println!("\n{} tipe:", types.len());
+    for type_def in types {
+        for line in type_def.docs_lines() {
+            println!("{line}");
+        }
+    }
+    Ok(true)
+}
+
+#[allow(clippy::too_many_lines)]
+async fn cmd_grpc(args: &[String]) -> Result<bool, String> {
+    let mut url: Option<String> = None;
+    let mut proto_path: Option<String> = None;
+    let mut use_reflection = false;
+    let mut method: Option<String> = None;
+    let mut data: Vec<String> = Vec::new();
+    let mut metadata: Vec<Header> = Vec::new();
+    let mut auth = Auth::None;
+    let mut list_only = false;
+    let mut timeout_secs = 30u64;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some((header, consumed)) = parse_header_flag(args, i)? {
+            metadata.push(header);
+            i += consumed;
+            continue;
+        }
+        if let Some(consumed) = parse_simple_auth_flag(args, i, &mut auth)? {
+            i += consumed;
+            continue;
+        }
+        match args[i].as_str() {
+            "--proto" => {
+                proto_path = Some(value_at(args, i, "--proto")?);
+                i += 2;
+            }
+            "--method" => {
+                method = Some(value_at(args, i, "--method")?);
+                i += 2;
+            }
+            "--data" => {
+                data.push(value_at(args, i, "--data")?);
+                i += 2;
+            }
+            "--metadata" => {
+                let raw = value_at(args, i, "--metadata")?;
+                let (key, value) = raw.split_once('=').ok_or("format metadata: kunci=nilai")?;
+                metadata.push(Header::new(key.trim(), value.trim()));
+                i += 2;
+            }
+            "--reflection" => {
+                use_reflection = true;
+                i += 1;
+            }
+            "--list" => {
+                list_only = true;
+                i += 1;
+            }
+            "--timeout" => {
+                timeout_secs = value_at(args, i, "--timeout")?
+                    .parse()
+                    .map_err(|_| "--timeout harus angka detik")?;
+                i += 2;
+            }
+            flag if flag.starts_with("--") => {
+                return Err(format!("opsi grpc tidak dikenal: {flag}"));
+            }
+            positional => {
+                if url.is_some() {
+                    return Err(format!("argumen grpc berlebih: {positional}"));
+                }
+                url = Some(positional.to_string());
+                i += 1;
+            }
+        }
+    }
+    let timeout = std::time::Duration::from_secs(timeout_secs);
+    let schema = if use_reflection {
+        let url = url.as_deref().ok_or("URL gRPC wajib untuk --reflection")?;
+        let symbol = method.as_ref().map(|method| {
+            method
+                .rsplit_once('/')
+                .map_or_else(|| method.clone(), |(service, _)| service.to_string())
+        });
+        nyawit_core::grpc::grpc_reflection_schema(url, symbol.as_deref(), &metadata, &auth, timeout)
+            .await?
+    } else {
+        let proto_path = proto_path.ok_or("--proto file.proto atau --reflection wajib diisi")?;
+        // Ringkasan parser domain (tanpa kompilasi) untuk --list cepat.
+        if list_only && url.is_none() {
+            let text = std::fs::read_to_string(&proto_path).map_err(|e| e.to_string())?;
+            let parsed = domain::parse_proto(&text)?;
+            for line in parsed.summary_lines() {
+                println!("{line}");
+            }
+            return Ok(true);
+        }
+        nyawit_core::grpc::GrpcSchema::from_proto_file(std::path::Path::new(&proto_path))?
+    };
+    if list_only || method.is_none() {
+        for line in schema.summary_lines() {
+            println!("{line}");
+        }
+        return Ok(true);
+    }
+    let url = url.ok_or("URL gRPC wajib diisi")?;
+    let method = method.expect("method ada");
+    let mut inputs: Vec<serde_json::Value> = Vec::new();
+    for raw in &data {
+        inputs.push(
+            serde_json::from_str(raw)
+                .map_err(|error| format!("--data bukan JSON valid: {error}"))?,
+        );
+    }
+    if inputs.is_empty() {
+        inputs.push(serde_json::json!({}));
+    }
+    match nyawit_core::grpc::grpc_call(&url, &schema, &method, &inputs, &metadata, &auth, timeout)
+        .await
+    {
+        Ok(result) => {
+            for header in &result.metadata {
+                println!("metadata {}: {}", header.name, header.value);
+            }
+            for message in &result.messages {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(message).unwrap_or_else(|_| message.to_string())
+                );
+            }
+            for header in &result.trailers {
+                println!("trailer {}: {}", header.name, header.value);
+            }
+            Ok(true)
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            for header in &error.metadata {
+                eprintln!("metadata {}: {}", header.name, header.value);
+            }
+            Ok(false)
+        }
+    }
 }
 
 async fn execute(request: &ApiRequest, settings: &Settings) -> Result<bool, String> {

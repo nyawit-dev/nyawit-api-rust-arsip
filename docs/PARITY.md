@@ -11,11 +11,11 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 |---|---|---|---|
 | HTTP request semua method | ✅ | ✅ | ✅ |
 | GraphQL query+variables | ✅ | ✅ | ✅ |
-| GraphQL introspection + docs explorer + visual builder | ✅ | ❌ | ❌ |
-| gRPC (proto, metadata, streaming, reflection) | ✅ | ❌ | ❌ |
-| WebSocket connect/send/log | ✅ | ❌ | ❌ |
-| SSE streaming | ✅ | ❌ | ❌ |
-| SOAP via WSDL import | ✅ | ❌ | ❌ |
+| GraphQL introspection + docs explorer + visual builder | ✅ | ✅ introspection, cari tipe/field, docs per tipe, builder field root (query/mutation/subscription) | ✅ |
+| gRPC (proto, metadata, streaming, reflection) | ✅ | 🟡 proto dinamis (protox+prost-reflect, tanpa protoc), metadata, unary + server/client/bidi streaming, reflection v1/v1alpha; batas di catatan batch 2 | 🟡 |
+| WebSocket connect/send/log | ✅ | ✅ ws/wss, headers + auth subset, kirim teks, ping/pong, log GUI/CLI | ✅ |
+| SSE streaming | ✅ | ✅ parser event/id/data/retry, log GUI + CLI `--max-events` | ✅ |
+| SOAP via WSDL import | ✅ | 🟡 body XML + SOAP + header SOAPAction (GUI/CLI); WSDL import batch 4 | 🟡 |
 | Paste cURL jadi request | ✅ | ❌ | ❌ |
 | Per-request settings (encoding, redirect auth, max redirect, timeout, tags) | ✅ | 🟡 global saja | 🟡 |
 | Docs Markdown request/folder/collection | ✅ | ❌ | ❌ |
@@ -32,7 +32,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 | Auth WSSE | ✅ | ✅ UsernameToken PasswordDigest | ✅ |
 | Client certs mTLS per host + custom CA | ✅ | ✅ PEM/P12 modern+legacy per host, CA bundle | ✅ |
 | Proxy manual/PAC/system + bypass | ✅ | 🟡 manual http/socks5 + bypass + system env; PAC belum | 🟡 |
-| Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | 🟡 tanpa XML/SPARQL/binary khusus | 🟡 |
+| Body multipart/form/JSON/XML/text/SPARQL/binary/none | ✅ | 🟡 XML + SOAP ada; SPARQL/binary khusus belum | 🟡 |
 | Prettify JSON/XML, bulk-edit tabel | ✅ | 🟡 JSON saja | 🟡 |
 | Format .bru + YAML/OpenCollection, folder bersarang, drag-drop, clone/copy/paste | ✅ | 🟡 JSON datar | 🟡 |
 | Multi-workspace | ✅ | ❌ | ❌ |
@@ -64,7 +64,7 @@ Status: ✅ ada · 🟡 sebagian · ❌ belum · ⛔ mustahil/terdokumentasi
 ## Rencana batch loop
 
 1. ~~Auth lengkap + cookie jar + proxy/mTLS/CA + inherit~~ ✅ v0.3.0
-2. Protokol: WebSocket, SSE, GraphQL introspection, gRPC
+2. ~~Protokol: WebSocket, SSE, GraphQL introspection, gRPC~~ ✅ v0.4.0 (gRPC sebagian, lihat catatan)
 3. Scripting JS `bru.*` + assertions UI + dynamic vars + scope variabel
 4. Import/export OpenAPI/Insomnia/cURL/WSDL/.bru + codegen + env import/export
 5. Collections folder CRUD/search/tags + runner UI/CLI reporter + response pane lengkap
@@ -90,3 +90,50 @@ dengan alasan, bukan diam-diam dilewati.
   dan menempel code/token. Ini disengaja (GPUI tanpa webview).
 - NTLMv1 (DES) tidak didukung; server modern menerima NTLMv2.
 - Proxy PAC belum; manual/system/bypass sudah.
+
+## Catatan batch 2 (v0.4.0)
+
+- WebSocket: tokio-tungstenite ws/wss (rustls webpki roots),
+  headers handshake bebas + auth subset Bearer/Basic/API key/
+  OAuth2 token (Digest/NTLM/signing per-request ditolak dengan
+  pesan jelas). GUI connect/send teks/ping/close + log; CLI
+  `ws URL --send ... --header ...`. Kirim binary dari GUI/CLI
+  belum (log binary masuk ditampilkan sebagai hex).
+- SSE: parser inkremental domain (event/id/data multi-baris/
+  retry/komentar, chunk memotong baris/UTF-8) + streaming
+  reqwest; GUI log di panel response (Mulai/Berhenti), CLI
+  `sse URL --max-events N`. Reconnect otomatis Last-Event-ID
+  belum; header bisa ditulis manual.
+- GraphQL: introspection standar diambil lewat mesin HTTP
+  (auth/proxy/cookie/CA/mTLS ikut), docs explorer cari tipe/
+  field + dokumentasi per tipe, visual builder memilih field
+  root query/mutation/subscription lalu menggenerate query
+  (subfield diperluas rekursif anti-siklus, argumen wajib
+  ditandai komentar). CLI `graphql URL --introspect/--search/
+  --query`. Builder belum mengedit argumen/variabel per field.
+- gRPC dinamis tanpa codegen/protoc: file .proto dikompilasi
+  protox (import relatif folder file .proto; well-known types
+  ikut), pesan JSON<->protobuf proto3 JSON mapping lewat
+  prost-reflect DynamicMessage, transport tonic HTTP/2
+  (https = TLS webpki roots; gzip diterima). Unary,
+  server-streaming, client-streaming, bidi-streaming, metadata
+  (termasuk `-bin` base64) + auth subset, server reflection
+  v1 dengan fallback v1alpha (list_services +
+  file_containing_symbol). GUI panel gRPC (daftar method klik,
+  data objek/array JSON) + CLI `grpc --proto/--reflection
+  --method --data URL`. Batas jujur: belum proxy/CA kustom/
+  mTLS untuk gRPC dan WebSocket (Settings jaringan hanya mesin
+  HTTP/SSE/GraphQL), belum grpc-web, respons streaming
+  dikumpulkan maks 1000 pesan di GUI/CLI, timeout GUI tetap
+  30 detik, kirim kompresi belum (terima gzip saja).
+- SOAP: body XML dan SOAP (envelope + header SOAPAction
+  ter-quote otomatis) di editor/CLI (`--xml`, `--soap`,
+  `--soap-action`); import WSDL menyusul batch 4.
+- Pemilih jenis request di editor (HTTP/GraphQL/WebSocket/
+  gRPC) tersimpan di collection (`kind` + konfigurasi gRPC);
+  panel bawah tab mengikuti jenisnya.
+- Verifikasi: unit/integration test parser SSE/proto/GraphQL,
+  echo WebSocket lokal, SSE + introspection mock lokal, dan
+  server gRPC tonic lokal (unary + 3 streaming + reflection +
+  metadata auth) di core; smoke CLI lokal untuk ws/sse/
+  graphql/grpc/soap.

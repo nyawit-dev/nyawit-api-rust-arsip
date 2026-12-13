@@ -68,6 +68,65 @@ impl FromStr for Method {
     }
 }
 
+/// Jenis request di editor: HTTP biasa, GraphQL, WebSocket, gRPC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestKind {
+    #[default]
+    Http,
+    GraphQl,
+    WebSocket,
+    Grpc,
+}
+
+impl RequestKind {
+    pub fn all() -> [RequestKind; 4] {
+        [
+            RequestKind::Http,
+            RequestKind::GraphQl,
+            RequestKind::WebSocket,
+            RequestKind::Grpc,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RequestKind::Http => "HTTP",
+            RequestKind::GraphQl => "GraphQL",
+            RequestKind::WebSocket => "WebSocket",
+            RequestKind::Grpc => "gRPC",
+        }
+    }
+
+    #[must_use]
+    pub fn next(self) -> RequestKind {
+        let all = RequestKind::all();
+        let index = all.iter().position(|kind| *kind == self).unwrap_or(0);
+        all[(index + 1) % all.len()]
+    }
+}
+
+impl fmt::Display for RequestKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.label())
+    }
+}
+
+/// Konfigurasi khusus request gRPC. Metadata memakai headers
+/// request; data JSON memakai body JSON request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct GrpcConfig {
+    /// Path file .proto lokal (kosong bila memakai reflection).
+    #[serde(default)]
+    pub proto_path: String,
+    /// Method `pkg.Service/Method`.
+    #[serde(default)]
+    pub method: String,
+    /// Ambil skema dari server reflection, bukan file .proto.
+    #[serde(default)]
+    pub use_reflection: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
     pub name: String,
@@ -446,6 +505,13 @@ pub enum RequestBody {
         query: String,
         variables: String,
     },
+    /// Body XML mentah (content-type `text/xml`).
+    Xml(String),
+    /// Envelope SOAP + header `SOAPAction` (WSDL import batch 4).
+    Soap {
+        action: String,
+        envelope: String,
+    },
 }
 
 impl RequestBody {
@@ -457,6 +523,8 @@ impl RequestBody {
             RequestBody::FormUrlEncoded(_) => "Form URL-encoded",
             RequestBody::Multipart(_) => "Multipart",
             RequestBody::GraphQl { .. } => "GraphQL",
+            RequestBody::Xml(_) => "XML",
+            RequestBody::Soap { .. } => "SOAP",
         }
     }
 
@@ -468,7 +536,9 @@ impl RequestBody {
     pub fn editor_text(&self) -> String {
         match self {
             RequestBody::None => String::new(),
-            RequestBody::Json(text) | RequestBody::Raw { text, .. } => text.clone(),
+            RequestBody::Json(text) | RequestBody::Raw { text, .. } | RequestBody::Xml(text) => {
+                text.clone()
+            }
             RequestBody::FormUrlEncoded(rows) => rows
                 .iter()
                 .map(|r| format!("{}={}", r.key, r.value))
@@ -487,6 +557,13 @@ impl RequestBody {
                     query.clone()
                 } else {
                     format!("{query}\n---variables---\n{variables}")
+                }
+            }
+            RequestBody::Soap { action, envelope } => {
+                if action.trim().is_empty() {
+                    envelope.clone()
+                } else {
+                    format!("SOAPAction: {action}\n---envelope---\n{envelope}")
                 }
             }
         }
@@ -528,6 +605,11 @@ impl RequestBody {
                 query: substitute(query, env),
                 variables: substitute(variables, env),
             },
+            RequestBody::Xml(text) => RequestBody::Xml(substitute(text, env)),
+            RequestBody::Soap { action, envelope } => RequestBody::Soap {
+                action: substitute(action, env),
+                envelope: substitute(envelope, env),
+            },
         }
     }
 }
@@ -567,6 +649,19 @@ impl Serialize for RequestBody {
                 map.serialize_entry("type", "graphql")?;
                 map.serialize_entry("query", query)?;
                 map.serialize_entry("variables", variables)?;
+                map.end()
+            }
+            RequestBody::Xml(text) => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("type", "xml")?;
+                map.serialize_entry("text", text)?;
+                map.end()
+            }
+            RequestBody::Soap { action, envelope } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("type", "soap")?;
+                map.serialize_entry("action", action)?;
+                map.serialize_entry("envelope", envelope)?;
                 map.end()
             }
         }
@@ -625,8 +720,34 @@ fn parse_body_object(map: &serde_json::Map<String, serde_json::Value>) -> Reques
             query: text("query"),
             variables: text("variables"),
         },
+        Some("xml") => RequestBody::Xml(text("text")),
+        Some("soap") => RequestBody::Soap {
+            action: text("action"),
+            envelope: text("envelope"),
+        },
         _ => RequestBody::None,
     }
+}
+
+/// Header `SOAPAction` dengan nilai ter-quote sesuai SOAP 1.1
+/// (action kosong menghasilkan `""`).
+pub fn soap_action_header(action: &str) -> Header {
+    let trimmed = action.trim();
+    let value = if trimmed.starts_with('"') {
+        trimmed.to_string()
+    } else {
+        format!("\"{trimmed}\"")
+    };
+    Header::new("SOAPAction", value)
+}
+
+/// Envelope SOAP 1.1 dasar dari isi body XML.
+pub fn soap_envelope(body_xml: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">\n\
+         \x20 <soap:Body>\n{body_xml}\n  </soap:Body>\n</soap:Envelope>"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -644,6 +765,10 @@ pub struct ApiRequest {
     pub body: RequestBody,
     #[serde(default)]
     pub assertions: Vec<crate::assertions::Assertion>,
+    #[serde(default)]
+    pub kind: RequestKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc: Option<GrpcConfig>,
 }
 
 impl ApiRequest {
@@ -657,6 +782,8 @@ impl ApiRequest {
             auth: Auth::None,
             body: RequestBody::None,
             assertions: Vec::new(),
+            kind: RequestKind::Http,
+            grpc: None,
         }
     }
 
@@ -685,6 +812,12 @@ impl ApiRequest {
             auth: self.auth.substituted(env),
             body: self.body.substituted(env),
             assertions: self.assertions.clone(),
+            kind: self.kind,
+            grpc: self.grpc.as_ref().map(|grpc| GrpcConfig {
+                proto_path: substitute(&grpc.proto_path, env),
+                method: grpc.method.clone(),
+                use_reflection: grpc.use_reflection,
+            }),
         }
     }
 }
@@ -926,6 +1059,31 @@ mod tests {
                 .expect("tanpa body");
         assert_eq!(kosong.body, RequestBody::None);
         assert_eq!(kosong.auth, Auth::None);
+    }
+
+    #[test]
+    fn body_xml_soap_dan_kind_roundtrip() {
+        let mut req = ApiRequest::new("soap", Method::Post, "https://a.b/soap");
+        req.kind = RequestKind::Grpc;
+        req.grpc = Some(GrpcConfig {
+            proto_path: "echo.proto".to_string(),
+            method: "pkg.Echo/Echo".to_string(),
+            use_reflection: false,
+        });
+        req.body = RequestBody::Soap {
+            action: "urn:Echo".to_string(),
+            envelope: soap_envelope("<Echo/>"),
+        };
+        assert_eq!(soap_action_header("urn:Echo").value, "\"urn:Echo\"");
+        assert_eq!(soap_action_header("\"urn:Echo\"").value, "\"urn:Echo\"");
+        assert!(req.body.editor_text().contains("SOAPAction: urn:Echo"));
+        let text = serde_json::to_string(&req).expect("serialisasi");
+        let back: ApiRequest = serde_json::from_str(&text).expect("deserialisasi");
+        assert_eq!(back, req);
+
+        let xml = RequestBody::Xml("<a/>".to_string());
+        assert_eq!(xml.label(), "XML");
+        assert_eq!(RequestKind::Http.next(), RequestKind::GraphQl);
     }
 
     #[test]

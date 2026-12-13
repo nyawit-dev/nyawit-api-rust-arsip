@@ -1,35 +1,65 @@
 //! app: shell desktop GPUI Nyawit API — composition root saja.
 //!
 //! Merakit fitur (collections, environments, history, editor,
-//! response), mengelola tab request, settings, dan menjalankan
-//! mesin `nyawit-core`. Layout: Sidebar -> Tabs -> Editor ->
-//! Response + status bar.
+//! response, websocket, grpc), mengelola tab request per jenis
+//! (HTTP/GraphQL/WebSocket/gRPC), settings, dan menjalankan
+//! mesin `nyawit-core` (termasuk sesi WebSocket, stream SSE,
+//! introspection GraphQL, panggilan gRPC). Layout: Sidebar ->
+//! Tabs -> Editor -> panel sesuai jenis + status bar.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use ::ui::components;
 use ::ui::Theme;
-use domain::models::{ApiRequest, Auth, ClientCert, Collection, Environment, Settings};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use domain::models::{
+    ApiRequest, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind, Settings,
+};
 use domain::ports::HttpTransport;
 use domain::usecases;
+use domain::websocket::{WsConfig, WsLogEntry, WsState};
 use feature_collections::{CollectionsEvent, CollectionsView};
 use feature_cookies::{CookiesEvent, CookiesView};
 use feature_editor::{EditorEvent, EditorView};
 use feature_environments::{EnvironmentsEvent, EnvironmentsView};
+use feature_grpc::{GrpcCallConfig, GrpcEvent, GrpcView};
 use feature_history::{HistoryEvent, HistoryView};
-use feature_response::ResponseView;
+use feature_response::{ResponseEvent, ResponseView};
+use feature_websocket::{WebSocketEvent, WebSocketView};
 use gpui::{
     div, prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
     MouseButton, SharedString, Subscription, Window, WindowBounds, WindowOptions,
 };
-use nyawit_core::{HttpEngine, Storage};
+use nyawit_core::{HttpEngine, Storage, WsSessionHandle};
 
 mod ui;
 
 struct Tab {
     editor: Entity<EditorView>,
     response: Entity<ResponseView>,
-    _subscription: Subscription,
+    websocket: Entity<WebSocketView>,
+    grpc: Entity<GrpcView>,
+    kind: RequestKind,
+    ws_handle: Option<WsSessionHandle>,
+    sse_stop: Option<Arc<AtomicBool>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Pesan jembatan thread latar -> GPUI untuk sesi WebSocket.
+enum WsBridge {
+    Connected(WsSessionHandle),
+    Log(WsLogEntry),
+    Error(String),
+    Ended,
+}
+
+/// Pesan jembatan thread latar -> GPUI untuk stream SSE.
+enum SseBridge {
+    Line(String),
+    Done(Result<usize, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -207,11 +237,14 @@ impl Shell {
         shell
     }
 
+    #[allow(clippy::too_many_lines)]
     fn add_tab(&mut self, cx: &mut Context<Self>) {
         let theme = self.theme;
         let editor = cx.new(|cx| EditorView::new(theme, cx));
         let response = cx.new(|_| ResponseView::new(theme));
-        let subscription = cx.subscribe(&editor, |this, _, event, cx| match event {
+        let websocket = cx.new(|cx| WebSocketView::new(theme, cx));
+        let grpc = cx.new(|cx| GrpcView::new(theme, cx));
+        let sub_editor = cx.subscribe(&editor, |this, editor, event, cx| match event {
             EditorEvent::Send(request) => this.send_request(request, cx),
             EditorEvent::Save(request) => this.save_request(request, cx),
             EditorEvent::NewTab => {
@@ -221,19 +254,168 @@ impl Shell {
             }
             EditorEvent::CloseTab => this.close_tab(this.active_tab, cx),
             EditorEvent::Changed => cx.notify(),
+            EditorEvent::KindChanged(kind) => {
+                if let Some(index) = this.tab_index_of_editor(&editor) {
+                    this.set_tab_kind(index, *kind, cx);
+                }
+            }
+            EditorEvent::Introspect(request) => {
+                this.graphql_introspect(editor.clone(), request, cx);
+            }
+        });
+        let sub_response = cx.subscribe(&response, |this, response, event, cx| match event {
+            ResponseEvent::StartSse => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.response.entity_id() == response.entity_id())
+                {
+                    this.start_sse(index, cx);
+                }
+            }
+            ResponseEvent::StopSse => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.response.entity_id() == response.entity_id())
+                {
+                    this.stop_sse(index, cx);
+                }
+            }
+        });
+        let sub_websocket = cx.subscribe(&websocket, |this, websocket, event, cx| match event {
+            WebSocketEvent::Connect(config) => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                {
+                    let prepared = this.prepare_ws_config(config);
+                    this.connect_websocket(index, prepared, cx);
+                }
+            }
+            WebSocketEvent::Send(message) => {
+                if let Some(tab) = this
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                {
+                    if let Some(handle) = &tab.ws_handle {
+                        if let Err(error) = handle.send_text(message.clone()) {
+                            this.status_left = error.into();
+                        }
+                    } else {
+                        this.status_left = "WebSocket belum terhubung".into();
+                    }
+                }
+                cx.notify();
+            }
+            WebSocketEvent::Ping => {
+                if let Some(tab) = this
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                {
+                    if let Some(handle) = &tab.ws_handle {
+                        let _ = handle.ping();
+                    }
+                }
+            }
+            WebSocketEvent::Close => {
+                if let Some(tab) = this
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                {
+                    if let Some(handle) = tab.ws_handle.take() {
+                        handle.close();
+                    }
+                }
+                cx.notify();
+            }
+        });
+        let sub_grpc = cx.subscribe(&grpc, |this, grpc, event, cx| match event {
+            GrpcEvent::Call(config) => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
+                {
+                    this.grpc_call(index, config, false, cx);
+                }
+            }
+            GrpcEvent::ListMethods(config) => {
+                if let Some(index) = this
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
+                {
+                    this.grpc_call(index, config, true, cx);
+                }
+            }
         });
         self.tabs.push(Tab {
             editor,
             response,
-            _subscription: subscription,
+            websocket,
+            grpc,
+            kind: RequestKind::Http,
+            ws_handle: None,
+            sse_stop: None,
+            _subscriptions: vec![sub_editor, sub_response, sub_websocket, sub_grpc],
         });
+    }
+
+    fn tab_index_of_editor(&self, editor: &Entity<EditorView>) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| tab.editor.entity_id() == editor.entity_id())
+    }
+
+    /// Ganti jenis request tab: panel bawah mengikuti, panel
+    /// WebSocket/gRPC dimuat dari request editor.
+    fn set_tab_kind(&mut self, index: usize, kind: RequestKind, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.kind = kind;
+        let request = tab.editor.read(cx).build_request();
+        let websocket = tab.websocket.clone();
+        let grpc = tab.grpc.clone();
+        websocket.update(cx, |view, cx| view.load_request(&request, cx));
+        grpc.update(cx, |view, cx| view.load_request(&request, cx));
+        self.status_left = format!("jenis request: {}", kind.label()).into();
+        cx.notify();
+    }
+
+    /// Substitusi environment + auth inherit untuk konfigurasi WS.
+    fn prepare_ws_config(&self, config: &WsConfig) -> WsConfig {
+        let mut probe = ApiRequest::new("ws", domain::models::Method::Get, config.url.clone());
+        probe.headers.clone_from(&config.headers);
+        probe.auth = config.auth.clone();
+        let prepared = usecases::prepare_collection_request(
+            &probe,
+            &self.active_environment(),
+            Some(&self.collection_auth),
+        );
+        WsConfig {
+            url: prepared.url,
+            headers: prepared.headers,
+            auth: prepared.auth,
+        }
     }
 
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.tabs.len() <= 1 || index >= self.tabs.len() {
             return;
         }
-        self.tabs.remove(index);
+        let tab = self.tabs.remove(index);
+        if let Some(handle) = &tab.ws_handle {
+            handle.close();
+        }
+        if let Some(stop) = &tab.sse_stop {
+            stop.store(true, Ordering::Relaxed);
+        }
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
         }
@@ -241,9 +423,14 @@ impl Shell {
     }
 
     fn load_into_active_tab(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get(self.active_tab) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.kind = request.kind;
             let editor = tab.editor.clone();
+            let websocket = tab.websocket.clone();
+            let grpc = tab.grpc.clone();
             editor.update(cx, |editor, cx| editor.load_request(request, cx));
+            websocket.update(cx, |view, cx| view.load_request(request, cx));
+            grpc.update(cx, |view, cx| view.load_request(request, cx));
         }
         cx.notify();
     }
@@ -262,6 +449,38 @@ impl Shell {
     }
 
     fn send_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
+        match request.kind {
+            RequestKind::WebSocket => {
+                let index = self.active_tab;
+                if let Some(tab) = self.tabs.get(index) {
+                    let websocket = tab.websocket.clone();
+                    websocket.update(cx, |view, cx| view.load_request(request, cx));
+                }
+                let config = self.prepare_ws_config(&WsConfig::from_request(request));
+                self.connect_websocket(index, config, cx);
+                return;
+            }
+            RequestKind::Grpc => {
+                let index = self.active_tab;
+                if let Some(tab) = self.tabs.get(index) {
+                    let grpc = tab.grpc.clone();
+                    grpc.update(cx, |view, cx| view.load_request(request, cx));
+                    let mut config = grpc.read(cx).config();
+                    let prepared = usecases::prepare_collection_request(
+                        request,
+                        &self.active_environment(),
+                        Some(&self.collection_auth),
+                    );
+                    config.auth = prepared.auth;
+                    if prepared.url.contains("://") {
+                        config.url = prepared.url;
+                    }
+                    self.grpc_call(index, &config, false, cx);
+                }
+                return;
+            }
+            RequestKind::Http | RequestKind::GraphQl => {}
+        }
         let prepared = usecases::prepare_collection_request(
             request,
             &self.active_environment(),
@@ -317,6 +536,26 @@ impl Shell {
     }
 
     fn save_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
+        // Gabungkan konfigurasi panel WebSocket/gRPC ke request.
+        let mut merged = request.clone();
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            match tab.kind {
+                RequestKind::WebSocket => {
+                    let config = tab.websocket.read(cx).config();
+                    merged.url = config.url;
+                    merged.headers = config.headers;
+                }
+                RequestKind::Grpc => {
+                    let config = tab.grpc.read(cx).config();
+                    merged.url = config.url;
+                    merged.headers = config.metadata;
+                    merged.grpc = Some(tab.grpc.read(cx).grpc_config());
+                    merged.body = RequestBody::Json(config.data_text);
+                }
+                RequestKind::Http | RequestKind::GraphQl => {}
+            }
+        }
+        let request = &merged;
         let Some(storage) = &self.storage else {
             self.status_left = "storage tidak tersedia".into();
             cx.notify();
@@ -489,6 +728,435 @@ impl Shell {
         if let Some(storage) = &self.storage {
             let _ = storage.save_settings(&self.settings);
         }
+    }
+
+    /// Hubungkan sesi WebSocket tab: thread latar menjalankan
+    /// runtime tokio + sesi core, log dijembatani ke GPUI.
+    #[allow(clippy::too_many_lines)]
+    fn connect_websocket(&mut self, index: usize, config: WsConfig, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if let Some(handle) = tab.ws_handle.take() {
+            handle.close();
+        }
+        let websocket = tab.websocket.clone();
+        websocket.update(cx, |view, cx| view.set_state(WsState::Connecting, cx));
+        self.status_left = format!("menghubungkan WebSocket {}...", config.url).into();
+        cx.notify();
+
+        let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<WsBridge>();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
+            runtime.block_on(async move {
+                match nyawit_core::connect_ws(&config).await {
+                    Ok((handle, mut log_rx)) => {
+                        if bridge_tx.send(WsBridge::Connected(handle)).is_err() {
+                            return;
+                        }
+                        while let Some(entry) = log_rx.recv().await {
+                            if bridge_tx.send(WsBridge::Log(entry)).is_err() {
+                                return;
+                            }
+                        }
+                        let _ = bridge_tx.send(WsBridge::Ended);
+                    }
+                    Err(error) => {
+                        let _ = bridge_tx.send(WsBridge::Error(error));
+                    }
+                }
+            });
+        });
+
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| loop {
+            let mut ended = false;
+            loop {
+                match bridge_rx.try_recv() {
+                    Ok(WsBridge::Connected(handle)) => {
+                        let websocket = websocket.clone();
+                        entity.update(cx, |this, cx| {
+                            if let Some(tab) = this
+                                .tabs
+                                .iter_mut()
+                                .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                            {
+                                tab.ws_handle = Some(handle);
+                            }
+                            websocket.update(cx, |view, cx| {
+                                view.set_state(WsState::Connected, cx);
+                            });
+                            this.status_left = "WebSocket terhubung".into();
+                            cx.notify();
+                        });
+                    }
+                    Ok(WsBridge::Log(entry)) => {
+                        let websocket = websocket.clone();
+                        entity.update(cx, |_, cx| {
+                            websocket.update(cx, |view, cx| view.push_log(entry, cx));
+                        });
+                    }
+                    Ok(WsBridge::Error(error)) => {
+                        let websocket = websocket.clone();
+                        entity.update(cx, |this, cx| {
+                            websocket.update(cx, |view, cx| {
+                                view.push_log(WsLogEntry::system(error.clone()), cx);
+                                view.set_state(
+                                    WsState::Error {
+                                        message: error.clone(),
+                                    },
+                                    cx,
+                                );
+                            });
+                            this.status_left = format!("WebSocket gagal: {error}").into();
+                            cx.notify();
+                        });
+                        ended = true;
+                    }
+                    Ok(WsBridge::Ended) => {
+                        let websocket = websocket.clone();
+                        entity.update(cx, |this, cx| {
+                            if let Some(tab) = this
+                                .tabs
+                                .iter_mut()
+                                .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
+                            {
+                                tab.ws_handle = None;
+                            }
+                            websocket.update(cx, |view, cx| {
+                                view.set_state(WsState::Closed, cx);
+                            });
+                            cx.notify();
+                        });
+                        ended = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+            if ended {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        })
+        .detach();
+    }
+
+    /// Mulai stream SSE memakai request editor tab aktif.
+    fn start_sse(&mut self, index: usize, cx: &mut Context<Self>) {
+        let environment = self.active_environment();
+        let collection_auth = self.collection_auth.clone();
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if tab.sse_stop.is_some() {
+            return;
+        }
+        let request = tab.editor.read(cx).build_request();
+        let prepared =
+            usecases::prepare_collection_request(&request, &environment, Some(&collection_auth));
+        let settings = self.settings.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        tab.sse_stop = Some(stop.clone());
+        let response = tab.response.clone();
+        response.update(cx, |view, cx| {
+            view.clear_stream(cx);
+            view.set_streaming(true, cx);
+            view.append_stream_line(format!("stream SSE {}", prepared.url), cx);
+        });
+        self.status_left = "stream SSE berjalan".into();
+        cx.notify();
+
+        let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<SseBridge>();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
+            let result = runtime.block_on(nyawit_core::stream_sse_cancellable(
+                &prepared,
+                &settings,
+                None,
+                Some(stop),
+                |event| {
+                    let _ = bridge_tx.send(SseBridge::Line(event.render()));
+                },
+            ));
+            let _ = bridge_tx.send(SseBridge::Done(result));
+        });
+
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| loop {
+            let mut ended = false;
+            loop {
+                match bridge_rx.try_recv() {
+                    Ok(SseBridge::Line(line)) => {
+                        let response = response.clone();
+                        entity.update(cx, |_, cx| {
+                            response.update(cx, |view, cx| {
+                                view.append_stream_line(line, cx);
+                            });
+                        });
+                    }
+                    Ok(SseBridge::Done(result)) => {
+                        let response = response.clone();
+                        entity.update(cx, |this, cx| {
+                            if let Some(tab) = this
+                                .tabs
+                                .iter_mut()
+                                .find(|tab| tab.response.entity_id() == response.entity_id())
+                            {
+                                tab.sse_stop = None;
+                            }
+                            response.update(cx, |view, cx| {
+                                view.set_streaming(false, cx);
+                                match &result {
+                                    Ok(count) => view.append_stream_line(
+                                        format!("stream selesai ({count} event)"),
+                                        cx,
+                                    ),
+                                    Err(error) => {
+                                        view.append_stream_line(format!("error: {error}"), cx);
+                                    }
+                                }
+                            });
+                            this.status_left = "stream SSE selesai".into();
+                            cx.notify();
+                        });
+                        ended = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+            if ended {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        })
+        .detach();
+    }
+
+    fn stop_sse(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.get_mut(index) {
+            if let Some(stop) = tab.sse_stop.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            let response = tab.response.clone();
+            response.update(cx, |view, cx| view.set_streaming(false, cx));
+        }
+        self.status_left = "stream SSE dihentikan".into();
+        cx.notify();
+    }
+
+    /// Ambil introspection GraphQL untuk editor tab.
+    fn graphql_introspect(
+        &mut self,
+        editor: Entity<EditorView>,
+        request: &ApiRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let prepared = usecases::prepare_collection_request(
+            request,
+            &self.active_environment(),
+            Some(&self.collection_auth),
+        );
+        let settings = self.settings.clone();
+        self.status_left = "mengambil introspection GraphQL...".into();
+        cx.notify();
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
+                    runtime.block_on(nyawit_core::graphql_introspect(&prepared, &settings))
+                })
+                .await;
+            entity.update(cx, |this, cx| {
+                match result {
+                    Ok(schema) => {
+                        this.status_left = "skema GraphQL dimuat".into();
+                        editor.update(cx, |editor, cx| {
+                            editor.set_graphql_schema(schema, cx);
+                        });
+                    }
+                    Err(error) => {
+                        this.status_left = format!("introspection gagal: {error}").into();
+                        editor.update(cx, |editor, cx| {
+                            editor.set_graphql_status(format!("gagal: {error}"), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Panggil gRPC atau daftar method dari panel tab.
+    #[allow(clippy::too_many_lines)]
+    fn grpc_call(
+        &mut self,
+        index: usize,
+        config: &GrpcCallConfig,
+        list_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let grpc_view = tab.grpc.clone();
+        let mut config = config.clone();
+        // Environment + inherit auth untuk metadata/auth panel.
+        let mut probe = ApiRequest::new("grpc", domain::models::Method::Post, config.url.clone());
+        probe.headers.clone_from(&config.metadata);
+        probe.auth = config.auth.clone();
+        let prepared = usecases::prepare_collection_request(
+            &probe,
+            &self.active_environment(),
+            Some(&self.collection_auth),
+        );
+        config.url = prepared.url;
+        config.metadata = prepared.headers;
+        config.auth = prepared.auth;
+        grpc_view.update(cx, |view, cx| {
+            view.set_status(
+                if list_only {
+                    "memuat skema gRPC...".to_string()
+                } else {
+                    "memanggil gRPC...".to_string()
+                },
+                cx,
+            );
+        });
+        self.status_left = "gRPC berjalan...".into();
+        cx.notify();
+
+        let entity = cx.entity().clone();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let runtime = tokio::runtime::Runtime::new().expect("runtime tokio");
+                    runtime.block_on(async move {
+                        let timeout = Duration::from_secs(30);
+                        let schema = if config.use_reflection {
+                            let symbol = if config.method.is_empty() {
+                                None
+                            } else {
+                                config
+                                    .method
+                                    .rsplit_once('/')
+                                    .map(|(service, _)| service.to_string())
+                            };
+                            nyawit_core::grpc::grpc_reflection_schema(
+                                &config.url,
+                                symbol.as_deref(),
+                                &config.metadata,
+                                &config.auth,
+                                timeout,
+                            )
+                            .await?
+                        } else {
+                            if config.proto_path.is_empty() {
+                                return Err("isi file .proto atau aktifkan reflection".to_string());
+                            }
+                            nyawit_core::grpc::GrpcSchema::from_proto_file(std::path::Path::new(
+                                &config.proto_path,
+                            ))?
+                        };
+                        let methods = schema
+                            .methods()
+                            .iter()
+                            .map(nyawit_core::grpc::GrpcMethodInfo::spec)
+                            .collect::<Vec<_>>();
+                        if list_only {
+                            return Ok((methods, schema.summary_lines().join("\n")));
+                        }
+                        if config.method.is_empty() {
+                            return Err(
+                                "method kosong — tekan Daftar method lalu klik method".to_string()
+                            );
+                        }
+                        let inputs: Vec<serde_json::Value> = if config.data_text.trim().is_empty() {
+                            vec![serde_json::json!({})]
+                        } else {
+                            let parsed: serde_json::Value = serde_json::from_str(&config.data_text)
+                                .map_err(|error| format!("data bukan JSON valid: {error}"))?;
+                            match parsed {
+                                serde_json::Value::Array(items) => items,
+                                other => vec![other],
+                            }
+                        };
+                        match nyawit_core::grpc::grpc_call(
+                            &config.url,
+                            &schema,
+                            &config.method,
+                            &inputs,
+                            &config.metadata,
+                            &config.auth,
+                            timeout,
+                        )
+                        .await
+                        {
+                            Ok(result) => {
+                                use std::fmt::Write as _;
+                                let mut text = String::new();
+                                for header in &result.metadata {
+                                    let _ = writeln!(
+                                        text,
+                                        "metadata {}: {}",
+                                        header.name, header.value
+                                    );
+                                }
+                                for message in &result.messages {
+                                    text.push_str(
+                                        &serde_json::to_string_pretty(message)
+                                            .unwrap_or_else(|_| message.to_string()),
+                                    );
+                                    text.push('\n');
+                                }
+                                for header in &result.trailers {
+                                    let _ =
+                                        writeln!(text, "trailer {}: {}", header.name, header.value);
+                                }
+                                Ok((methods, text))
+                            }
+                            Err(error) => Err(error.to_string()),
+                        }
+                    })
+                })
+                .await;
+            entity.update(cx, |this, cx| {
+                match result {
+                    Ok((methods, text)) => {
+                        this.status_left = "gRPC selesai".into();
+                        grpc_view.update(cx, |view, cx| {
+                            view.set_methods(methods, cx);
+                            view.set_result(text, cx);
+                            view.set_status("selesai".to_string(), cx);
+                        });
+                    }
+                    Err(error) => {
+                        this.status_left = format!("gRPC gagal: {error}").into();
+                        grpc_view.update(cx, |view, cx| {
+                            view.set_result(error.clone(), cx);
+                            view.set_status("gagal".to_string(), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn render_sidebar(&self) -> gpui::Div {
@@ -747,9 +1415,12 @@ impl Render for Shell {
             main_column = main_column.child(self.render_settings(cx));
         }
         if let Some(tab) = self.tabs.get(self.active_tab) {
-            main_column = main_column
-                .child(tab.editor.clone())
-                .child(tab.response.clone());
+            main_column = main_column.child(tab.editor.clone());
+            main_column = match tab.kind {
+                RequestKind::WebSocket => main_column.child(tab.websocket.clone()),
+                RequestKind::Grpc => main_column.child(tab.grpc.clone()),
+                RequestKind::Http | RequestKind::GraphQl => main_column.child(tab.response.clone()),
+            };
         }
 
         div()

@@ -33,12 +33,14 @@ nyawit-api-rust/
 
 | Modul | Isi | Konsep Rust yang dipelajari |
 |---|---|---|
-| `domain/` | Model Request/Response/Collection/Environment, substitusi `{{variabel}}`, assertion, use case, port (trait HTTP & repository). Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai kontrak, serde, unit test |
-| `core/` (paket `nyawit-core`) | Implementasi port domain: mesin HTTP reqwest + tokio, penyimpanan JSON lokal, logging tracing | async/await, `Result` + `?`, implementasi trait crate lain |
+| `domain/` | Model Request/Response/Collection/Environment, substitusi `{{variabel}}`, assertion, use case, port (trait HTTP & repository), model WebSocket/SSE, skema GraphQL, parser .proto. Tanpa reqwest/tokio/GPUI | struct/enum, ownership & borrowing, trait sebagai kontrak, serde, unit test |
+| `core/` (paket `nyawit-core`) | Implementasi port domain: mesin HTTP reqwest + tokio, WebSocket tokio-tungstenite, SSE streaming, GraphQL introspection, gRPC dinamis tonic+protox+prost-reflect, penyimpanan JSON lokal, logging tracing | async/await, `Result` + `?`, implementasi trait crate lain |
 | `pkg/ui/` | Token tema obsidian/cyan dari DESIGN.md (warna, tipografi, spacing, radius) + primitif generik: tombol, text field, panel | memisahkan desain bersama dari fitur |
 | `pkg/feature/collections/` | Sidebar pohon collection, badge method, item tree — UI-nya sendiri di `src/ui.rs` | entity GPUI, `EventEmitter` |
-| `pkg/feature/editor/` | Editor method/URL/headers/body, dropdown method, tab — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
-| `pkg/feature/response/` | Viewer response mono — UI-nya sendiri di `src/ui.rs` | render dari state |
+| `pkg/feature/editor/` | Editor jenis request (HTTP/GraphQL/WebSocket/gRPC), method/URL/headers/auth/body, GraphQL docs explorer + visual builder — UI-nya sendiri di `src/ui.rs` | state + `cx.notify()`, keyboard, focus |
+| `pkg/feature/response/` | Viewer response mono + log streaming SSE — UI-nya sendiri di `src/ui.rs` |
+| `pkg/feature/websocket/` | Panel WebSocket connect/kirim/ping/log — UI-nya sendiri di `src/ui.rs` |
+| `pkg/feature/grpc/` | Panel gRPC proto/reflection, daftar method, data JSON, metadata, hasil — UI-nya sendiri di `src/ui.rs` | render dari state |
 | `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI | parsing argumen, `ExitCode`, `#[tokio::main]` |
 | `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`) | composition root, background executor |
 
@@ -67,12 +69,25 @@ Data tersimpan lokal di `~/.nyawit-api/` (`collections/`, `environments/`,
 ## Fitur
 
 - Method GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, header bebas
+- **Jenis request** HTTP/GraphQL/WebSocket/gRPC per tab; panel
+  bawah mengikuti jenisnya (response, log WebSocket, panel gRPC)
 - Tab editor lengkap: **Params** (tersinkron ke URL), Headers,
   **Auth** lengkap (Inherit dari collection, Bearer, Basic, API Key
   header/query, Digest, OAuth 1.0, OAuth 2.0 semua grant + refresh
   + token store, AWS SigV4, WSSE, Akamai EdgeGrid, NTLMv2), **Body**
   (JSON + indikator validasi, raw, form URL-encoded,
-  multipart termasuk upload file, GraphQL)
+  multipart termasuk upload file, GraphQL, XML, SOAP dengan
+  header SOAPAction otomatis), **GraphQL Docs** (introspection,
+  cari tipe/field, dokumentasi per tipe, visual builder field
+  root yang menggenerate query)
+- **WebSocket** ws/wss: headers handshake + auth subset,
+  connect/kirim teks/ping/close, log pesan berwarna
+- **SSE**: stream text/event-stream ke log panel response
+  (Mulai/Berhenti), parser event/id/data/retry
+- **gRPC dinamis tanpa protoc**: file .proto dikompilasi protox,
+  pesan JSON<->protobuf prost-reflect, transport tonic;
+  unary + server/client/bidi-streaming, metadata, server
+  reflection v1/v1alpha, daftar method bisa diklik
 - **Tab request banyak** sekaligus, indikator perubahan (●),
   shortcut Ctrl+Enter kirim, Ctrl+S simpan ke collection,
   Ctrl+T tab baru, Ctrl+W tutup tab
@@ -112,6 +127,14 @@ cargo run -p cli -- oauth2 authorize-url --grant authorization_code --auth-url h
 cargo run -p cli -- send GET https://a.b/ --proxy http://proxy:8080 --proxy-bypass localhost,*.internal --ca ca.pem --client-cert a.b=klien.p12 --client-cert-pass SECRET
 cargo run -p cli -- cookies list
 cargo run -p cli -- cookies clear example.com
+cargo run -p cli -- ws ws://localhost:9000/echo --send halo --header 'X-App: nyawit'
+cargo run -p cli -- sse https://a.b/events --max-events 5
+cargo run -p cli -- graphql https://a.b/graphql --introspect
+cargo run -p cli -- graphql https://a.b/graphql --search user
+cargo run -p cli -- grpc --proto examples/echo.proto --list
+cargo run -p cli -- grpc --proto examples/echo.proto --method nyawit.echo.v1.EchoService/Echo --data '{"message":"halo","count":1}' http://localhost:50051
+cargo run -p cli -- grpc --reflection --list http://localhost:50051
+cargo run -p cli -- send POST https://a.b/soap --soap '<soap:Envelope>...</soap:Envelope>' --soap-action urn:Echo
 ```
 
 Exit code 0 kalau semua assertion lulus, 1 kalau ada yang gagal —
@@ -123,10 +146,17 @@ siap dipakai di CI.
 cargo run -p app
 ```
 
-Di jendela: klik tombol method untuk mengganti method, tab editor
-Params/Headers/Auth/Body (params satu per baris `kunci=nilai`,
+Di jendela: klik tombol **Jenis** untuk mengganti
+HTTP/GraphQL/WebSocket/gRPC (panel bawah mengikuti), tombol method
+untuk mengganti method, tab editor Params/Headers/Auth/Body/
+GraphQL Docs (params satu per baris `kunci=nilai`,
 headers `Nama: nilai`, `#` untuk menonaktifkan baris). Jenis auth
-dan body diganti dengan klik tombolnya. Shortcut: Ctrl+Enter kirim,
+dan body diganti dengan klik tombolnya. Tab GraphQL Docs:
+Introspection memuat skema, klik field root untuk memilih lalu
+"Buat query dari pilihan". Jenis WebSocket menampilkan panel
+connect/kirim/log; jenis gRPC menampilkan panel proto/reflection,
+daftar method, data JSON, dan metadata. Tombol "SSE: Mulai stream"
+di panel response men-stream endpoint request aktif ke log. Shortcut: Ctrl+Enter kirim,
 Ctrl+S simpan ke collection "Tersimpan", Ctrl+T tab baru, Ctrl+W
 tutup tab. Sidebar berisi Environments (klik untuk aktif, klik lagi
 untuk edit variabel), Collections (termasuk import Postman lewat
@@ -228,6 +258,14 @@ cargo run -p cli -- oauth2 authorize-url --grant authorization_code --auth-url h
 cargo run -p cli -- send GET https://a.b/ --proxy http://proxy:8080 --proxy-bypass localhost,*.internal --ca ca.pem --client-cert a.b=klien.p12 --client-cert-pass SECRET
 cargo run -p cli -- cookies list
 cargo run -p cli -- cookies clear example.com
+cargo run -p cli -- ws ws://localhost:9000/echo --send halo --header 'X-App: nyawit'
+cargo run -p cli -- sse https://a.b/events --max-events 5
+cargo run -p cli -- graphql https://a.b/graphql --introspect
+cargo run -p cli -- graphql https://a.b/graphql --search user
+cargo run -p cli -- grpc --proto examples/echo.proto --list
+cargo run -p cli -- grpc --proto examples/echo.proto --method nyawit.echo.v1.EchoService/Echo --data '{"message":"halo","count":1}' http://localhost:50051
+cargo run -p cli -- grpc --reflection --list http://localhost:50051
+cargo run -p cli -- send POST https://a.b/soap --soap '<soap:Envelope>...</soap:Envelope>' --soap-action urn:Echo
 ```
 
 Build release untuk dipakai harian: `cargo build -p app -p cli --release`,

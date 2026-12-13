@@ -16,7 +16,8 @@ use domain::auth::{
 };
 use domain::encoding::{encode_form, graphql_body, join_query};
 use domain::models::{
-    ApiRequest, ApiResponse, Auth, FormValue, Header, Method, RequestBody, Settings,
+    soap_action_header, ApiRequest, ApiResponse, Auth, FormValue, Header, Method, RequestBody,
+    Settings,
 };
 use domain::ports::{HttpTransport, TransportError};
 
@@ -107,6 +108,17 @@ async fn send_inner(
                 continue;
             }
             builder = builder.header(&header.name, &header.value);
+        }
+        // SOAP: header SOAPAction dari body bila belum ditulis manual.
+        if let RequestBody::Soap { action, .. } = &effective.body {
+            let manual = effective
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("soapaction"));
+            if !manual {
+                let header = soap_action_header(action);
+                builder = builder.header(&header.name, &header.value);
+            }
         }
         if let Some(header) = &challenge_header {
             builder = builder.header(&header.name, &header.value);
@@ -407,6 +419,14 @@ fn prepare_body(body: &RequestBody) -> Result<PreparedBody, EngineError> {
         RequestBody::GraphQl { query, variables } => PreparedBody {
             bytes: Some(graphql_body(query, variables).into_bytes()),
             content_type: Some("application/json".to_string()),
+        },
+        RequestBody::Xml(text) => PreparedBody {
+            bytes: Some(text.as_bytes().to_vec()),
+            content_type: Some("text/xml; charset=utf-8".to_string()),
+        },
+        RequestBody::Soap { envelope, .. } => PreparedBody {
+            bytes: Some(envelope.as_bytes().to_vec()),
+            content_type: Some("text/xml; charset=utf-8".to_string()),
         },
         RequestBody::Multipart(fields) => {
             let boundary = format!(
