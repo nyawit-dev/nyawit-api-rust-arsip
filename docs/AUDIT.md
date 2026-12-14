@@ -110,3 +110,11 @@ primitif overlay pkg/ui di shell, state disabled+tab_index.
 
 Kriteria: tak ada file produksi >±600 baris tanpa alasan tertulis;
 fungsi render ≤120; perilaku dipertahankan; test hijau tiap tahap.
+
+## Status akhir refactor v1.2.0
+Tahap 1-6 + Voyager + quick wins selesai (tanda ✅ di rencana
+di atas). Sisa yang disadari belum: CLI 2.316 baris belum
+dipecah, kontrak style pkg/ui masih token-driven, dua jalur
+orkestrasi domain/core, error String, feature selain
+editor/collections masih satu lib.rs, 32 pub nol-rujukan
+belum diaudit satu-satu (yang terbukti mati sudah dihapus).

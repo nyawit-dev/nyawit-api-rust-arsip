@@ -2,6 +2,43 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.2.0] - 2026-12-14
+
+Refactor bertahap dari audit menyeluruh + Peta UI (docs/AUDIT.md,
+docs/UI-MAP.md): perilaku dipertahankan, struktur dirapikan,
+komponen/layar ala Voyager.
+
+### Changed
+- Registry route sebagai data (`MODE_TABLE` mode->surface/panel):
+  gate beta mati = halaman eksplisit "fitur nonaktif", tab bar
+  sembunyi di halaman non-workbench (header halaman pengganti),
+  Ctrl+Shift+1..9 navigasi, Alt+Kiri kembali.
+- File raksasa dipecah: app main.rs 6.712 -> ~120 baris (modul
+  per screen/panel/overlay/service/state, maks ~590), editor
+  2.023 -> 310, collections 1.984 -> 135; state Shell per layar.
+- Layar/komponen ala Voyager: trait Screen (Model/Intent/
+  lifecycle) + struct per halaman & seksi Settings, Navigator/
+  TabNavigator/OverlayHost, komponen struct builder di pkg/ui
+  (Button/Chip/Field/NavRailItem/SectionTitle/EmptyState,
+  disabled + tab_index).
+- Drawer mengikuti rail saja; panel Semua ber-tab
+  (Koleksi/Env/Cookie/Riwayat); drawer ciut = panel overlay
+  sementara; top bar ramping Env+Palette+overflow (Save all/
+  reopen/style/terminal/notifikasi/settings di overflow);
+  konten mengisi jendela (split flex_1).
+- Overlay satu stack: urutan z = urutan buka, Esc tutup teratas.
+- Buka request = tab baru + fokus, idempoten per identitas
+  stabil (workspace+collection+request, dipersist di sesi).
+- Settings nested navigator (daftar seksi -> isi -> kembali);
+  restore surface/panel/seksi settings terakhir; deep link
+  `nyawit://` dari argumen CLI dan command palette.
+
+### Fixed
+- Base64/percent-decode/slug/dotenv satu implementasi;
+  cache pretty/highlight body response; propagasi tema satu
+  fungsi; error simpan tampil di status bar (tidak ditelan);
+  dead code wrapper lama dihapus.
+
 ## [1.1.0] - 2026-12-14
 
 Perombakan UI dari hasil tes pengguna: responsif, dropdown overlay,

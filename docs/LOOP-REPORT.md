@@ -507,3 +507,14 @@ Button/Chip/Field/menu_item; error simpan (settings/session/
 collection/env/cookie/mock/registry) tampil di status bar
 lewat report_save, tidak lagi let _ =.
 Berikutnya: rilis v1.2.0 + bundle.
+
+## Refactor selesai — v1.2.0
+Semua tahap 1-6 + putaran Voyager + quick wins ter-commit
+per tahap, verifikasi tiap tahap (fmt, clippy workspace
+pedantic -D warnings, test workspace tanpa app: 165 test
+lulus [85 domain + 30 migration + 36 core + 14 cli],
+cargo check -p app). Visual belum terverifikasi headless —
+perlu tes Tuan dari tangkapan layar: panel Semua ber-tab,
+overlay ciut, menu overflow, Settings nested, halaman beta
+nonaktif, buka request idempoten, restore + deep link.
+Berikutnya: push + rilis v1.2.0 atas persetujuan Tuan.
