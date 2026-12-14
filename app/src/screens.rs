@@ -48,6 +48,86 @@ impl Shell {
             page_screen(new).on_enter(self, cx);
         }
         self.status_left = format!("{} · kembali", mode.info().label).into();
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Terapkan deep link nyawit:// (arg CLI / palette).
+    pub(crate) fn apply_deep_link(&mut self, link: domain::DeepLink, cx: &mut Context<Self>) {
+        match link {
+            domain::DeepLink::Settings { section } => {
+                if let Some(section) = PrefSection::from_id(&section) {
+                    self.settings_ui.go_section(section);
+                }
+                self.overlays.open(Overlay::Settings);
+            }
+            domain::DeepLink::Page { workspace, route } => {
+                if workspace != self.workspace.registry.active
+                    && self
+                        .workspace
+                        .registry
+                        .workspaces
+                        .iter()
+                        .any(|candidate| candidate.name == workspace)
+                {
+                    self.switch_workspace(&workspace, cx);
+                }
+                if let Some(mode) = SidebarSection::from_id(&route) {
+                    self.navigate(mode, cx);
+                } else {
+                    self.status_left = format!("deep link: route {route} tidak dikenal").into();
+                }
+            }
+            domain::DeepLink::Request {
+                workspace,
+                collection,
+                request,
+            } => {
+                if workspace != self.workspace.registry.active
+                    && self
+                        .workspace
+                        .registry
+                        .workspaces
+                        .iter()
+                        .any(|candidate| candidate.name == workspace)
+                {
+                    self.switch_workspace(&workspace, cx);
+                }
+                let collections = self
+                    .container
+                    .manage_collections
+                    .as_ref()
+                    .and_then(|uc| uc.execute_list().ok())
+                    .unwrap_or_default();
+                let found = collections
+                    .iter()
+                    .find(|candidate| candidate.name == collection)
+                    .and_then(|candidate| {
+                        candidate
+                            .requests
+                            .iter()
+                            .find(|candidate| candidate.name == request)
+                            .map(|found| (candidate.clone(), found.clone()))
+                    });
+                match found {
+                    Some((found_collection, found_request)) => {
+                        self.workspace.collection_auth = found_collection.auth.clone();
+                        self.workspace.collection_context = Some(found_collection);
+                        let origin = DocumentOrigin {
+                            workspace: self.workspace.registry.active.clone(),
+                            collection,
+                            request: found_request.name.clone(),
+                        };
+                        self.open_request(&found_request, Some(origin), cx);
+                    }
+                    None => {
+                        self.status_left =
+                            format!("deep link: {collection}/{request} tidak ditemukan").into();
+                    }
+                }
+            }
+        }
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -91,7 +171,7 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.settings_ui.pref_section = PrefSection::Beta;
+                            this.settings_ui.go_section(PrefSection::Beta);
                             this.overlays.open(Overlay::Settings);
                             cx.notify();
                         }),

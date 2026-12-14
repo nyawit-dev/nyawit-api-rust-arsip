@@ -220,7 +220,6 @@ impl SidebarSection {
         self.info().panel
     }
 
-    #[allow(dead_code)] // dipakai restore/deep link tahap 6
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         MODE_TABLE
             .iter()
@@ -264,5 +263,33 @@ impl BetaGate {
             BetaGate::AiAssistant => "Preferences > Beta > Asisten AI",
             BetaGate::MockServer => "Preferences > Beta > Mock server",
         }
+    }
+}
+
+impl PanelRoute {
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            PanelRoute::All => "all",
+            PanelRoute::Collections => "collections",
+            PanelRoute::Runner => "runner",
+            PanelRoute::Environments => "environments",
+            PanelRoute::Cookies => "cookies",
+            PanelRoute::History => "history",
+            PanelRoute::Context => "context",
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        [
+            PanelRoute::All,
+            PanelRoute::Collections,
+            PanelRoute::Runner,
+            PanelRoute::Environments,
+            PanelRoute::Cookies,
+            PanelRoute::History,
+            PanelRoute::Context,
+        ]
+        .into_iter()
+        .find(|panel| panel.id() == id)
     }
 }

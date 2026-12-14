@@ -128,6 +128,12 @@ impl PrefSection {
         }
     }
 
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        PrefSection::all()
+            .into_iter()
+            .find(|section| section.id() == id)
+    }
+
     pub(crate) fn from_label(label: &str) -> PrefSection {
         PrefSection::all()
             .into_iter()
@@ -282,7 +288,9 @@ pub(crate) struct WorkspaceState {
 
 /// Buffer teks Preferences (nested navigator tahap 6).
 pub(crate) struct SettingsUiState {
-    pub(crate) pref_section: PrefSection,
+    /// Nested navigator Settings: root = daftar seksi,
+    /// push = seksi, pop = kembali ke daftar.
+    pub(crate) navigator: Navigator<PrefSection>,
     pub(crate) keybindings_text: String,
     pub(crate) global_vars_text: String,
     pub(crate) prompt_vars_text: String,
@@ -313,6 +321,21 @@ pub(crate) enum Overlay {
 
 /// State overlay: satu `OverlayHost` (stack), bukan flag
 /// boolean independen. Data palette/notifikasi/terminal di sini.
+impl SettingsUiState {
+    pub(crate) fn section(&self) -> PrefSection {
+        *self.navigator.current()
+    }
+
+    /// Buka seksi (push bila belum di seksi itu).
+    pub(crate) fn go_section(&mut self, section: PrefSection) {
+        if self.navigator.depth() == 1 {
+            self.navigator.push(section);
+        } else {
+            self.navigator.replace(section);
+        }
+    }
+}
+
 pub(crate) struct OverlayUiState {
     pub(crate) host: OverlayHost<Overlay>,
     pub(crate) palette_query: String,

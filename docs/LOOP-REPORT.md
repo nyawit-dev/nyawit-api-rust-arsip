@@ -472,3 +472,19 @@ belum dirty dipakai ulang); dipakai collections, palette, dan
 riwayat (origin "(riwayat)" nama+URL). Error simpan sesi kini
 tampil di status bar, tidak ditelan.
 Berikutnya: tahap 6 settings nested + restore + deep link.
+
+## Refactor tahap 6: settings nested + restore + deep link
+Diubah: Settings nested navigator (Navigator<PrefSection>):
+kedalaman 1 daftar seksi (menu_item pkg/ui), klik push ke isi
+seksi, tombol "← Semua pengaturan" pop kembali; go_section
+untuk lompat langsung (beta/AI/palette). settings_render
+857 -> 94 + settings_arms 484 + settings_arms2 373 (arm per
+seksi). Restore: session.yaml surface_mode/panel_all_tab/
+settings_section dipersist tiap navigasi/persist_session dan
+dipulihkan saat start (surface, sub-tab panel Semua, seksi
+settings terakhir). Deep link nyawit:// diparse di domain
+(parse_deep_link + test: page/request/settings, percent-decode)
+dan diterapkan dari argumen CLI (nyawit-api nyawit://settings/
+proxy) maupun command palette (ketik link + Enter); request
+deep link membuka tab idempoten tahap 5.
+Berikutnya: quick wins + v1.2.0.

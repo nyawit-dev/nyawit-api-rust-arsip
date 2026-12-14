@@ -55,7 +55,7 @@ impl Shell {
         if !provider.is_configured() {
             self.ai.status = "isi endpoint + model AI di Preferences > AI dulu".to_string();
             self.overlays.open(Overlay::Settings);
-            self.settings_ui.pref_section = PrefSection::Ai;
+            self.settings_ui.go_section(PrefSection::Ai);
             cx.notify();
             return;
         }

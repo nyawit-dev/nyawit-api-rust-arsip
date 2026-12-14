@@ -296,7 +296,7 @@ impl Shell {
                 collection_context: None,
             },
             settings_ui: SettingsUiState {
-                pref_section: PrefSection::General,
+                navigator: Navigator::new(PrefSection::General),
                 keybindings_text: keybindings_to_text(&effective_keybindings(
                     &settings.keybindings,
                 )),
@@ -386,6 +386,18 @@ impl Shell {
             }
             shell.workbench.tabs.active = restored_active.min(shell.workbench.tabs.items.len() - 1);
         }
+        // Restore surface/panel/seksi settings terakhir.
+        if let Some(mode) = SidebarSection::from_id(&shell.session.surface_mode.clone()) {
+            shell.nav.go(mode);
+        }
+        if let Some(panel) = PanelRoute::from_id(&shell.session.panel_all_tab.clone()) {
+            if panel != PanelRoute::All && panel != PanelRoute::Context {
+                shell.nav.all_tab = panel;
+            }
+        }
+        if let Some(section) = PrefSection::from_id(&shell.session.settings_section.clone()) {
+            shell.settings_ui.navigator.replace(section);
+        }
         shell.sync_workspace_texts();
         shell.apply_dotenv(cx);
         Shell::start_watcher_loop(cx);
@@ -396,6 +408,9 @@ impl Shell {
             shell.check_updates(cx);
         }
         shell.refresh_monitor();
+        if let Some(link) = crate::take_deep_link_arg() {
+            shell.apply_deep_link(link, cx);
+        }
         shell
     }
 }

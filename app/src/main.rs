@@ -73,6 +73,8 @@ mod runner_svc;
 mod screens;
 mod screens2;
 mod services;
+mod settings_arms;
+mod settings_arms2;
 mod settings_render;
 mod settings_svc;
 mod shell;
@@ -90,8 +92,17 @@ pub(crate) use screen::{
 #[allow(clippy::wildcard_imports)]
 pub(crate) use state::*;
 
+static DEEP_LINK_ARG: std::sync::OnceLock<Option<domain::DeepLink>> = std::sync::OnceLock::new();
+
+pub(crate) fn take_deep_link_arg() -> Option<domain::DeepLink> {
+    DEEP_LINK_ARG.get().cloned().flatten()
+}
+
 fn main() {
     nyawit_core::logging::init();
+    // Deep link dari argumen CLI: nyawit-api nyawit://settings/proxy
+    let deep_link = std::env::args().find_map(|arg| domain::parse_deep_link(&arg));
+    let _ = DEEP_LINK_ARG.set(deep_link);
     gpui_platform::application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
         cx.open_window(

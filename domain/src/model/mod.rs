@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod ai;
 pub mod cookies;
+pub mod deeplink;
 pub mod dotenv;
 pub mod git;
 pub mod graphql;

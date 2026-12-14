@@ -23,6 +23,15 @@ pub struct SessionState {
     /// atau kosong untuk tab baru/riwayat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tab_origins: Vec<String>,
+    /// Mode rail terakhir (id registry) untuk restore surface/panel.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub surface_mode: String,
+    /// Sub-tab panel Semua terakhir (id `PanelRoute`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub panel_all_tab: String,
+    /// Seksi Settings terakhir (id `PrefSection`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub settings_section: String,
     /// Tab tertutup terakhir (maks 10), untuk reopen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed_tabs: Vec<ApiRequest>,

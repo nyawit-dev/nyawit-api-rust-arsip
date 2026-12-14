@@ -381,6 +381,9 @@ impl Shell {
                     .map_or_else(String::new, DocumentOrigin::encode)
             })
             .collect();
+        self.session.surface_mode = self.nav.current().info().id.to_string();
+        self.session.panel_all_tab = self.nav.all_tab.id().to_string();
+        self.session.settings_section = self.settings_ui.section().id().to_string();
         if let Some(storage) = &self.container.storage {
             if let Err(error) = storage.save_session(&self.session) {
                 self.status_left = format!("gagal simpan sesi: {error}").into();

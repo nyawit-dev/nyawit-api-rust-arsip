@@ -91,7 +91,7 @@ impl Shell {
         match item.action {
             PaletteAction::App(action) => self.execute_action(action, window, cx),
             PaletteAction::OpenSettingsSection(label) => {
-                self.settings_ui.pref_section = PrefSection::from_label(&label);
+                self.settings_ui.go_section(PrefSection::from_label(&label));
                 self.overlays.open(Overlay::Settings);
                 cx.notify();
             }
@@ -437,6 +437,13 @@ impl Shell {
                     cx.notify();
                 }
                 "enter" => {
+                    if let Some(link) = domain::parse_deep_link(&self.overlays.palette_query) {
+                        self.overlays.close(Overlay::Palette);
+                        self.overlays.palette_query.clear();
+                        self.apply_deep_link(link, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let items =
                         search_palette(&self.palette_items(cx), &self.overlays.palette_query, 12);
                     if let Some(item) = items

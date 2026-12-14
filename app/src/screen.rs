@@ -87,7 +87,6 @@ impl<T: PartialEq> Navigator<T> {
         }
     }
 
-    #[allow(dead_code)] // nested navigator settings tahap 6
     pub(crate) fn replace(&mut self, item: T) {
         if let Some(top) = self.stack.last_mut() {
             *top = item;
@@ -98,7 +97,6 @@ impl<T: PartialEq> Navigator<T> {
         self.stack.len() > 1
     }
 
-    #[allow(dead_code)]
     pub(crate) fn depth(&self) -> usize {
         self.stack.len()
     }

@@ -38,8 +38,8 @@ pub mod usecase;
 // Alias kompatibilitas jalur lama -> lokasi baru.
 pub use contract as ports;
 pub use model::{
-    actions, ai, cookies, dotenv, git, graphql, grpc, mock, models, pac, scripting, session, spec,
-    sse, websocket, workspace,
+    actions, ai, cookies, deeplink, dotenv, git, graphql, grpc, mock, models, pac, scripting,
+    session, spec, sse, websocket, workspace,
 };
 pub use service::{assertions, auth, encoding, highlight, ntlm, response_tools, runner, tree};
 pub use usecase as usecases;
@@ -64,6 +64,7 @@ pub use contract::{
     ScriptEngine, SettingsRepository, SseTransport, TransportError, WebSocketTransport,
 };
 pub use cookies::{Cookie, CookieJar};
+pub use deeplink::{parse_deep_link, DeepLink};
 pub use dotenv::{valid_key as dotenv_valid_key, DotEnvDocument, DotEnvLine};
 pub use git::{
     parse_git_branches, parse_git_log, parse_git_status, GitBranch, GitCommit, GitFileStatus,
