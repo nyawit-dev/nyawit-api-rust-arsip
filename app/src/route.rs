@@ -195,7 +195,7 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
     ModeInfo {
         mode: SidebarSection::Devtools,
         id: "devtools",
-        label: "Dev",
+        label: "Devtools",
         icon: Icon::Terminal,
         surface: Surface::Page(Route::Devtools),
         panel: PanelRoute::Context,

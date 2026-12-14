@@ -615,8 +615,10 @@ impl Render for ResponseView {
         let mut column = div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_2()
             .flex_1()
+            .h_full()
+            .min_h_0()
             .w_full()
             .min_w_0()
             .track_focus(&self.focus)
@@ -732,6 +734,8 @@ impl Render for ResponseView {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
                     .min_w_0();
                 if self.tests.is_empty() && self.script_logs.is_empty() {
@@ -794,6 +798,8 @@ impl Render for ResponseView {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
                     .min_w_0();
                 if self.examples.is_empty() {
@@ -835,6 +841,8 @@ impl Render for ResponseView {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
                     .min_w_0();
                 if self.timeline.is_empty() {
@@ -858,11 +866,18 @@ impl Render for ResponseView {
                 }
                 column.child(panel)
             }
-            ResponseTab::Body => column.child(components::scroll_area(
-                "response-body-scroll",
-                420.,
-                self.body_panel(&theme),
-            )),
+            ResponseTab::Body => column.child(
+                div()
+                    .id("response-body-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .child(self.body_panel(&theme)),
+            ),
         };
         if self.streaming || !self.stream_log.is_empty() {
             column = column.child(self.stream_panel(&theme));

@@ -17,6 +17,7 @@ impl CollectionsView {
             tag_filter: None,
             clipboard: None,
             import_path: String::new(),
+            import_open: false,
             rename_text: String::new(),
             renaming: false,
             settings: None,
@@ -43,6 +44,7 @@ impl CollectionsView {
     }
     /// Fokus field import (Ctrl+O dari shell).
     pub fn focus_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import_open = true;
         self.active = ActiveField::Import;
         window.focus(&self.focus, cx);
         cx.notify();

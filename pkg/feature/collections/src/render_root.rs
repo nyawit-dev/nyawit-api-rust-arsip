@@ -58,6 +58,7 @@ impl Render for CollectionsView {
                         self.active == ActiveField::Search,
                     );
                     spec.leading = Some(Icon::Search);
+                    spec.compact = true;
                     spec
                 })
                 .on_mouse_down(
@@ -146,7 +147,7 @@ impl Render for CollectionsView {
                 );
         }
         if self.collections.is_empty() {
-            sidebar = sidebar.child(components::empty_state(
+            sidebar = sidebar.child(components::empty_state_compact(
                 &theme,
                 Icon::Folder,
                 "Belum ada collection",
@@ -244,65 +245,101 @@ impl Render for CollectionsView {
         if let Some(settings) = self.render_settings(cx) {
             sidebar = sidebar.child(settings);
         }
-        sidebar = sidebar
-            .child(
-                components::filled_text_field(&theme, "import-path", &{
-                    let mut spec = TextField::new(
-                        "Import collection",
-                        &self.import_path,
-                        self.active == ActiveField::Import,
-                    );
-                    spec.leading = Some(Icon::Import);
-                    spec.supporting = Some(
-                        "Path file/folder Bruno/Postman/OpenAPI/Insomnia/WSDL/YAML lalu Enter",
-                    );
-                    spec
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
+        // Import terlipat: satu tombol ringkas; field path +
+        // aksi hanya tampil saat dibuka (Ctrl+O membuka juga).
+        sidebar = sidebar.child(
+            components::button(
+                &theme,
+                "import-toggle",
+                ButtonVariant::Text,
+                Some(Icon::Import),
+                if self.import_open {
+                    "Import collection \u{25b2}"
+                } else {
+                    "Import collection \u{25bc}"
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.import_open = !this.import_open;
+                    if this.import_open {
                         this.active = ActiveField::Import;
                         window.focus(&this.focus, cx);
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                components::button(
-                    &theme,
-                    "import-pick-file",
-                    ButtonVariant::Outlined,
-                    Some(Icon::FolderOpen),
-                    "Pilih file import (native)...",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.emit(CollectionsEvent::PickImportFile)),
-                ),
-            )
-            .child(
-                components::button(
-                    &theme,
-                    "import-button",
-                    ButtonVariant::Filled,
-                    Some(Icon::Import),
-                    "Import",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        if this.import_path.trim().is_empty() {
+                    }
+                    cx.notify();
+                }),
+            ),
+        );
+        if self.import_open {
+            sidebar = sidebar
+                .child(
+                    components::filled_text_field(&theme, "import-path", &{
+                        let mut spec = TextField::new(
+                            "Path Bruno/Postman/OpenAPI/YAML, Enter",
+                            &self.import_path,
+                            self.active == ActiveField::Import,
+                        );
+                        spec.leading = Some(Icon::Import);
+                        spec.compact = true;
+                        spec
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
                             this.active = ActiveField::Import;
                             window.focus(&this.focus, cx);
-                        } else {
-                            cx.emit(CollectionsEvent::ImportCollection(
-                                this.import_path.trim().to_string(),
-                            ));
-                        }
-                        cx.notify();
-                    }),
-                ),
-            );
-        components::scroll_area("collections-scroll", 640., sidebar)
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            components::button(
+                                &theme,
+                                "import-pick-file",
+                                ButtonVariant::Outlined,
+                                Some(Icon::FolderOpen),
+                                "Pilih file",
+                            )
+                            .px_3()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(CollectionsEvent::PickImportFile);
+                                }),
+                            ),
+                        )
+                        .child(
+                            components::button(
+                                &theme,
+                                "import-button",
+                                ButtonVariant::Filled,
+                                Some(Icon::Import),
+                                "Import",
+                            )
+                            .px_3()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    if this.import_path.trim().is_empty() {
+                                        this.active = ActiveField::Import;
+                                        window.focus(&this.focus, cx);
+                                    } else {
+                                        cx.emit(CollectionsEvent::ImportCollection(
+                                            this.import_path.trim().to_string(),
+                                        ));
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                );
+        }
+        // Drawer yang scroll; tidak ada scroll bersarang ber-cap.
+        sidebar.w_full().min_w_0()
     }
 }

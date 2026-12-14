@@ -1231,7 +1231,8 @@ fn render_text_field(
         .flex()
         .items_center()
         .gap_2()
-        .min_h(px(56.))
+        .min_h(px(if spec.compact { 40. } else { 56. }))
+        .h(px(if spec.compact { 40. } else { 56. }))
         .px_4()
         .py_2()
         .text_color(theme.on_surface)
@@ -1303,7 +1304,10 @@ fn render_text_field(
     if let Some(leading) = spec.leading {
         field = field.child(icon(leading, icon_size::LARGE, theme.on_surface_variant));
     }
-    let value = if spec.value.is_empty() {
+    let placeholder = spec.compact && spec.value.is_empty();
+    let value = if placeholder {
+        spec.label.to_string()
+    } else if spec.value.is_empty() {
         " ".to_string()
     } else {
         spec.value.to_string()
@@ -1313,6 +1317,11 @@ fn render_text_field(
             .flex_1()
             .min_w(px(0.))
             .truncate()
+            .text_color(if placeholder {
+                theme.on_surface_variant
+            } else {
+                theme.on_surface
+            })
             .child(SharedString::from(value)),
     );
     if spec.error {
@@ -1323,6 +1332,10 @@ fn render_text_field(
     } else {
         spec.label.to_string()
     };
+    if spec.compact {
+        // Satu baris 40px: tanpa label di atas, tanpa supporting.
+        return div().id(id).flex().flex_col().child(field);
+    }
     let mut column = div()
         .id(id)
         .flex()
@@ -1532,8 +1545,8 @@ fn render_nav_item(
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(56.))
-                .h(px(32.))
+                .w(px(52.))
+                .h(px(28.))
                 .rounded(px(tokens.radius_nav))
                 .bg(bg);
             indicator = match tokens.nav {
@@ -1562,8 +1575,9 @@ fn render_nav_item(
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_1()
-                .py_1()
+                .gap_0()
+                .py_0()
+                .w_full()
                 .rounded(px(tokens.radius_nav))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))

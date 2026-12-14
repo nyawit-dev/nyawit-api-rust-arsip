@@ -21,10 +21,21 @@ impl Shell {
         let cap = (self.nav.viewport.0 * 0.38).clamp(220., 420.);
         f32::from(self.settings.sidebar_width).clamp(220., cap)
     }
-    /// Tinggi panel response efektif dibatasi 60% viewport.
+    /// Tinggi panel response: default proporsional 45% tinggi
+    /// jendela (split editor/response ~55/45, mengisi jendela
+    /// berapa pun tingginya); setelah pengguna menyeret
+    /// splitter, nilai tersimpan dipakai, dibatasi 25..65%
+    /// viewport agar editor tidak tenggelam/terjepit.
     pub(crate) fn response_height(&self) -> f32 {
-        let cap = (self.nav.viewport.1 * 0.6).clamp(160., 720.);
-        f32::from(self.settings.response_height).clamp(140., cap)
+        let viewport_h = self.nav.viewport.1.max(400.);
+        let stored = f32::from(self.settings.response_height);
+        // 320 = default lama yang belum pernah diseret.
+        let wanted = if (stored - 320.).abs() < f32::EPSILON {
+            viewport_h * 0.45
+        } else {
+            stored
+        };
+        wanted.clamp(viewport_h * 0.25, viewport_h * 0.65)
     }
     /// Bungkus panel overlay: `deferred` + `anchored` (absolute,
     /// snap ke tepi jendela) di atas scrim selebar viewport.
@@ -92,32 +103,25 @@ impl Shell {
         )
         .with_priority(priority)
     }
-    /// Rail saja: pilihan rail menentukan panel drawer +
-    /// surface (registry), drawer tidak menumpuk panel lain.
-    pub(crate) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// Header rail terpaku: logo + toggle ciut/panel.
+    fn render_rail_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let section = self.nav.current();
         let collapsed = self.sidebar_collapsed();
-        let mut rail = div()
-            .id("nav-rail")
-            .w(px(if self.compact() { 64. } else { 76. }))
+        div()
             .flex_none()
-            .h_full()
-            .min_h_0()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
-            .gap_2()
-            .py_3()
-            .bg(theme.surface_container_low)
+            .gap_1()
+            .pt_3()
+            .pb_2()
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(44.))
+                    .size(px(40.))
                     .rounded(px(theme.tokens().radius_card))
                     .bg(theme.primary_container)
                     .child(icon(
@@ -149,15 +153,32 @@ impl Shell {
                         cx.notify();
                     }),
                 ),
-            );
-        rail = bordered_right(
-            rail,
-            theme.tokens().border_width.max(1.),
-            theme.outline_variant,
-        );
+            )
+    }
+    /// Rail saja: pilihan rail menentukan panel drawer +
+    /// surface (registry), drawer tidak menumpuk panel lain.
+    /// Header (logo + toggle) dan Settings terpaku; daftar
+    /// mode di tengah scroll sendiri bila jendela pendek,
+    /// jadi Settings tidak pernah terdorong/terpotong.
+    pub(crate) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let section = self.nav.current();
+        let header = self.render_rail_header(cx);
+        let mut items = div()
+            .id("nav-rail-items")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .py_1()
+            .px_1();
         for info in MODE_TABLE {
             let candidate = info.mode;
-            rail = rail.child(
+            items = items.child(
                 ::ui::NavRailItem::new(format!("rail-{}", info.id), info.icon, info.label)
                     .active(section == candidate)
                     .render(&theme)
@@ -173,17 +194,43 @@ impl Shell {
                     ),
             );
         }
-        rail.child(components::divider(&theme)).child(
-            ::ui::NavRailItem::new("rail-settings", Icon::Settings, "Settings")
-                .active(self.overlays.is_open(Overlay::Settings))
-                .render(&theme)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.overlays.toggle(Overlay::Settings);
-                        cx.notify();
-                    }),
-                ),
+        let footer = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .pt_1()
+            .pb_3()
+            .child(components::divider(&theme))
+            .child(
+                ::ui::NavRailItem::new("rail-settings", Icon::Settings, "Settings")
+                    .active(self.overlays.is_open(Overlay::Settings))
+                    .render(&theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.overlays.toggle(Overlay::Settings);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        bordered_right(
+            div()
+                .w(px(if self.compact() { 68. } else { 80. }))
+                .flex_none()
+                .h_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .bg(theme.surface_container_low)
+                .child(header)
+                .child(items)
+                .child(footer),
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
         )
     }
 

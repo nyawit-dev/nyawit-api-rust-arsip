@@ -129,6 +129,7 @@ pub fn panel(theme: &Theme) -> Div {
 }
 
 /// Spesifikasi text field bersama semua style.
+#[allow(clippy::struct_excessive_bools)] // spec presentasional
 pub struct TextField<'a> {
     pub label: &'a str,
     pub value: &'a str,
@@ -137,6 +138,9 @@ pub struct TextField<'a> {
     pub supporting: Option<&'a str>,
     pub leading: Option<Icon>,
     pub error: bool,
+    /// Baris tunggal ~40px tanpa label/supporting; label jadi
+    /// placeholder saat nilai kosong (URL bar, pencarian).
+    pub compact: bool,
 }
 
 impl<'a> TextField<'a> {
@@ -149,6 +153,7 @@ impl<'a> TextField<'a> {
             supporting: None,
             leading: None,
             error: false,
+            compact: false,
         }
     }
 }
@@ -399,6 +404,10 @@ pub fn empty_state(theme: &Theme, icon_kind: Icon, title: &str, detail: &str) ->
         .flex()
         .flex_col()
         .items_center()
+        .justify_center()
+        .flex_1()
+        .min_h_0()
+        .w_full()
         .gap_2()
         .px_4()
         .py_6()
@@ -417,6 +426,40 @@ pub fn empty_state(theme: &Theme, icon_kind: Icon, title: &str, detail: &str) ->
         .child(
             div()
                 .max_w(px(420.))
+                .text_center()
+                .text_size(theme.text(typography::BODY_SMALL))
+                .line_height(theme.line(typography::BODY_SMALL))
+                .text_color(theme.on_surface_variant)
+                .child(SharedString::from(detail.to_string())),
+        )
+}
+
+/// Keadaan kosong ringkas untuk drawer/panel sempit: tidak
+/// meregang, padding kecil.
+pub fn empty_state_compact(theme: &Theme, icon_kind: Icon, title: &str, detail: &str) -> Div {
+    let tokens = theme.tokens();
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .w_full()
+        .px_3()
+        .py_3()
+        .rounded(px(tokens.radius_card))
+        .bg(theme.surface_container_low)
+        .child(icon(icon_kind, icon_size::MEDIUM, theme.on_surface_variant))
+        .child(
+            div()
+                .text_size(theme.text(typography::TITLE_SMALL))
+                .line_height(theme.line(typography::TITLE_SMALL))
+                .font_weight(tokens.label_weight)
+                .font_family(tokens.label_font())
+                .text_color(theme.on_surface)
+                .child(SharedString::from(tokens.transform_label(title))),
+        )
+        .child(
+            div()
                 .text_center()
                 .text_size(theme.text(typography::BODY_SMALL))
                 .line_height(theme.line(typography::BODY_SMALL))

@@ -104,17 +104,20 @@ impl EditorView {
         }
         div()
             .flex_shrink_0()
-            .child(self.menu_trigger(
-                cx,
-                EditorMenu::Method,
-                components::button(
-                    &theme,
-                    "method-button",
-                    ButtonVariant::Tonal,
-                    Some(Icon::ChevronDown),
-                    method.to_string(),
+            .child(
+                self.menu_trigger(
+                    cx,
+                    EditorMenu::Method,
+                    components::button(
+                        &theme,
+                        "method-button",
+                        ButtonVariant::Tonal,
+                        Some(Icon::ChevronDown),
+                        method.to_string(),
+                    )
+                    .px_3(),
                 ),
-            ))
+            )
             .children(self.menu_overlay(cx, EditorMenu::Method, menu))
     }
     /// Trigger + overlay satu menu pilihan generik: label
@@ -147,17 +150,20 @@ impl EditorView {
         }
         div()
             .flex_shrink_0()
-            .child(self.menu_trigger(
-                cx,
-                menu,
-                components::button(
-                    &theme,
-                    trigger_id,
-                    ButtonVariant::Outlined,
-                    Some(Icon::ChevronDown),
-                    trigger_label,
+            .child(
+                self.menu_trigger(
+                    cx,
+                    menu,
+                    components::button(
+                        &theme,
+                        trigger_id,
+                        ButtonVariant::Outlined,
+                        Some(Icon::ChevronDown),
+                        trigger_label,
+                    )
+                    .px_3(),
                 ),
-            ))
+            )
             .children(self.menu_overlay(cx, menu, surface))
     }
     pub(crate) fn render_kind_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -165,7 +171,7 @@ impl EditorView {
             cx,
             EditorMenu::Kind,
             "request-kind",
-            format!("Jenis: {}", self.kind.label()),
+            self.kind.label().to_string(),
             RequestKind::all()
                 .iter()
                 .map(|kind| (kind.label().to_string(), *kind == self.kind))

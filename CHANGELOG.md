@@ -2,6 +2,28 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.2.1] - 2026-12-14
+
+Perbaikan UI dari tangkapan layar v1.2.0.
+
+### Fixed
+- URL bar satu baris ringkas ~40px: jenis + method + field
+  URL + Kirim; label "URL" dan hint shortcut tidak lagi
+  memakan ruang vertikal (hint jadi tooltip Kirim, field
+  compact ber-placeholder). Pill jenis/method diperkecil.
+- Ruang kosong mati di tengah hilang: editor dan response
+  flex-fill tinggi jendela, split default ~55/45
+  proporsional (splitter tetap bisa diseret, 25..65%),
+  konten tab editor dan body response scroll di panelnya,
+  empty state response terpusat di panel.
+- Rail konsisten: label "Devtools" utuh + tooltip semua
+  item, item lebih rapat, daftar mode scroll sendiri,
+  Settings terpaku di bawah dengan divider.
+- Drawer ringkas: import collection terlipat jadi satu
+  tombol (field path + Pilih file/Import saat dibuka,
+  Ctrl+O membuka), empty state collection kecil, field
+  pencarian compact, tanpa scroll bersarang ber-cap.
+
 ## [1.2.0] - 2026-12-14
 
 Refactor bertahap dari audit menyeluruh + Peta UI (docs/AUDIT.md,

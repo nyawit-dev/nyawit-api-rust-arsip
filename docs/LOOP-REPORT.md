@@ -518,3 +518,20 @@ perlu tes Tuan dari tangkapan layar: panel Semua ber-tab,
 overlay ciut, menu overflow, Settings nested, halaman beta
 nonaktif, buka request idempoten, restore + deep link.
 Berikutnya: push + rilis v1.2.0 atas persetujuan Tuan.
+
+## Putaran perbaikan UI — v1.2.1 (tangkapan layar v1.2.0)
+Diubah: URL bar satu baris ~40px (field compact baru di
+pkg/ui TextField.compact: tanpa label/supporting, label jadi
+placeholder; hint shortcut jadi tooltip Kirim; pill
+jenis/method px_3, label jenis tanpa prefiks "Jenis:");
+editor+response flex-fill (split default 55/45 proporsional
+dari tinggi jendela, nilai splitter tersimpan dibatasi
+25..65%; konten tab editor scroll di panel, body response
+flex_1 scroll, empty_state terpusat flex_1); rail rapat
+(indikator 52x28, label Devtools utuh + tooltip NavRailItem,
+daftar mode scroll sendiri, header/footer terpaku, Settings
+di bawah divider); drawer import terlipat (import_open,
+Ctrl+O membuka), empty_state_compact, pencarian compact,
+scroll bersarang collections dihapus. Pola Voyager
+Screen/komponen class dipertahankan.
+Berikutnya: tes visual Tuan dari tangkapan layar v1.2.1.

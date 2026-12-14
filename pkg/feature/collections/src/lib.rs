@@ -115,6 +115,8 @@ pub struct CollectionsView {
     pub(crate) tag_filter: Option<String>,
     pub(crate) clipboard: Option<TreeClipboard>,
     pub(crate) import_path: String,
+    /// Panel import terlipat secara default (drawer ringkas).
+    pub(crate) import_open: bool,
     pub(crate) rename_text: String,
     pub(crate) renaming: bool,
     pub(crate) settings: Option<SettingsState>,

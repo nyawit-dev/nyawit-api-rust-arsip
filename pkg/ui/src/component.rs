@@ -116,12 +116,16 @@ impl Component for NavRailItem {
     type Output = Stateful<Div>;
 
     fn render(&self, theme: &Theme) -> Self::Output {
-        components::navigation_rail_item(
+        components::with_tooltip(
+            components::navigation_rail_item(
+                theme,
+                self.id.clone(),
+                self.icon,
+                self.label.clone(),
+                self.active,
+            ),
             theme,
-            self.id.clone(),
-            self.icon,
             self.label.clone(),
-            self.active,
         )
         .tab_index(0)
     }
