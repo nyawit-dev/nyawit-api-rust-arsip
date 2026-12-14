@@ -95,7 +95,7 @@ paling cepat dan menanggung hampir semua kekacauan.
 
 ## Rencana beres-beres (petakan ke UI-MAP §12)
 
-1. Registry route data + tabel mode→(surface,panel) + halaman beta
+1. ✅ Registry route data + tabel mode→(surface,panel) + halaman beta
    nonaktif + tab bar sembunyi off-workbench (D3/D4).
 2. Pecah file raksasa: main.rs per screen/panel/overlay/service;
    state Shell per screen; editor/collections per tanggung jawab.

@@ -58,7 +58,10 @@ use nyawit_core::WsSessionHandle;
 use crate::di::AppContainer;
 
 mod di;
+mod route;
 mod ui;
+
+use route::{BetaGate, PanelRoute, Route, SidebarSection, Surface, MODE_TABLE};
 
 struct Tab {
     editor: Entity<EditorView>,
@@ -90,23 +93,6 @@ enum SseBridge {
 enum RunnerBridge {
     Line(String, TimelineEntry),
     Done(String),
-}
-
-/// Seksi sidebar yang dipilih lewat navigation rail M3.
-#[derive(Clone, Copy, PartialEq)]
-enum SidebarSection {
-    All,
-    Home,
-    Collections,
-    Runner,
-    Mock,
-    Git,
-    Specs,
-    Ai,
-    Environments,
-    Cookies,
-    History,
-    Devtools,
 }
 
 /// Seksi Preferences (batch 6).
@@ -2606,6 +2592,22 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        // D7: Ctrl+Shift+1..9 navigasi halaman/panel (registry).
+        if modifiers.control && modifiers.shift && !modifiers.alt {
+            if let Some(digit) = event
+                .keystroke
+                .key
+                .chars()
+                .next()
+                .filter(char::is_ascii_digit)
+            {
+                if let Some(mode) = SidebarSection::from_shortcut(digit) {
+                    self.navigate(mode, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
         // F6: siklus fokus editor -> collections -> response
         // -> history (urutan Tab antar panel, putaran poles A).
         if event.keystroke.key == "f6" {
@@ -3870,6 +3872,78 @@ impl Shell {
         .with_priority(10)
     }
 
+    /// Pindah mode rail lewat registry (satu pintu navigasi).
+    fn navigate(&mut self, mode: SidebarSection, cx: &mut Context<Self>) {
+        self.sidebar_section = mode;
+        self.status_left = format!("{} · Ctrl+Shift+1..9 pindah halaman", mode.info().label).into();
+        cx.notify();
+    }
+
+    fn gate_enabled(&self, gate: BetaGate) -> bool {
+        match gate {
+            BetaGate::AiAssistant => self.settings.beta_ai_assistant,
+            BetaGate::MockServer => self.settings.beta_mock_server,
+        }
+    }
+
+    /// Halaman eksplisit saat gate beta mati (D3): tidak lagi
+    /// diam-diam jatuh ke editor.
+    fn render_beta_disabled(&self, route: Route, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let gate = route.gate().expect("halaman beta punya gate");
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .child(icon(Icon::Plug, icon_size::LARGE, theme.text_muted))
+            .child(
+                div()
+                    .text_lg()
+                    .text_color(theme.on_surface)
+                    .child(format!("{} — fitur nonaktif", route.label())),
+            )
+            .child(div().text_sm().text_color(theme.text_muted).child(format!(
+                "Fitur beta ini sedang dimatikan. Aktifkan di {}.",
+                gate.setting_label()
+            )))
+            .child(
+                components::button(
+                    &theme,
+                    "beta-open-settings",
+                    ButtonVariant::Tonal,
+                    Some(Icon::Settings),
+                    "Buka Preferences > Beta",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.pref_section = PrefSection::Beta;
+                        this.settings_open = true;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "beta-back-workbench",
+                    ButtonVariant::Text,
+                    Some(Icon::Folder),
+                    "Kembali ke workbench",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.navigate(SidebarSection::All, cx)),
+                ),
+            )
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render_home(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
@@ -4473,6 +4547,7 @@ impl Shell {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let section = self.sidebar_section;
+        let panel = section.panel();
         let collapsed = self.sidebar_collapsed();
         // Rail: sempit + bisa di-scroll vertikal, jadi 13 item
         // tetap terjangkau di jendela 600px tingginya.
@@ -4528,62 +4603,24 @@ impl Shell {
             theme.tokens().border_width.max(1.),
             theme.outline_variant,
         );
-        for (id, icon_kind, label, candidate) in [
-            ("rail-all", Icon::Layers, "Semua", SidebarSection::All),
-            ("rail-home", Icon::Star, "Home", SidebarSection::Home),
-            (
-                "rail-collections",
-                Icon::Folder,
-                "Koleksi",
-                SidebarSection::Collections,
-            ),
-            ("rail-runner", Icon::Play, "Runner", SidebarSection::Runner),
-            ("rail-mock", Icon::Plug, "Mock", SidebarSection::Mock),
-            ("rail-git", Icon::Code, "Git", SidebarSection::Git),
-            ("rail-specs", Icon::Globe, "Specs", SidebarSection::Specs),
-            ("rail-ai", Icon::Bolt, "AI", SidebarSection::Ai),
-            (
-                "rail-environments",
-                Icon::Globe,
-                "Env",
-                SidebarSection::Environments,
-            ),
-            (
-                "rail-cookies",
-                Icon::Cookie,
-                "Cookie",
-                SidebarSection::Cookies,
-            ),
-            (
-                "rail-history",
-                Icon::History,
-                "Riwayat",
-                SidebarSection::History,
-            ),
-            (
-                "rail-devtools",
-                Icon::Terminal,
-                "Dev",
-                SidebarSection::Devtools,
-            ),
-        ] {
+        for info in MODE_TABLE {
+            let candidate = info.mode;
             rail = rail.child(
                 components::navigation_rail_item(
                     &theme,
-                    id,
-                    icon_kind,
-                    label,
+                    format!("rail-{}", info.id),
+                    info.icon,
+                    info.label,
                     section == candidate,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.sidebar_section = candidate;
-                        // Klik rail saat ciut = buka drawer lagi.
+                        this.navigate(candidate, cx);
                         if this.sidebar_collapsed() {
                             this.sidebar_pref = Some(false);
+                            cx.notify();
                         }
-                        cx.notify();
                     }),
                 ),
             );
@@ -4678,7 +4715,7 @@ impl Shell {
                     .child("Asisten AI di panel utama; penyedia di Preferences > AI."),
             );
         }
-        if matches!(section, SidebarSection::All | SidebarSection::Environments) {
+        if matches!(panel, PanelRoute::All | PanelRoute::Environments) {
             body = body.child(self.environments.clone()).child(
                 div()
                     .flex()
@@ -4708,10 +4745,10 @@ impl Shell {
                     ),
             );
         }
-        if matches!(section, SidebarSection::All | SidebarSection::Collections) {
+        if matches!(panel, PanelRoute::All | PanelRoute::Collections) {
             body = body.child(self.collections.clone());
         }
-        if matches!(section, SidebarSection::Runner) {
+        if panel == PanelRoute::Runner {
             body = body.child(self.runner.clone());
         }
         if matches!(section, SidebarSection::Mock) {
@@ -4723,7 +4760,7 @@ impl Shell {
             );
         }
         if !self.session.recent_collections.is_empty()
-            && matches!(section, SidebarSection::All | SidebarSection::Collections)
+            && matches!(panel, PanelRoute::All | PanelRoute::Collections)
         {
             body = body.child(div().text_sm().text_color(theme.text_muted).child(
                 SharedString::from(format!(
@@ -4732,10 +4769,10 @@ impl Shell {
                 )),
             ));
         }
-        if matches!(section, SidebarSection::All | SidebarSection::Cookies) {
+        if matches!(panel, PanelRoute::All | PanelRoute::Cookies) {
             body = body.child(self.cookies.clone());
         }
-        if matches!(section, SidebarSection::All | SidebarSection::History) {
+        if matches!(panel, PanelRoute::All | PanelRoute::History) {
             body = body.child(self.history.clone());
         }
         let drawer = bordered_right(
@@ -6420,18 +6457,26 @@ impl Render for Shell {
         if self.runner_running {
             content = content.child(components::loading_state(&theme, "Runner berjalan..."));
         }
-        if self.sidebar_section == SidebarSection::Home {
-            content = content.child(self.render_home(cx));
-        } else if self.sidebar_section == SidebarSection::Git {
-            content = content.child(self.git.clone());
-        } else if self.sidebar_section == SidebarSection::Specs {
-            content = content.child(self.render_specs(cx));
-        } else if self.sidebar_section == SidebarSection::Ai && self.settings.beta_ai_assistant {
-            content = content.child(self.render_ai(cx));
-        } else if self.sidebar_section == SidebarSection::Devtools {
-            content = content.child(self.render_devtools(cx));
-        } else if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
-            content = content.child(self.mock.clone());
+        let surface = self.sidebar_section.surface();
+        if let Surface::Page(route) = surface {
+            if let Some(gate) = self
+                .sidebar_section
+                .info()
+                .gate
+                .filter(|gate| !self.gate_enabled(*gate))
+            {
+                let _ = gate;
+                content = content.child(self.render_beta_disabled(route, cx));
+            } else {
+                content = content.child(match route {
+                    Route::Home => self.render_home(cx),
+                    Route::Git => div().child(self.git.clone()),
+                    Route::Specs => self.render_specs(cx),
+                    Route::Ai => self.render_ai(cx),
+                    Route::Devtools => self.render_devtools(cx),
+                    Route::Mock => div().child(self.mock.clone()),
+                });
+            }
         } else if let Some(tab) = self.tabs.get(self.active_tab) {
             content = content
                 .child(div().w_full().min_w_0().child(tab.editor.clone()))
@@ -6469,9 +6514,13 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .gap_3()
-            .p(if compact { px(12.) } else { px(16.) })
-            .child(self.render_tab_bar(cx))
-            .child(content);
+            .p(if compact { px(12.) } else { px(16.) });
+        // D4: tab bar hanya di workbench; halaman penuh tanpa
+        // strip tab inert.
+        if surface == Surface::Workbench {
+            main_column = main_column.child(self.render_tab_bar(cx));
+        }
+        main_column = main_column.child(content);
         if self.terminal_open {
             // Terminal = dock bawah berukuran terbatas, bukan
             // panel yang mendorong editor keluar layar.

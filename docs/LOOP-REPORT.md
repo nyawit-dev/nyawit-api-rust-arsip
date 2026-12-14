@@ -384,3 +384,14 @@ lulus, cargo check -p app lulus. Visual belum terverifikasi (headless)
 1024px, nested scroll.
 Berikutnya: push + rilis v1.1.0 agar Tuan tes ulang; poles dari
 temuan visual Tuan.
+
+## Refactor bertahap v1.2.0 — Tahap 1: registry route
+Diubah: `app/src/route.rs` baru — Route/PanelRoute/Surface/BetaGate
++ MODE_TABLE mode->(surface,panel) sebagai data (id/label/ikon/gate/
+shortcut per baris); rail dirender dari tabel; render area utama
+match Surface; gate beta mati = halaman eksplisit "fitur nonaktif"
+(D3, tombol ke Preferences > Beta + kembali workbench); tab bar
+disembunyikan di halaman non-workbench (D4); Ctrl+Shift+1..9
+navigasi (1 Semua, 2 Home, 3 Koleksi, 4 Runner, 5 Mock, 6 Git,
+7 Specs, 8 AI, 9 Env) lewat satu pintu `navigate()`.
+Berikutnya: tahap 2 pecah file raksasa.
