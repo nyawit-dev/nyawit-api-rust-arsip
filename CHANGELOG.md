@@ -2,6 +2,20 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [2.0.0-alpha.2] - 2026-12-14
+
+Perbaikan menyeluruh dari `docs/UI-REVIEW.md` + 19 tangkapan layar asli.
+
+### Fixed
+- Titlebar custom + drag + tombol jendela + ikon Windows .ico; command palette Ctrl+K.
+- Body editor multi-baris + nomor baris + selector jenis body + prettify; varian RequestBody dipertahankan.
+- Menu overlay dijangkar ke pemicu; tooltip disembunyikan saat overlay terbuka.
+- EmptyState, chevron ganda, kolom metode rata, urutan folder natural, border tab, Badge/Chip shrink-wrap.
+- Clipboard Ctrl+C/V/X/Z, klik kursor, drag-select semua field.
+- Settings seksi nyata, Auth/Docs editor nyata, Response sub-tab + splitter + kartu error.
+- Sidebar Cookie/Runner, Env CRUD, Riwayat filter/status, pencarian folder, resize splitter.
+- Storage root vs workspace konsisten; tab overflow + konfirmasi tutup kotor; import file picker.
+
 ## [2.0.0-alpha.1] - 2026-12-14
 
 Reset total UI: arsitektur 6 crate (domain/core/migration/ui/app/cli,

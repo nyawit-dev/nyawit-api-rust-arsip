@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, BoxShadow, FontWeight, Point, SharedString, Window,
 };
 
-use super::base::{base_builder, interactive, Base, ClickHandler, Cursor};
+use super::base::{base_builder, interactive, Base, ClickHandler, Cursor, FocusRing};
 
 /// Dialog Voyager-like: selubung memenuhi induk, panel terangkat di
 /// tengah berisi judul, isi bebas, dan baris aksi di kaki. Host memasang
@@ -24,7 +24,7 @@ impl Dialog {
     /// Dialog baru ber-id `id` dengan judul `title`.
     #[must_use]
     pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self {
+        let mut dialog = Self {
             base: Base::new(id),
             title: title.into(),
             description: None,
@@ -32,7 +32,11 @@ impl Dialog {
             actions: Vec::new(),
             width: 440.0,
             on_backdrop: None,
-        }
+        };
+        // Selubung dialog bukan kontrol: tanpa cincin fokus layar penuh.
+        dialog.base.tab_index = -1;
+        dialog.base.focus_ring = FocusRing::None;
+        dialog
     }
 
     /// Teks penjelasan redup di bawah judul.

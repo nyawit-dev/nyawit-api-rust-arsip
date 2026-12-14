@@ -2,7 +2,7 @@
 
 use gpui::{div, prelude::*, px, App, ClickEvent, FontWeight, SharedString, Window};
 
-use super::base::{base_builder, interactive, Base, ClickHandler, Cursor, Tone};
+use super::base::{base_builder, interactive, Base, ClickHandler, Cursor, FocusRing, Tone};
 
 /// Chip pill yang bisa dipilih dan/atau dihapus (filter, environment,
 /// tag). Keadaan terpilih memakai latar aksen lembut.
@@ -19,13 +19,17 @@ impl Chip {
     /// Chip baru ber-id `id` dengan label `label`.
     #[must_use]
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self {
+        let mut chip = Self {
             base: Base::new(id),
             label: label.into(),
             glyph: None,
             tone: Tone::Neutral,
             on_remove: None,
-        }
+        };
+        // Chip terpilih sudah berpenanda latar aksen; cincin fokus
+        // penuh akan menetap sebagai kotak neon sesudah klik.
+        chip.base.focus_ring = FocusRing::Subtle;
+        chip
     }
 
     /// Tambahkan glyph ikon di kiri label.
@@ -84,6 +88,11 @@ impl RenderOnce for Chip {
             .flex()
             .flex_row()
             .items_center()
+            // Shrink-wrap: chip tidak meregang memenuhi induk flex_col
+            // (mis. chip seksi dialog) maupun flex_row.
+            .self_start()
+            .flex_none()
+            .max_w_full()
             .gap(px(theme.spacing.sm))
             .h(px(theme.metrics.chip_height))
             .px(px(theme.spacing.lg))
@@ -95,8 +104,10 @@ impl RenderOnce for Chip {
             .font_family(theme.ui_font.clone())
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
-            .when_some(self.glyph, |el, glyph| el.child(div().child(glyph)))
-            .child(self.label)
+            .when_some(self.glyph, |el, glyph| {
+                el.child(div().flex_none().child(glyph))
+            })
+            .child(div().min_w_0().truncate().child(self.label))
             .when_some(remove, gpui::ParentElement::child);
         interactive(
             self.base,
@@ -123,12 +134,18 @@ impl Badge {
     /// Badge baru ber-id `id` dengan label `label`.
     #[must_use]
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self {
+        let mut badge = Self {
             base: Base::new(id),
             label: label.into(),
             tone: Tone::Neutral,
             dot: false,
-        }
+        };
+        // Badge penanda, bukan kontrol: keluar dari urutan Tab dan
+        // tanpa cincin fokus, kecuali host mengaktifkannya lagi lewat
+        // `.tab_index(0).focus_ring(FocusRing::Accent)`.
+        badge.base.tab_index = -1;
+        badge.base.focus_ring = FocusRing::None;
+        badge
     }
 
     /// Badge jumlah dari angka `count`; di atas 99 ditampilkan "99+".
@@ -178,6 +195,11 @@ impl RenderOnce for Badge {
             .flex()
             .flex_row()
             .items_center()
+            // Shrink-wrap: badge tidak meregang selebar panel saat
+            // diletakkan langsung di induk flex_col.
+            .self_start()
+            .flex_none()
+            .max_w_full()
             .gap(px(theme.spacing.sm))
             .h(px(theme.spacing.xxxl))
             .px(px(theme.spacing.md))
@@ -198,7 +220,7 @@ impl RenderOnce for Badge {
                         .bg(fg),
                 )
             })
-            .child(self.label);
+            .child(div().min_w_0().truncate().child(self.label));
         interactive(self.base, el, Cursor::Default, bg, bg)
     }
 }

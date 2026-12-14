@@ -1,6 +1,8 @@
 //! Fondasi bersama semua komponen: keadaan (state) builder dan penerapan
 //! hover/active/focus/disabled/selected/cursor/tooltip ke elemen GPUI.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{
     div, prelude::*, px, App, ClickEvent, Div, Hsla, Render, SharedString, Stateful, Window,
 };
@@ -24,6 +26,43 @@ pub enum Cursor {
     Move,
 }
 
+/// Seberapa menonjol cincin fokus keyboard komponen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FocusRing {
+    /// Garis tepi aksen penuh; untuk tombol dan field teks.
+    #[default]
+    Accent,
+    /// Garis tepi `border_strong` yang halus. Dipakai komponen yang
+    /// sudah punya penanda terpilih sendiri (chip, baris pohon, item
+    /// menu) agar fokus sesudah klik tidak menggambar kotak neon
+    /// menetap di atas keadaan terpilihnya.
+    Subtle,
+    /// Tanpa cincin fokus; untuk komponen non-interaktif semantik
+    /// (badge, empty state) yang tidak seharusnya menerima fokus.
+    None,
+}
+
+static TOOLTIPS_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Sembunyikan semua tooltip komponen UI sampai diaktifkan lagi.
+///
+/// Host memanggil `set_tooltips_suppressed(true)` saat overlay/menu/
+/// dialog terbuka dan `false` saat tertutup, agar tooltip tombol
+/// pemicu tidak melayang di atas overlay. Per komponen, builder
+/// `.tooltip_enabled(bool)` memberi kendali yang lebih halus; tooltip
+/// hanya digambar bila keduanya mengizinkan. Berlaku pada render
+/// berikutnya, jadi host tetap perlu `cx.notify()` sesudah mengubahnya.
+pub fn set_tooltips_suppressed(suppressed: bool) {
+    TOOLTIPS_SUPPRESSED.store(suppressed, Ordering::Relaxed);
+}
+
+/// Benar bila tooltip sedang disembunyikan secara global lewat
+/// [`set_tooltips_suppressed`].
+#[must_use]
+pub fn tooltips_suppressed() -> bool {
+    TOOLTIPS_SUPPRESSED.load(Ordering::Relaxed)
+}
+
 /// Keadaan bersama setiap komponen interaktif. Setiap komponen membungkus
 /// struct ini dan mengekspos builder-nya lewat makro `base_builder!`.
 pub struct Base {
@@ -39,6 +78,11 @@ pub struct Base {
     pub tab_index: isize,
     /// Teks tooltip saat kursor berhenti di atas komponen.
     pub tooltip: Option<SharedString>,
+    /// Tooltip komponen ini diizinkan tampil. Host mematikan ini saat
+    /// overlay terbuka; lihat juga [`set_tooltips_suppressed`].
+    pub tooltip_enabled: bool,
+    /// Gaya cincin fokus keyboard komponen ini.
+    pub focus_ring: FocusRing,
     /// Kursor khusus; `None` memakai kursor bawaan komponen.
     pub cursor: Option<Cursor>,
     /// Penangan klik.
@@ -56,6 +100,8 @@ impl Base {
             selected: false,
             tab_index: 0,
             tooltip: None,
+            tooltip_enabled: true,
+            focus_ring: FocusRing::default(),
             cursor: None,
             on_click: None,
         }
@@ -70,7 +116,8 @@ pub fn transparent(color: Hsla) -> Hsla {
 
 /// Hasilkan builder keadaan bersama untuk satu komponen yang memiliki
 /// field `base: Base`. Dipakai semua komponen agar API-nya seragam:
-/// `.theme() .disabled() .selected() .tab_index() .tooltip() .cursor()
+/// `.theme() .disabled() .selected() .tab_index() .tooltip()`
+/// `.tooltip_enabled() .focus_ring() .cursor()
 /// .on_click()`.
 macro_rules! base_builder {
     () => {
@@ -106,6 +153,22 @@ macro_rules! base_builder {
         #[must_use]
         pub fn tooltip(mut self, text: impl Into<gpui::SharedString>) -> Self {
             self.base.tooltip = Some(text.into());
+            self
+        }
+
+        /// Izinkan atau larang tooltip komponen ini tampil, mis.
+        /// `.tooltip_enabled(overlay.is_none())` agar tooltip tidak
+        /// melayang di atas menu/dialog yang sedang terbuka.
+        #[must_use]
+        pub fn tooltip_enabled(mut self, enabled: bool) -> Self {
+            self.base.tooltip_enabled = enabled;
+            self
+        }
+
+        /// Atur gaya cincin fokus keyboard komponen ini.
+        #[must_use]
+        pub fn focus_ring(mut self, focus_ring: $crate::components::FocusRing) -> Self {
+            self.base.focus_ring = focus_ring;
             self
         }
 
@@ -233,19 +296,46 @@ pub fn interactive(
     el = el
         .tab_index(base.tab_index)
         .hover(move |s| s.bg(hover_bg))
-        .active(move |s| s.bg(active_bg))
-        .focus(move |s| s.border_color(c.accent));
+        .active(move |s| s.bg(active_bg));
+    el = match base.focus_ring {
+        FocusRing::Accent => el.focus(move |s| s.border_color(c.accent)),
+        FocusRing::Subtle => el.focus(move |s| s.border_color(c.border_strong)),
+        FocusRing::None => el,
+    };
     if let Some(handler) = base.on_click {
         el = el.on_click(move |event, window, cx| handler(event, window, cx));
     }
-    if let Some(text) = base.tooltip {
-        el = el.tooltip(move |_window, cx| {
-            cx.new(|_| TooltipView {
-                text: text.clone(),
-                theme: theme.clone(),
-            })
-            .into()
-        });
+    if base.tooltip_enabled && !tooltips_suppressed() {
+        if let Some(text) = base.tooltip {
+            el = el.tooltip(move |_window, cx| {
+                cx.new(|_| TooltipView {
+                    text: text.clone(),
+                    theme: theme.clone(),
+                })
+                .into()
+            });
+        }
     }
     el
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_bisa_disembunyikan_global() {
+        assert!(!tooltips_suppressed());
+        set_tooltips_suppressed(true);
+        assert!(tooltips_suppressed());
+        set_tooltips_suppressed(false);
+        assert!(!tooltips_suppressed());
+    }
+
+    #[test]
+    fn base_bawaan_tooltip_aktif_dan_cincin_aksen() {
+        let base = Base::new("uji");
+        assert!(base.tooltip_enabled);
+        assert_eq!(base.focus_ring, FocusRing::Accent);
+    }
 }

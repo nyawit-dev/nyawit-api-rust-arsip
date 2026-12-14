@@ -1,9 +1,12 @@
-//! Panel sidebar: workspace switcher, drawer Koleksi/Env/Riwayat, pohon.
+//! Panel sidebar: workspace switcher, drawer Koleksi/Env/Riwayat/
+//! Cookie/Runner, pohon koleksi (urutan natural, cari folder juga).
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity};
-use ui::{Button, ButtonVariant, Chip, EmptyState, IconButton, TextField, TreeRow};
+use ui::{Badge, Button, ButtonVariant, Chip, EmptyState, IconButton, Switch, TreeRow};
 
 use crate::shell::{
-    click, method_color, DrawerTab, EntityRef, FocusField, Overlay, PromptKind, Shell,
+    click, click_at, click_trigger, entity_menu_anchor, mask_value, method_color, natural_cmp,
+    status_tone, text_field, trigger_wrap, ConfirmKind, DrawerTab, EntityRef, FocusField, Overlay,
+    PromptKind, Shell,
 };
 
 #[allow(clippy::too_many_lines)]
@@ -18,7 +21,7 @@ pub(crate) fn sidebar(
     let mut column = div()
         .flex()
         .flex_col()
-        .w(px(272.0))
+        .w(px(shell.sidebar_width))
         .flex_none()
         .h_full()
         .bg(c.sidebar_bg)
@@ -32,15 +35,21 @@ pub(crate) fn sidebar(
                 .gap(px(theme.spacing.md))
                 .h(px(theme.metrics.title_bar_height))
                 .px(px(theme.spacing.lg))
-                .child(
+                .child(trigger_wrap(
+                    shell.workspace_trigger.clone(),
                     Button::new("ws-switch", format!("◈ {workspace_name} ▾"))
                         .variant(ButtonVariant::Ghost)
                         .tooltip("Ganti / kelola workspace")
-                        .on_click(click(entity, |shell, cx| {
-                            shell.overlay = Overlay::WorkspaceMenu;
-                            cx.notify();
-                        })),
-                )
+                        .on_click(click_trigger(
+                            entity,
+                            shell.workspace_trigger.clone(),
+                            false,
+                            |shell, cx| {
+                                shell.overlay = Overlay::WorkspaceMenu;
+                                cx.notify();
+                            },
+                        )),
+                ))
                 .child(div().flex_1())
                 .child(
                     IconButton::new("ws-new", "+")
@@ -54,6 +63,7 @@ pub(crate) fn sidebar(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap(px(theme.spacing.sm))
                 .px(px(theme.spacing.lg))
                 .pb(px(theme.spacing.md))
@@ -64,28 +74,34 @@ pub(crate) fn sidebar(
                     "Koleksi",
                 ))
                 .child(drawer_chip(shell, entity, DrawerTab::Environments, "Env"))
-                .child(drawer_chip(shell, entity, DrawerTab::History, "Riwayat")),
+                .child(drawer_chip(shell, entity, DrawerTab::History, "Riwayat"))
+                .child(drawer_chip(shell, entity, DrawerTab::Cookies, "Cookie"))
+                .child(drawer_chip(shell, entity, DrawerTab::Runner, "Runner")),
         )
         .child(
             div()
                 .px(px(theme.spacing.lg))
                 .pb(px(theme.spacing.md))
                 .child(
-                    TextField::new("search", shell.search.clone())
-                        .placeholder("Cari koleksi, folder, request…  Ctrl+K")
-                        .prefix_glyph("⌕")
-                        .highlight_variables(false)
-                        .focused(shell.focus == FocusField::Search)
-                        .on_click(click(entity, |shell, cx| {
-                            shell.focus = FocusField::Search;
-                            cx.notify();
-                        })),
+                    text_field(
+                        shell,
+                        entity,
+                        "search",
+                        shell.search.clone(),
+                        FocusField::Search,
+                        "Cari koleksi, folder, request…  Ctrl+F",
+                        false,
+                    )
+                    .prefix_glyph("⌕")
+                    .highlight_variables(false),
                 ),
         );
     let body: AnyElement = match shell.drawer {
         DrawerTab::Collections => collections_panel(shell, entity),
         DrawerTab::Environments => environments_panel(shell, entity),
         DrawerTab::History => history_panel(shell, entity),
+        DrawerTab::Cookies => cookies_panel(shell, entity),
+        DrawerTab::Runner => runner_panel(shell, entity),
     };
     column = column.child(
         div()
@@ -98,7 +114,6 @@ pub(crate) fn sidebar(
     column.into_any_element()
 }
 
-#[allow(clippy::too_many_lines)]
 fn drawer_chip(
     shell: &Shell,
     entity: &Entity<Shell>,
@@ -112,6 +127,40 @@ fn drawer_chip(
             cx.notify();
         }))
         .into_any_element()
+}
+
+/// Apakah folder (atau turunan/request di dalamnya) cocok pencarian.
+fn folder_matches(collection: &domain::models::Collection, path: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    if path.to_lowercase().contains(query) {
+        return true;
+    }
+    let prefix = format!("{path}/");
+    collection.folders.iter().any(|folder| {
+        folder.name.starts_with(&prefix) && folder.name.to_lowercase().contains(query)
+    }) || collection.requests.iter().any(|request| {
+        request
+            .folder
+            .as_deref()
+            .is_some_and(|folder| folder == path || folder.starts_with(&prefix))
+            && (request.name.to_lowercase().contains(query)
+                || request.url.to_lowercase().contains(query))
+    })
+}
+
+fn collection_matches(collection: &domain::models::Collection, query: &str) -> bool {
+    query.is_empty()
+        || collection.name.to_lowercase().contains(query)
+        || collection
+            .folders
+            .iter()
+            .any(|folder| folder.name.to_lowercase().contains(query))
+        || collection.requests.iter().any(|request| {
+            request.name.to_lowercase().contains(query)
+                || request.url.to_lowercase().contains(query)
+        })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -140,7 +189,7 @@ fn collections_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 .child(
                     Button::new("col-import", "⇩ Import")
                         .variant(ButtonVariant::Ghost)
-                        .tooltip("Import Bruno/Postman/OpenAPI/YAML dari path")
+                        .tooltip("Import Bruno/Postman/OpenAPI/YAML")
                         .on_click(click(entity, |shell, cx| {
                             shell.prompt(PromptKind::ImportCollection, "", cx);
                         })),
@@ -148,22 +197,22 @@ fn collections_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         );
     if shell.store.collections.collections().is_empty() {
         return column
-            .child(EmptyState::new(
+            .child(EmptyState::message(
                 "col-empty",
                 "Belum ada koleksi",
                 "Buat koleksi baru atau import project Bruno/Postman.",
             ))
             .into_any_element();
     }
-    for collection in shell.store.collections.collections() {
-        if !query.is_empty()
-            && !collection.name.to_lowercase().contains(&query)
-            && !collection.requests.iter().any(|r| {
-                r.name.to_lowercase().contains(&query) || r.url.to_lowercase().contains(&query)
-            })
-        {
+    let mut any_visible = false;
+    let mut collections: Vec<&domain::models::Collection> =
+        shell.store.collections.collections().iter().collect();
+    collections.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    for collection in collections {
+        if !collection_matches(collection, &query) {
             continue;
         }
+        any_visible = true;
         let name = collection.name.clone();
         let expanded = shell.expanded.contains(&name) || !query.is_empty();
         let toggle_name = name.clone();
@@ -193,7 +242,8 @@ fn collections_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 .child(
                     IconButton::new(format!("col-menu-{name}"), "⋯")
                         .tooltip("Aksi koleksi")
-                        .on_click(click(entity, move |shell, cx| {
+                        .on_click(click_at(entity, move |shell, position, cx| {
+                            shell.overlay_anchor = Some(entity_menu_anchor(position));
                             shell.overlay =
                                 Overlay::EntityMenu(EntityRef::Collection(menu_name.clone()));
                             cx.notify();
@@ -203,20 +253,39 @@ fn collections_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         if !expanded {
             continue;
         }
-        for folder in &collection.folders {
-            if folder.name.contains('/') {
-                continue;
+        // Nama koleksi yang cocok menampilkan seluruh isinya.
+        let inner_query: &str =
+            if !query.is_empty() && collection.name.to_lowercase().contains(&query) {
+                ""
+            } else {
+                &query
+            };
+        let mut top_folders: Vec<&str> = collection
+            .folders
+            .iter()
+            .map(|folder| folder.name.as_str())
+            .filter(|folder| !folder.contains('/'))
+            .collect();
+        top_folders.sort_by(|a, b| natural_cmp(a, b));
+        for folder in top_folders {
+            if folder_matches(collection, folder, inner_query) {
+                column = column.child(folder_rows(
+                    shell,
+                    entity,
+                    collection,
+                    folder,
+                    1,
+                    inner_query,
+                ));
             }
-            column = column.child(folder_rows(
-                shell,
-                entity,
-                collection,
-                &folder.name,
-                1,
-                &query,
-            ));
         }
-        for request in collection.requests.iter().filter(|r| r.folder.is_none()) {
+        let mut root_requests: Vec<&domain::models::ApiRequest> = collection
+            .requests
+            .iter()
+            .filter(|request| request.folder.is_none())
+            .collect();
+        root_requests.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        for request in root_requests {
             column = column.child(request_row(
                 shell,
                 entity,
@@ -224,9 +293,16 @@ fn collections_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 None,
                 request,
                 1,
-                &query,
+                inner_query,
             ));
         }
+    }
+    if !any_visible {
+        column = column.child(EmptyState::message(
+            "col-search-empty",
+            "Tidak ada hasil pencarian",
+            "Tidak ada koleksi, folder, atau request yang cocok dengan kata kunci.",
+        ));
     }
     column.into_any_element()
 }
@@ -245,6 +321,8 @@ fn folder_rows(
     let leaf = path.rsplit('/').next().unwrap_or(path).to_string();
     let toggle_key = key.clone();
     let menu_ref = EntityRef::Folder(collection.name.clone(), path.to_string());
+    // Tanpa glyph chevron manual: TreeRow menggambar chevronnya
+    // sendiri dari expandable/expanded (tidak lagi ganda).
     let mut column = div().flex().flex_col().child(
         div()
             .flex()
@@ -256,7 +334,6 @@ fn folder_rows(
                         .depth(depth)
                         .expandable(true)
                         .expanded(expanded)
-                        .glyph("▸")
                         .on_click(click(entity, move |shell, cx| {
                             if !shell.expanded.remove(&toggle_key) {
                                 shell.expanded.insert(toggle_key.clone());
@@ -268,7 +345,8 @@ fn folder_rows(
             .child(
                 IconButton::new(format!("folder-menu-{key}"), "⋯")
                     .tooltip("Aksi folder")
-                    .on_click(click(entity, move |shell, cx| {
+                    .on_click(click_at(entity, move |shell, position, cx| {
+                        shell.overlay_anchor = Some(entity_menu_anchor(position));
                         shell.overlay = Overlay::EntityMenu(menu_ref.clone());
                         cx.notify();
                     })),
@@ -276,25 +354,41 @@ fn folder_rows(
     );
     if expanded {
         let prefix = format!("{path}/");
-        for folder in &collection.folders {
-            if let Some(rest) = folder.name.strip_prefix(&prefix) {
-                if !rest.contains('/') {
-                    column = column.child(folder_rows(
-                        shell,
-                        entity,
-                        collection,
-                        &folder.name,
-                        depth + 1,
-                        query,
-                    ));
-                }
+        let mut children: Vec<&str> = collection
+            .folders
+            .iter()
+            .filter_map(|folder| folder.name.strip_prefix(&prefix))
+            .filter(|rest| !rest.contains('/'))
+            .map(|rest| {
+                collection
+                    .folders
+                    .iter()
+                    .find(|folder| folder.name == format!("{prefix}{rest}"))
+                    .map_or("", |folder| folder.name.as_str())
+            })
+            .collect();
+        children.sort_by(|a, b| natural_cmp(a, b));
+        for child in children {
+            if folder_matches(collection, child, query) {
+                column = column.child(folder_rows(
+                    shell,
+                    entity,
+                    collection,
+                    child,
+                    depth + 1,
+                    query,
+                ));
             }
         }
-        for request in collection
+        let mut requests: Vec<&domain::models::ApiRequest> = collection
             .requests
             .iter()
-            .filter(|r| r.folder.as_deref() == Some(path))
-        {
+            .filter(|request| request.folder.as_deref() == Some(path))
+            .collect();
+        requests.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        // Bila nama folder sendiri yang cocok, tampilkan semua isinya.
+        let folder_itself_matches = !query.is_empty() && path.to_lowercase().contains(query);
+        for request in requests {
             column = column.child(request_row(
                 shell,
                 entity,
@@ -302,7 +396,7 @@ fn folder_rows(
                 Some(path),
                 request,
                 depth + 1,
-                query,
+                if folder_itself_matches { "" } else { query },
             ));
         }
     }
@@ -344,8 +438,8 @@ fn request_row(
                     request_name.clone(),
                 )
                 .depth(depth)
-                .glyph(request.method.to_string())
-                .glyph_color(method_color(&theme, request.method))
+                .method(request.method.to_string())
+                .method_color(method_color(&theme, request.method))
                 .on_click(click(entity, move |shell, cx| {
                     shell.open_request(&open_collection, open_folder.as_deref(), &open_name, cx);
                 })),
@@ -357,7 +451,8 @@ fn request_row(
                 "⋯",
             )
             .tooltip("Aksi request")
-            .on_click(click(entity, move |shell, cx| {
+            .on_click(click_at(entity, move |shell, position, cx| {
+                shell.overlay_anchor = Some(entity_menu_anchor(position));
                 shell.overlay = Overlay::EntityMenu(menu_ref.clone());
                 cx.notify();
             })),
@@ -387,14 +482,17 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         );
     if shell.store.collections.environments().is_empty() {
         return column
-            .child(EmptyState::new(
+            .child(EmptyState::message(
                 "env-empty",
                 "Belum ada environment",
                 "Buat environment untuk variabel {{baseUrl}} dan sejenisnya.",
             ))
             .into_any_element();
     }
-    for env in shell.store.collections.environments() {
+    let mut envs: Vec<&domain::models::Environment> =
+        shell.store.collections.environments().iter().collect();
+    envs.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    for env in envs {
         let name = env.name.clone();
         let select_name = name.clone();
         let menu_name = name.clone();
@@ -424,7 +522,8 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 .child(
                     IconButton::new(format!("env-menu-{name}"), "⋯")
                         .tooltip("Aksi environment")
-                        .on_click(click(entity, move |shell, cx| {
+                        .on_click(click_at(entity, move |shell, position, cx| {
+                            shell.overlay_anchor = Some(entity_menu_anchor(position));
                             shell.overlay =
                                 Overlay::EntityMenu(EntityRef::Environment(menu_name.clone()));
                             cx.notify();
@@ -432,16 +531,151 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 ),
         );
         if active {
-            for (key, value) in &env.variables {
+            if env.variables.is_empty() {
                 column = column.child(
                     div()
                         .px(px(theme.spacing.xxxl))
-                        .py(px(theme.spacing.xs))
+                        .py(px(theme.spacing.sm))
                         .text_size(px(theme.type_scale.small))
-                        .text_color(theme.colors.text_secondary)
-                        .child(format!("{key} = {value}")),
+                        .text_color(theme.colors.text_muted)
+                        .child("Belum ada variabel. Tambah di bawah."),
                 );
             }
+            for (key, value) in &env.variables {
+                let secret = env.secrets.iter().any(|candidate| candidate == key);
+                let revealed = shell.env_revealed.contains(key);
+                let shown = if secret && !revealed {
+                    mask_value(value)
+                } else if value.is_empty() {
+                    "(kosong)".to_string()
+                } else {
+                    value.clone()
+                };
+                let edit_key = key.clone();
+                let edit_value = value.clone();
+                let delete_key = key.clone();
+                let secret_key = key.clone();
+                let reveal_key = key.clone();
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(theme.spacing.sm))
+                        .px(px(theme.spacing.xl))
+                        .py(px(theme.spacing.xs))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(110.0))
+                                .truncate()
+                                .font_family(theme.mono_font.clone())
+                                .text_size(px(theme.type_scale.small))
+                                .text_color(theme.colors.variable)
+                                .child(key.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(theme.mono_font.clone())
+                                .text_size(px(theme.type_scale.small))
+                                .text_color(theme.colors.text_secondary)
+                                .child(shown),
+                        )
+                        .when(secret, |el| {
+                            el.child(
+                                IconButton::new(format!("env-reveal-{key}"), "◉")
+                                    .tooltip(if revealed {
+                                        "Sembunyikan nilai secret"
+                                    } else {
+                                        "Tampilkan nilai secret"
+                                    })
+                                    .selected(revealed)
+                                    .on_click(click(entity, move |shell, cx| {
+                                        if !shell.env_revealed.remove(&reveal_key) {
+                                            shell.env_revealed.insert(reveal_key.clone());
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            IconButton::new(format!("env-secret-{key}"), "⚿")
+                                .tooltip(if secret {
+                                    "Secret (dimask) — klik untuk melepas"
+                                } else {
+                                    "Tandai sebagai secret"
+                                })
+                                .selected(secret)
+                                .on_click(click(entity, move |shell, cx| {
+                                    shell.toggle_env_secret(&secret_key, cx);
+                                })),
+                        )
+                        .child(
+                            IconButton::new(format!("env-edit-{key}"), "✎")
+                                .tooltip("Sunting variabel")
+                                .on_click(click(entity, move |shell, cx| {
+                                    shell.env_key.set_value(edit_key.clone());
+                                    shell.env_value.set_value(edit_value.clone());
+                                    shell.env_edit_key = Some(edit_key.clone());
+                                    shell.focus = FocusField::EnvValue;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            IconButton::new(format!("env-del-{key}"), "×")
+                                .tooltip("Hapus variabel")
+                                .danger(true)
+                                .on_click(click(entity, move |shell, cx| {
+                                    shell.delete_env_var(&delete_key, cx);
+                                })),
+                        ),
+                );
+            }
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing.sm))
+                    .px(px(theme.spacing.lg))
+                    .pt(px(theme.spacing.md))
+                    .child(text_field(
+                        shell,
+                        entity,
+                        "env-key",
+                        shell.env_key.clone(),
+                        FocusField::EnvKey,
+                        "nama_variabel",
+                        true,
+                    ))
+                    .child(text_field(
+                        shell,
+                        entity,
+                        "env-value",
+                        shell.env_value.clone(),
+                        FocusField::EnvValue,
+                        "nilai (boleh kosong)",
+                        true,
+                    ))
+                    .child(
+                        div().flex().flex_row().child(
+                            Button::new(
+                                "env-save-var",
+                                if shell.env_edit_key.is_some() {
+                                    "Simpan variabel"
+                                } else {
+                                    "+ Tambah variabel"
+                                },
+                            )
+                            .variant(ButtonVariant::Secondary)
+                            .on_click(click(entity, |shell, cx| {
+                                shell.upsert_env_var(cx);
+                            })),
+                        ),
+                    ),
+            );
         }
     }
     column.into_any_element()
@@ -450,6 +684,7 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
 #[allow(clippy::too_many_lines)]
 fn history_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
     let theme = shell.theme.clone();
+    let filter = shell.history_filter.value().trim().to_lowercase();
     let mut column = div()
         .flex()
         .flex_col()
@@ -457,6 +692,10 @@ fn history_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         .pb(px(theme.spacing.xl))
         .child(
             div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
                 .px(px(theme.spacing.lg))
                 .pb(px(theme.spacing.sm))
                 .child(
@@ -464,37 +703,417 @@ fn history_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                         .variant(ButtonVariant::Ghost)
                         .disabled(shell.history.is_empty())
                         .on_click(click(entity, |shell, cx| {
-                            shell.overlay =
-                                Overlay::Confirm(crate::shell::ConfirmKind::ClearHistory);
+                            shell.overlay = Overlay::Confirm(ConfirmKind::ClearHistory);
                             cx.notify();
                         })),
+                ),
+        )
+        .child(
+            div()
+                .px(px(theme.spacing.lg))
+                .pb(px(theme.spacing.md))
+                .child(
+                    text_field(
+                        shell,
+                        entity,
+                        "hist-filter",
+                        shell.history_filter.clone(),
+                        FocusField::HistoryFilter,
+                        "Saring: nama, URL, metode, status…",
+                        false,
+                    )
+                    .prefix_glyph("⌕")
+                    .highlight_variables(false),
                 ),
         );
     if shell.history.is_empty() {
         return column
-            .child(EmptyState::new(
+            .child(EmptyState::message(
                 "hist-empty",
                 "Belum ada riwayat",
                 "Request yang dikirim akan muncul di sini.",
             ))
             .into_any_element();
     }
-    for (index, entry) in shell.history.iter().enumerate().rev().take(100) {
-        let request = entry.request.clone();
+    let mut any_visible = false;
+    for (index, entry) in shell.history.iter().enumerate().rev().take(200) {
+        if !filter.is_empty()
+            && !entry.request.name.to_lowercase().contains(&filter)
+            && !entry.request.url.to_lowercase().contains(&filter)
+            && !entry
+                .request
+                .method
+                .to_string()
+                .to_lowercase()
+                .contains(&filter)
+            && !entry.status.to_string().contains(&filter)
+        {
+            continue;
+        }
+        any_visible = true;
+        let entry_clone = entry.clone();
         column = column.child(
-            TreeRow::new(
-                format!("hist-{index}"),
-                format!("{} {}", entry.request.method, entry.request.name),
-            )
-            .glyph(entry.status.to_string())
-            .trailing(entry.at.clone())
-            .on_click(click(entity, move |shell, cx| {
-                shell.store.documents.open_untitled(request.clone());
-                shell.sync_editor_from_document();
-                cx.notify();
-            })),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .px(px(theme.spacing.lg))
+                .child(
+                    div().flex_none().child(
+                        Badge::new(format!("hist-status-{index}"), entry.status.to_string())
+                            .tone(status_tone(entry.status)),
+                    ),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        TreeRow::new(
+                            format!("hist-{index}"),
+                            format!("{} {}", entry.request.method, entry.request.name),
+                        )
+                        .trailing(format!("{} ms", entry.duration_ms))
+                        .tooltip(format!(
+                            "{} · {} — klik untuk membuka + memuat ringkasan response",
+                            entry.at, entry.request.url
+                        ))
+                        .on_click(click(entity, move |shell, cx| {
+                            shell.apply_editor_to_document();
+                            shell
+                                .store
+                                .documents
+                                .open_untitled(entry_clone.request.clone());
+                            shell.sync_editor_from_document();
+                            // HistoryEntry hanya menyimpan status+durasi
+                            // (bukan body/headers response), jadi yang
+                            // dimuat adalah ringkasan response tercatat.
+                            shell.response = Some(domain::models::ApiResponse {
+                                status: entry_clone.status,
+                                headers: Vec::new(),
+                                body: format!(
+                                    "(dari riwayat {})\nStatus {} · {} ms\n\
+                                     Body/headers response tidak disimpan di riwayat; \
+                                     kirim ulang untuk melihat response penuh.",
+                                    entry_clone.at, entry_clone.status, entry_clone.duration_ms
+                                ),
+                                duration_ms: entry_clone.duration_ms,
+                                size_bytes: 0,
+                            });
+                            shell.response_error = None;
+                            shell.response_tests.clear();
+                            shell.response_logs.clear();
+                            shell.response_started_at = Some(entry_clone.at.clone());
+                            shell.sync_response_model();
+                            shell.status = format!(
+                                "Riwayat {} dibuka ({} · {} ms)",
+                                entry_clone.request.name,
+                                entry_clone.status,
+                                entry_clone.duration_ms
+                            );
+                            cx.notify();
+                        })),
+                    ),
+                ),
         );
     }
-    let _ = theme;
+    if !any_visible {
+        column = column.child(EmptyState::message(
+            "hist-filter-empty",
+            "Tidak ada riwayat yang cocok",
+            "Ubah kata saringan riwayat.",
+        ));
+    }
+    column.into_any_element()
+}
+
+#[allow(clippy::too_many_lines)]
+fn cookies_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
+    let theme = shell.theme.clone();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.xs))
+        .pb(px(theme.spacing.xl))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .px(px(theme.spacing.lg))
+                .pb(px(theme.spacing.sm))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(theme.type_scale.small))
+                        .text_color(theme.colors.text_muted)
+                        .child(format!(
+                            "Cookie jar {} · {} cookie",
+                            if shell.settings.cookies_enabled {
+                                "aktif"
+                            } else {
+                                "nonaktif (Pengaturan > Jaringan)"
+                            },
+                            shell.cookies.cookies.len()
+                        )),
+                )
+                .child(
+                    Button::new("cookie-clear", "Bersihkan")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(shell.cookies.cookies.is_empty())
+                        .on_click(click(entity, |shell, cx| {
+                            shell.overlay = Overlay::Confirm(ConfirmKind::ClearCookies);
+                            cx.notify();
+                        })),
+                ),
+        );
+    if shell.cookies.cookies.is_empty() {
+        column = column.child(EmptyState::message(
+            "cookie-empty",
+            "Belum ada cookie",
+            "Cookie dari Set-Cookie response tersimpan di sini, atau tambah manual di bawah.",
+        ));
+    }
+    for cookie in &shell.cookies.cookies {
+        let (domain, name, path) = (
+            cookie.domain.clone(),
+            cookie.name.clone(),
+            cookie.path.clone(),
+        );
+        let flags = format!(
+            "{}{}{}",
+            if cookie.secure { " · Secure" } else { "" },
+            if cookie.http_only { " · HttpOnly" } else { "" },
+            cookie
+                .expires_unix
+                .map_or_else(|| " · sesi".to_string(), |exp| format!(" · exp {exp}"))
+        );
+        column = column.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .px(px(theme.spacing.lg))
+                .py(px(theme.spacing.xs))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_family(theme.mono_font.clone())
+                                .text_size(px(theme.type_scale.small))
+                                .text_color(theme.colors.text)
+                                .child(format!("{} = {}", cookie.name, mask_value(&cookie.value))),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(theme.type_scale.micro))
+                                .text_color(theme.colors.text_muted)
+                                .child(format!("{}{}{}", cookie.domain, cookie.path, flags)),
+                        ),
+                )
+                .child(
+                    IconButton::new(format!("cookie-del-{}-{}", cookie.domain, cookie.name), "×")
+                        .tooltip("Hapus cookie")
+                        .danger(true)
+                        .on_click(click(entity, move |shell, cx| {
+                            shell.cookies.delete(&domain, &name, &path);
+                            shell.persist_cookies();
+                            shell.status = format!("Cookie {name} dihapus");
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+    column
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme.spacing.sm))
+                .px(px(theme.spacing.lg))
+                .pt(px(theme.spacing.md))
+                .child(text_field(
+                    shell,
+                    entity,
+                    "cookie-name",
+                    shell.cookie_name.clone(),
+                    FocusField::CookieName,
+                    "nama cookie",
+                    true,
+                ))
+                .child(text_field(
+                    shell,
+                    entity,
+                    "cookie-value",
+                    shell.cookie_value.clone(),
+                    FocusField::CookieValue,
+                    "nilai cookie",
+                    true,
+                ))
+                .child(text_field(
+                    shell,
+                    entity,
+                    "cookie-domain",
+                    shell.cookie_domain.clone(),
+                    FocusField::CookieDomain,
+                    "domain, mis. api.contoh.com",
+                    true,
+                ))
+                .child(
+                    div().flex().flex_row().child(
+                        Button::new("cookie-add", "+ Tambah cookie")
+                            .variant(ButtonVariant::Secondary)
+                            .on_click(click(entity, |shell, cx| {
+                                shell.upsert_cookie(cx);
+                            })),
+                    ),
+                ),
+        )
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_lines)]
+fn runner_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
+    let theme = shell.theme.clone();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.md))
+        .px(px(theme.spacing.lg))
+        .pb(px(theme.spacing.xl))
+        .child(
+            div()
+                .text_size(px(theme.type_scale.small))
+                .text_color(theme.colors.text_muted)
+                .child("Jalankan satu koleksi berurutan (script + tests ikut)."),
+        );
+    if shell.store.collections.collections().is_empty() {
+        return column
+            .child(EmptyState::message(
+                "runner-empty",
+                "Belum ada koleksi",
+                "Buat atau import koleksi dulu untuk menjalankan runner.",
+            ))
+            .into_any_element();
+    }
+    let mut chips = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(theme.spacing.sm));
+    for collection in shell.store.collections.collections() {
+        let name = collection.name.clone();
+        let selected = shell
+            .runner_collection
+            .as_deref()
+            .or(shell.selected_collection.as_deref())
+            == Some(name.as_str());
+        chips = chips.child(
+            Chip::new(format!("runner-col-{name}"), name.clone())
+                .selected(selected)
+                .on_click(click(entity, move |shell, cx| {
+                    shell.runner_collection = Some(name.clone());
+                    shell.selected_collection = Some(name.clone());
+                    cx.notify();
+                })),
+        );
+    }
+    column = column
+        .child(chips)
+        .child(text_field(
+            shell,
+            entity,
+            "runner-folder",
+            shell.runner_folder.clone(),
+            FocusField::RunnerFolder,
+            "folder (kosong = semua)",
+            false,
+        ))
+        .child(text_field(
+            shell,
+            entity,
+            "runner-tags",
+            shell.runner_tags.clone(),
+            FocusField::RunnerTags,
+            "tag include, pisah koma",
+            false,
+        ))
+        .child(text_field(
+            shell,
+            entity,
+            "runner-delay",
+            shell.runner_delay.clone(),
+            FocusField::RunnerDelay,
+            "jeda antar request (ms)",
+            true,
+        ))
+        .child(text_field(
+            shell,
+            entity,
+            "runner-data",
+            shell.runner_data.clone(),
+            FocusField::RunnerData,
+            "data file CSV/JSON (opsional)",
+            true,
+        ))
+        .child(
+            Switch::new("runner-bail")
+                .label("Berhenti saat gagal (bail)")
+                .checked(shell.runner_bail)
+                .on_click(click(entity, |shell, cx| {
+                    shell.runner_bail = !shell.runner_bail;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Switch::new("runner-tests-only")
+                .label("Hanya yang punya tests")
+                .checked(shell.runner_tests_only)
+                .on_click(click(entity, |shell, cx| {
+                    shell.runner_tests_only = !shell.runner_tests_only;
+                    cx.notify();
+                })),
+        )
+        .child(
+            div().flex().flex_row().child(
+                Button::new(
+                    "runner-run",
+                    if shell.runner_running {
+                        "Menjalankan…"
+                    } else {
+                        "▶ Jalankan koleksi"
+                    },
+                )
+                .variant(ButtonVariant::Primary)
+                .loading(shell.runner_running)
+                .disabled(shell.runner_running)
+                .on_click(click(entity, |shell, cx| {
+                    shell.run_collection(cx);
+                })),
+            ),
+        );
+    if !shell.runner_results.is_empty() {
+        let mut results = div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing.xs))
+            .pt(px(theme.spacing.md));
+        for line in &shell.runner_results {
+            results = results.child(
+                div()
+                    .font_family(theme.mono_font.clone())
+                    .text_size(px(theme.type_scale.small))
+                    .text_color(theme.colors.text_secondary)
+                    .child(line.clone()),
+            );
+        }
+        column = column.child(results);
+    }
     column.into_any_element()
 }

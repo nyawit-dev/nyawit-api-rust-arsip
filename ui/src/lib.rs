@@ -20,9 +20,13 @@ pub mod model;
 pub mod theme;
 
 pub use components::{
-    Badge, Base, Button, ButtonSize, ButtonVariant, Checkbox, Chip, ClickHandler, Cursor, Dialog,
-    Divider, DividerOrientation, EmptyState, IconButton, KvRow, Menu, MenuItem, Switch, Tab,
-    TextField, Tone, TreeRow,
+    is_chevron_glyph, is_method_glyph, set_tooltips_suppressed, tooltips_suppressed, Badge, Base,
+    Button, ButtonSize, ButtonVariant, Checkbox, Chip, ClickHandler, Cursor, Dialog, Divider,
+    DividerOrientation, EmptyState, FocusRing, IconButton, KvRow, Menu, MenuAnchor, MenuItem,
+    SelectionChangeHandler, Switch, Tab, TextField, Tone, TreeRow, TREE_ROW_METHOD_WIDTH,
 };
-pub use model::{tokenize_variables, tokenize_with_known, Segment, Selection, TextFieldModel};
+pub use model::{
+    clamp_scroll_offset, scroll_offset_to_reveal, tokenize_variables, tokenize_with_known,
+    CaretPosition, Segment, Selection, SelectionSpan, TextFieldModel,
+};
 pub use theme::{ColorTokens, Metrics, Radius, Spacing, Theme, TypeScale};

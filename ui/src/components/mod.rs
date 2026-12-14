@@ -13,12 +13,15 @@ mod tab_tree;
 mod text_field;
 mod toggle;
 
-pub use base::{transparent, Base, ClickHandler, Cursor, Tone};
+pub use base::{
+    set_tooltips_suppressed, tooltips_suppressed, transparent, Base, ClickHandler, Cursor,
+    FocusRing, Tone,
+};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
 pub use chip_badge::{Badge, Chip};
 pub use dialog::Dialog;
-pub use menu::{Menu, MenuItem};
+pub use menu::{Menu, MenuAnchor, MenuItem};
 pub use misc::{Divider, DividerOrientation, EmptyState, KvRow};
-pub use tab_tree::{Tab, TreeRow};
-pub use text_field::TextField;
+pub use tab_tree::{is_chevron_glyph, is_method_glyph, Tab, TreeRow, TREE_ROW_METHOD_WIDTH};
+pub use text_field::{SelectionChangeHandler, TextField};
 pub use toggle::{Checkbox, Switch};

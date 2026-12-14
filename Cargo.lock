@@ -174,9 +174,10 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "domain",
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "migration",
@@ -869,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "domain",
  "migration",
@@ -1282,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "hmac 0.13.0",
  "md-5",
@@ -3386,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "domain",
  "flate2",
@@ -3727,7 +3728,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "aes",
  "cbc 0.2.1",
@@ -6226,7 +6227,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "gpui",
 ]

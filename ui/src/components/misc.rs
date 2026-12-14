@@ -2,11 +2,18 @@
 
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString, Window};
 
-use super::base::{base_builder, interactive, transparent, Base, Cursor, Tone};
+use super::base::{base_builder, interactive, transparent, Base, Cursor, FocusRing, Tone};
 use crate::theme::Theme;
 
-/// Keadaan kosong: glyph besar redup, judul, penjelasan, dan aksi
+/// Keadaan kosong: glyph kecil redup, judul, penjelasan, dan aksi
 /// opsional (mis. tombol "Buat request pertama").
+///
+/// Urutan argumen [`EmptyState::new`] adalah `(id, glyph, title)`:
+/// `glyph` adalah SATU simbol pendek (mis. `"◈"`, `"⌕"`), bukan kalimat
+/// judul — kalimat judul masuk ke `title` dan penjelasan panjang ke
+/// builder `.description(...)`. Mengoper judul sebagai glyph membuat
+/// judul tampil di slot ikon. Bila tidak punya glyph, pakai
+/// [`EmptyState::message`] yang argumennya `(id, title, description)`.
 #[derive(IntoElement)]
 pub struct EmptyState {
     base: Base,
@@ -17,19 +24,43 @@ pub struct EmptyState {
 }
 
 impl EmptyState {
-    /// Empty state baru ber-id `id`, glyph `glyph`, dan judul `title`.
+    /// Empty state baru ber-id `id`, glyph pendek `glyph` (satu simbol,
+    /// mis. `"◈"`), dan judul `title`. Penjelasan ditambahkan lewat
+    /// `.description(...)`.
     pub fn new(
         id: impl Into<SharedString>,
         glyph: impl Into<SharedString>,
         title: impl Into<SharedString>,
     ) -> Self {
-        Self {
+        let mut state = Self {
             base: Base::new(id),
             glyph: glyph.into(),
             title: title.into(),
             description: None,
             action: None,
-        }
+        };
+        // Penanda keadaan, bukan kontrol: tanpa fokus keyboard.
+        state.base.tab_index = -1;
+        state.base.focus_ring = FocusRing::None;
+        state
+    }
+
+    /// Empty state dari judul + penjelasan saja, dengan glyph bawaan
+    /// `"◈"`. Ini bentuk yang tepat untuk pemanggil yang sebelumnya
+    /// mengoper `(id, judul, penjelasan)` ke [`EmptyState::new`].
+    pub fn message(
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+    ) -> Self {
+        Self::new(id, "◈", title).description(description)
+    }
+
+    /// Ganti glyph pendek di atas judul; string kosong menyembunyikannya.
+    #[must_use]
+    pub fn glyph(mut self, glyph: impl Into<SharedString>) -> Self {
+        self.glyph = glyph.into();
+        self
     }
 
     /// Teks penjelasan redup di bawah judul.
@@ -61,28 +92,47 @@ impl RenderOnce for EmptyState {
             .justify_center()
             .gap(px(theme.spacing.lg))
             .flex_1()
+            .w_full()
             .px(px(theme.spacing.xxxl))
             .py(px(theme.spacing.xxxl))
             .bg(transparent(c.panel_bg))
             .border_1()
             .border_color(transparent(c.border))
             .font_family(theme.ui_font.clone())
+            .when(!self.glyph.is_empty(), |el| {
+                el.child(
+                    // Glyph kecil di dalam lingkaran permukaan halus,
+                    // bukan teks raksasa: ukurannya skala heading saja.
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_none()
+                        .size(px(theme.spacing.xxxl * 2.5))
+                        .overflow_hidden()
+                        .rounded(px(theme.radius.pill))
+                        .bg(c.surface)
+                        .border_1()
+                        .border_color(c.border_subtle)
+                        .text_size(px(theme.type_scale.heading))
+                        .text_color(c.text_muted)
+                        .child(self.glyph),
+                )
+            })
             .child(
                 div()
-                    .text_size(px(theme.type_scale.heading * 2.0))
-                    .text_color(c.text_disabled)
-                    .child(self.glyph),
-            )
-            .child(
-                div()
-                    .text_size(px(theme.type_scale.title))
+                    .max_w(px(420.0))
+                    .text_center()
+                    .text_size(px(theme.type_scale.heading))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c.text_secondary)
+                    .text_color(c.text)
                     .child(self.title),
             )
             .when_some(self.description, |el, description| {
                 el.child(
                     div()
+                        .max_w(px(420.0))
+                        .text_center()
                         .text_size(px(theme.type_scale.body))
                         .text_color(c.text_muted)
                         .child(description),
@@ -226,14 +276,16 @@ impl KvRow {
         key: impl Into<SharedString>,
         value: impl Into<SharedString>,
     ) -> Self {
-        Self {
+        let mut row = Self {
             base: Base::new(id),
             key: key.into(),
             value: value.into(),
             key_width: 140.0,
             value_tone: Tone::Neutral,
             mono_value: true,
-        }
+        };
+        row.base.focus_ring = FocusRing::Subtle;
+        row
     }
 
     /// Lebar kolom kunci dalam px.
