@@ -78,11 +78,6 @@ pub struct MockView {
 }
 
 impl MockView {
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
-    }
-
     pub fn new(
         theme: Theme,
         mocks: Vec<MockServerConfig>,
@@ -1005,5 +1000,11 @@ impl Render for MockView {
             }
         }
         components::scroll_area("mock-scroll", 640., column)
+    }
+}
+
+impl ::ui::ThemedView for MockView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
     }
 }

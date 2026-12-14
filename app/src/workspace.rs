@@ -12,7 +12,11 @@ impl Shell {
         };
         match self.workspace.registry.switch(name) {
             Ok(active) => {
-                let _ = storage.save_registry(&self.workspace.registry);
+                Shell::report_save(
+                    &mut self.status_left,
+                    storage.save_registry(&self.workspace.registry),
+                    "simpan",
+                );
                 match storage.workspace_storage(&active) {
                     Ok((registry, ws_storage)) => {
                         self.workspace.registry = registry;

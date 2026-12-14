@@ -4,12 +4,6 @@
 use crate::*;
 
 impl EditorView {
-    /// Ganti style tema live dari shell (Settings): tema baru
-    /// membawa palet + kontrak komponen style terpilih.
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
-    }
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             theme,
@@ -220,5 +214,11 @@ impl EditorView {
         self.row_edit_target = None;
         self.dirty = false;
         cx.notify();
+    }
+}
+
+impl ::ui::ThemedView for EditorView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
     }
 }

@@ -488,3 +488,22 @@ dan diterapkan dari argumen CLI (nyawit-api nyawit://settings/
 proxy) maupun command palette (ketik link + Enter); request
 deep link membuka tab idempoten tahap 5.
 Berikutnya: quick wins + v1.2.0.
+
+## Quick wins (menyertai tahap 1-6)
+Diubah: base64/percent_decode/slug/dotenv satu implementasi
+(domain::encoding base64_encode/decode_result/decode,
+percent_decode(plus_as_space), slugify; auth/response_tools/
+migration-curl/core-net/mock/storage/workspace/deeplink
+mendelegasi; core parse_dotenv -> DotEnvDocument::entries,
+unquote dotenv diperbaiki untuk quote+komentar ekor).
+propagate_theme satu fn (dulu duplikasi 2x); ThemedView di
+pkg/ui menggantikan salinan set_theme 11 feature; komponen
+struct Field dipakai setting_field; cache pretty/highlight
+body response per hash(body+mode) Rc; dead code terbukti
+dihapus (primary_button/ghost_button/snackbar/dialog_surface
+0 pemanggil, method OverlayHost mati; alias Json* tidak
+ditemukan di kode saat ini); disabled+tab_index di
+Button/Chip/Field/menu_item; error simpan (settings/session/
+collection/env/cookie/mock/registry) tampil di status bar
+lewat report_save, tidak lagi let _ =.
+Berikutnya: rilis v1.2.0 + bundle.

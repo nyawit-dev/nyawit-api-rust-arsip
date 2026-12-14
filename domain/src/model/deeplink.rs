@@ -22,34 +22,6 @@ pub enum DeepLink {
     },
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let hex = if bytes[index] == b'%' && index + 2 < bytes.len() {
-            match (
-                char::from(bytes[index + 1]).to_digit(16),
-                char::from(bytes[index + 2]).to_digit(16),
-            ) {
-                (Some(high), Some(low)) => Some((high, low)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if let Some((high, low)) = hex {
-            #[allow(clippy::cast_possible_truncation)]
-            out.push((high * 16 + low) as u8);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Parse deep link; `None` bila bukan skema/bentuk yang dikenal.
 #[must_use]
 pub fn parse_deep_link(text: &str) -> Option<DeepLink> {
@@ -57,7 +29,7 @@ pub fn parse_deep_link(text: &str) -> Option<DeepLink> {
     let segments: Vec<String> = rest
         .split('/')
         .filter(|segment| !segment.is_empty())
-        .map(percent_decode)
+        .map(|segment| crate::service::encoding::percent_decode(segment, false))
         .collect();
     match segments.as_slice() {
         [settings, section] if settings == "settings" => Some(DeepLink::Settings {

@@ -143,13 +143,12 @@ fn parse_line(line: &str) -> DotEnvLine {
 }
 
 fn unquote_value(value: &str) -> String {
-    if value.len() >= 2 {
-        let bytes = value.as_bytes();
-        if (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'')
-        {
-            let inner = &value[1..value.len() - 1];
-            if bytes[0] == b'"' {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') {
+        let quote = bytes[0] as char;
+        if let Some(end) = value[1..].find(quote) {
+            let inner = &value[1..=end];
+            if quote == '"' {
                 return inner
                     .replace("\\n", "\n")
                     .replace("\\\"", "\"")

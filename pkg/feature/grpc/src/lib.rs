@@ -61,13 +61,6 @@ pub struct GrpcView {
 }
 
 impl GrpcView {
-    /// Ganti style tema live dari shell (Settings): tema baru
-    /// membawa palet + kontrak komponen style terpilih.
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
-    }
-
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             theme,
@@ -425,5 +418,11 @@ impl Render for GrpcView {
             ))
             .child(self.render_actions(cx))
             .child(ui::result_panel(&theme, &result))
+    }
+}
+
+impl ::ui::ThemedView for GrpcView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
     }
 }

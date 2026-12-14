@@ -101,10 +101,18 @@ impl Shell {
                 if let Some(storage) = &this.container.storage {
                     if let Some(previous) = previous_name {
                         if previous != &collection.name {
-                            let _ = storage.delete_collection(previous);
+                            Shell::report_save(
+                                &mut this.status_left,
+                                storage.delete_collection(previous),
+                                "simpan",
+                            );
                         }
                     }
-                    let _ = storage.save_collection(collection);
+                    Shell::report_save(
+                        &mut this.status_left,
+                        storage.save_collection(collection),
+                        "simpan",
+                    );
                 }
                 this.workspace.collection_auth = collection.auth.clone();
                 this.workspace.collection_context = Some((**collection).clone());
@@ -116,7 +124,11 @@ impl Shell {
             }
             CollectionsEvent::DeletedCollection(name) => {
                 if let Some(storage) = &this.container.storage {
-                    let _ = storage.delete_collection(name);
+                    Shell::report_save(
+                        &mut this.status_left,
+                        storage.delete_collection(name),
+                        "simpan",
+                    );
                 }
                 this.refresh_collections(cx);
                 this.status_left = format!("collection {name} dihapus").into();
@@ -151,7 +163,7 @@ impl Shell {
         let sub_mock = cx.subscribe(&mock, |this, _, event, cx| match event {
             MockEvent::Changed(mocks) => {
                 if let Some(storage) = &this.container.storage {
-                    let _ = storage.save_mocks(mocks);
+                    Shell::report_save(&mut this.status_left, storage.save_mocks(mocks), "simpan");
                 }
             }
             MockEvent::Start(config) => this.start_mock(config, cx),
@@ -164,7 +176,7 @@ impl Shell {
         let sub_cookies = cx.subscribe(&cookies, |this, _, event, cx| match event {
             CookiesEvent::Changed(jar) => {
                 if let Some(uc) = &this.container.manage_cookies {
-                    let _ = uc.save(jar);
+                    Shell::report_save(&mut this.status_left, uc.save(jar), "simpan");
                 }
                 this.status_left = format!("{} cookie tersimpan", jar.cookies.len()).into();
                 cx.notify();
@@ -182,7 +194,7 @@ impl Shell {
             }
             EnvironmentsEvent::Save(env) => {
                 if let Some(uc) = &this.container.manage_environments {
-                    let _ = uc.execute_save(env);
+                    Shell::report_save(&mut this.status_left, uc.execute_save(env), "simpan");
                 }
                 this.refresh_environments(cx);
                 this.status_left = format!("environment {} tersimpan", env.name).into();
@@ -190,7 +202,7 @@ impl Shell {
             }
             EnvironmentsEvent::Delete(name) => {
                 if let Some(uc) = &this.container.manage_environments {
-                    let _ = uc.execute_delete(name);
+                    Shell::report_save(&mut this.status_left, uc.execute_delete(name), "simpan");
                 }
                 if this.settings.active_environment.as_deref() == Some(name.as_str()) {
                     this.settings.active_environment = None;
@@ -211,7 +223,7 @@ impl Shell {
             }
             HistoryEvent::Clear => {
                 if let Some(uc) = &this.container.manage_history {
-                    let _ = uc.execute_clear();
+                    Shell::report_save(&mut this.status_left, uc.execute_clear(), "simpan");
                 }
                 this.refresh_history(cx);
                 this.status_left = "riwayat dibersihkan".into();

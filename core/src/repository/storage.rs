@@ -575,15 +575,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 fn slug(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    domain::encoding::slugify(name)
 }
 
 fn write_yaml<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {

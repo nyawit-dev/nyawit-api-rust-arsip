@@ -10,7 +10,9 @@
 //! di Rust padanannya struct + trait `Component` + builder
 //! method yang mengembalikan `Self`.
 
-use gpui::{prelude::*, Div, ElementId, SharedString, Stateful};
+use gpui::{prelude::*, Context, Div, ElementId, SharedString, Stateful};
+
+use crate::components::TextField;
 
 use crate::components::{self, ButtonVariant};
 use crate::icons::Icon;
@@ -215,5 +217,70 @@ impl Component for EmptyState {
 
     fn render(&self, theme: &Theme) -> Self::Output {
         components::empty_state(theme, self.icon, &self.title, &self.detail)
+    }
+}
+
+/// View feature yang menerima tema live dari shell: satu
+/// implementasi `apply_theme` bersama, feature hanya menunjuk
+/// slot temanya (pengganti salinan `set_theme` di 11 feature).
+pub trait ThemedView {
+    fn theme_mut(&mut self) -> &mut Theme;
+
+    fn apply_theme(&mut self, theme: Theme, cx: &mut Context<Self>)
+    where
+        Self: Sized + 'static,
+    {
+        *self.theme_mut() = theme;
+        cx.notify();
+    }
+}
+
+/// Text field bersama sebagai struct builder (props + render).
+pub struct Field<'a> {
+    id: ElementId,
+    label: &'a str,
+    value: &'a str,
+    active: bool,
+    leading: Option<Icon>,
+    disabled: bool,
+}
+
+impl<'a> Field<'a> {
+    pub fn new(id: impl Into<ElementId>, label: &'a str, value: &'a str, active: bool) -> Self {
+        Self {
+            id: id.into(),
+            label,
+            value,
+            active,
+            leading: None,
+            disabled: false,
+        }
+    }
+
+    #[must_use]
+    pub fn leading(mut self, icon: Icon) -> Self {
+        self.leading = Some(icon);
+        self
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl Component for Field<'_> {
+    type Output = Stateful<Div>;
+
+    fn render(&self, theme: &Theme) -> Self::Output {
+        let mut spec = TextField::new(self.label, self.value, self.active);
+        spec.leading = self.leading;
+        let element = components::outlined_text_field(theme, self.id.clone(), &spec);
+        if self.disabled {
+            element.opacity(0.45).tab_index(-1)
+        } else {
+            element.tab_index(0)
+        }
     }
 }

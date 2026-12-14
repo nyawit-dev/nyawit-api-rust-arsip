@@ -6,7 +6,11 @@
 //! Tests/Preview(visualize)/Examples/Timeline, kartu error, log
 //! streaming SSE, dan catatan batas render.
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
@@ -68,6 +72,9 @@ impl BodyMode {
     }
 }
 
+type BodyLines = Vec<Vec<(String, TokenKind)>>;
+type BodyCache = RefCell<Option<(u64, Rc<String>, Rc<BodyLines>)>>;
+
 #[allow(clippy::struct_excessive_bools)] // state UI panel
 pub struct ResponseView {
     theme: Theme,
@@ -87,19 +94,14 @@ pub struct ResponseView {
     loading: bool,
     examples: Vec<ResponseExample>,
     timeline: Vec<TimelineEntry>,
+    /// Cache pretty/highlight body: (hash body+mode, teks, baris).
+    body_cache: BodyCache,
     focus: FocusHandle,
 }
 
 impl ResponseView {
-    /// Ganti style tema live dari shell (Settings): tema baru
-    /// membawa palet + kontrak komponen style terpilih.
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
-    }
-
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
     }
 
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
@@ -121,6 +123,7 @@ impl ResponseView {
             loading: false,
             examples: Vec::new(),
             timeline: Vec::new(),
+            body_cache: RefCell::new(None),
             focus: cx.focus_handle(),
         }
     }
@@ -203,25 +206,53 @@ impl ResponseView {
         cx.notify();
     }
 
-    fn body_text(&self) -> String {
-        let Some(response) = &self.response else {
-            return String::new();
-        };
-        match self.mode {
-            BodyMode::Pretty => response.pretty_body(),
-            BodyMode::Raw => response.body.clone(),
-            BodyMode::Preview => html_to_text(&response.body),
-            BodyMode::Hex => hex_dump(response.body.as_bytes(), 65_536),
-            BodyMode::Base64 => base64_preview(&response.body),
+    fn body_key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        if let Some(response) = &self.response {
+            response.body.hash(&mut hasher);
+            response.status.hash(&mut hasher);
         }
+        (self.mode as u8).hash(&mut hasher);
+        hasher.finish()
     }
 
-    fn body_lines(&self) -> Vec<Vec<(String, TokenKind)>> {
+    /// Teks body ter-cache per (body, mode): pretty/hex/base64
+    /// tidak dihitung ulang tiap render.
+    fn body_text(&self) -> Rc<String> {
+        let key = self.body_key();
+        if let Some((cached_key, text, _)) = &*self.body_cache.borrow() {
+            if *cached_key == key {
+                return Rc::clone(text);
+            }
+        }
+        let text = match &self.response {
+            None => String::new(),
+            Some(response) => match self.mode {
+                BodyMode::Pretty => response.pretty_body(),
+                BodyMode::Raw => response.body.clone(),
+                BodyMode::Preview => html_to_text(&response.body),
+                BodyMode::Hex => hex_dump(response.body.as_bytes(), 65_536),
+                BodyMode::Base64 => base64_preview(&response.body),
+            },
+        };
+        let text = Rc::new(text);
+        *self.body_cache.borrow_mut() = Some((key, Rc::clone(&text), Rc::new(Vec::new())));
+        text
+    }
+
+    /// Baris body + highlight ter-cache bersama teksnya.
+    fn body_lines(&self) -> Rc<BodyLines> {
+        let key = self.body_key();
+        if let Some((cached_key, _, lines)) = &*self.body_cache.borrow() {
+            if *cached_key == key && !lines.is_empty() {
+                return Rc::clone(lines);
+            }
+        }
         let Some(response) = &self.response else {
-            return Vec::new();
+            return Rc::new(Vec::new());
         };
         let text = self.body_text();
-        if self.mode == BodyMode::Pretty && response.is_json() {
+        let lines: BodyLines = if self.mode == BodyMode::Pretty && response.is_json() {
             highlight_json(&text)
                 .into_iter()
                 .flat_map(|token| {
@@ -250,7 +281,10 @@ impl ResponseView {
             text.lines()
                 .map(|line| vec![(line.to_string(), TokenKind::Plain)])
                 .collect()
-        }
+        };
+        let lines = Rc::new(lines);
+        *self.body_cache.borrow_mut() = Some((key, text, Rc::clone(&lines)));
+        lines
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -326,13 +360,13 @@ impl ResponseView {
         let lines = self.body_lines();
         let total_lines = lines.len();
         let mut body_lines_column = div().flex().flex_col().min_w_0();
-        for line in lines.into_iter().take(RENDER_LINE_CAP) {
+        for line in lines.iter().take(RENDER_LINE_CAP) {
             let mut row = div().flex().flex_row().flex_shrink_0().whitespace_nowrap();
             if line.is_empty() {
                 row = row.child(SharedString::from(" "));
             }
             for (text, kind) in line {
-                row = row.child(ui::token_span(theme, text, kind));
+                row = row.child(ui::token_span(theme, text.clone(), *kind));
             }
             body_lines_column = body_lines_column.child(row);
         }
@@ -448,7 +482,9 @@ impl Render for ResponseView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(this.body_text()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            (*this.body_text()).clone(),
+                        ));
                         cx.notify();
                     }),
                 ),
@@ -836,3 +872,9 @@ impl Render for ResponseView {
 }
 
 impl EventEmitter<ResponseEvent> for ResponseView {}
+
+impl ::ui::ThemedView for ResponseView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
+    }
+}

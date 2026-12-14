@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
+use ::ui::ThemedView as _;
 
 impl Shell {
     pub(crate) fn setting_text_mut(&mut self, field: SettingField) -> &mut String {
@@ -166,43 +167,51 @@ impl Shell {
         self.settings.theme_style = theme_style_of(id);
         self.theme =
             Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
-        let theme = self.theme;
-        self.panels
-            .collections
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .runner
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .mock
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .git
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .environments
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .history
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .cookies
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        for tab in &self.workbench.tabs.items {
-            tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.response
-                .update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.websocket
-                .update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.grpc.update(cx, |view, cx| view.set_theme(theme, cx));
-        }
+        self.propagate_theme(cx);
         self.persist_settings();
         self.status_left = format!("style tema: {}", id.label()).into();
         cx.notify();
     }
-    pub(crate) fn persist_settings(&self) {
+    /// Satu pintu propagasi tema ke semua panel + tab.
+    pub(crate) fn propagate_theme(&self, cx: &mut Context<Self>) {
+        let theme = self.theme;
+        self.panels
+            .collections
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .runner
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .mock
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .git
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .environments
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .history
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        self.panels
+            .cookies
+            .update(cx, |view, cx| view.apply_theme(theme, cx));
+        for tab in &self.workbench.tabs.items {
+            tab.editor
+                .update(cx, |view, cx| view.apply_theme(theme, cx));
+            tab.response
+                .update(cx, |view, cx| view.apply_theme(theme, cx));
+            tab.websocket
+                .update(cx, |view, cx| view.apply_theme(theme, cx));
+            tab.grpc.update(cx, |view, cx| view.apply_theme(theme, cx));
+        }
+    }
+
+    pub(crate) fn persist_settings(&mut self) {
         if let Some(uc) = &self.container.manage_settings {
-            let _ = uc.execute_save(&self.settings);
+            if let Err(error) = uc.execute_save(&self.settings) {
+                self.status_left = format!("gagal simpan settings: {error}").into();
+            }
         }
     }
     /// Hubungkan sesi WebSocket tab: thread latar menjalankan
@@ -321,36 +330,7 @@ impl Shell {
         let id = self.theme.style_id;
         self.theme =
             Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
-        let theme = self.theme;
-        self.panels
-            .collections
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .runner
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .mock
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .git
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .environments
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .history
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        self.panels
-            .cookies
-            .update(cx, |view, cx| view.set_theme(theme, cx));
-        for tab in &self.workbench.tabs.items {
-            tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.response
-                .update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.websocket
-                .update(cx, |view, cx| view.set_theme(theme, cx));
-            tab.grpc.update(cx, |view, cx| view.set_theme(theme, cx));
-        }
+        self.propagate_theme(cx);
         cx.notify();
     }
 }

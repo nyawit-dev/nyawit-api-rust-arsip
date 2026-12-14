@@ -4,12 +4,6 @@
 use crate::*;
 
 impl CollectionsView {
-    /// Ganti style tema live dari shell (Settings): tema baru
-    /// membawa palet + kontrak komponen style terpilih.
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
-    }
     pub fn new(theme: Theme, collections: Vec<Collection>, cx: &mut Context<Self>) -> Self {
         let expanded = (0..collections.len())
             .map(|index| format!("{index}:"))
@@ -86,5 +80,11 @@ impl CollectionsView {
             ActiveField::SettingsApp => self.settings.as_mut().map(|s| &mut s.app_text),
             ActiveField::None => None,
         }
+    }
+}
+
+impl ::ui::ThemedView for CollectionsView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
     }
 }

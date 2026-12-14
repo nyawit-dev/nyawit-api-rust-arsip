@@ -30,4 +30,6 @@ pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeS
 pub use textedit::TextCursor;
 pub use theme::Theme;
 
-pub use component::{Button, Chip, Component, EmptyState, NavRailItem, SectionTitle};
+pub use component::{
+    Button, Chip, Component, EmptyState, Field, NavRailItem, SectionTitle, ThemedView,
+};

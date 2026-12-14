@@ -253,7 +253,7 @@ impl Shell {
                     c.clone()
                 },
             );
-        let _ = uc.execute_save(&target);
+        Shell::report_save(&mut self.status_left, uc.execute_save(&target), "simpan");
         if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             let editor = tab.editor.clone();
             editor.update(cx, feature_editor::EditorView::mark_saved);
@@ -284,7 +284,11 @@ impl Shell {
                         sync.last_synced = nyawit_core::now_timestamp();
                     }
                     if let Some(storage) = &self.container.storage {
-                        let _ = storage.save_collection(&imported.collection);
+                        Shell::report_save(
+                            &mut self.status_left,
+                            storage.save_collection(&imported.collection),
+                            "simpan",
+                        );
                     }
                 }
                 let count = imported.collection.requests.len();
@@ -354,6 +358,17 @@ impl Shell {
     }
     /// Snapshot sesi (tab aktif/tertutup/recent/runner config) ke
     /// `session.yaml` untuk restore saat aplikasi dibuka lagi.
+    /// Laporkan error simpan ke status bar (tidak ditelan).
+    pub(crate) fn report_save<E: std::fmt::Display>(
+        status: &mut SharedString,
+        result: Result<(), E>,
+        what: &str,
+    ) {
+        if let Err(error) = result {
+            *status = format!("gagal {what}: {error}").into();
+        }
+    }
+
     pub(crate) fn persist_session(&mut self, cx: &mut Context<Self>) {
         self.session.tabs = self
             .workbench
@@ -581,7 +596,11 @@ impl Shell {
                 merged.active.clone_from(&self.workspace.registry.active);
                 self.workspace.registry = merged;
             }
-            let _ = storage.save_registry(&self.workspace.registry);
+            Shell::report_save(
+                &mut self.status_left,
+                storage.save_registry(&self.workspace.registry),
+                "simpan",
+            );
         }
     }
 }

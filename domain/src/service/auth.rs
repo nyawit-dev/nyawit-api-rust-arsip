@@ -183,71 +183,8 @@ pub fn signing_body(request: &ApiRequest) -> Vec<u8> {
 // Primitif encoding/crypto bersama
 // ---------------------------------------------------------------------
 
-/// Base64 standar (RFC 4648) tanpa dependensi tambahan.
-#[must_use]
-pub fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        out.push(TABLE[(b[0] >> 2) as usize] as char);
-        out.push(TABLE[(((b[0] & 0x03) << 4) | (b[1] >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b[1] & 0x0f) << 2) | (b[2] >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b[2] & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-#[must_use]
-pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    fn value(byte: u8) -> Option<u32> {
-        Some(match byte {
-            b'A'..=b'Z' => u32::from(byte - b'A'),
-            b'a'..=b'z' => u32::from(byte - b'a') + 26,
-            b'0'..=b'9' => u32::from(byte - b'0') + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        })
-    }
-    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    let mut out = Vec::new();
-    for chunk in cleaned.chunks(4) {
-        if chunk.len() < 2 {
-            return None;
-        }
-        let mut acc = 0u32;
-        let mut count = 0usize;
-        for byte in chunk {
-            if *byte == b'=' {
-                break;
-            }
-            acc = (acc << 6) | value(*byte)?;
-            count += 1;
-        }
-        acc <<= 6 * (4 - count);
-        out.push(u8::try_from(acc >> 16).ok()?);
-        if count > 2 {
-            out.push(u8::try_from((acc >> 8) & 0xff).ok()?);
-        }
-        if count > 3 {
-            out.push(u8::try_from(acc & 0xff).ok()?);
-        }
-    }
-    Some(out)
-}
+/// Base64: satu implementasi di `crate::encoding`.
+pub use crate::encoding::{base64_decode, base64_encode};
 
 #[must_use]
 pub fn hex_encode(input: &[u8]) -> String {

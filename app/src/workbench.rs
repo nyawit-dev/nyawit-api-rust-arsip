@@ -384,7 +384,11 @@ impl Shell {
                 .find(|candidate| candidate.name == request.name)
             {
                 existing.examples.clone_from(&request.examples);
-                let _ = storage.save_collection(collection);
+                Shell::report_save(
+                    &mut self.status_left,
+                    storage.save_collection(collection),
+                    "simpan",
+                );
                 self.workspace.collection_context = Some(collection.clone());
                 return true;
             }

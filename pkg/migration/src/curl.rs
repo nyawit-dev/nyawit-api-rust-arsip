@@ -70,51 +70,13 @@ fn shell_tokens(input: &str) -> Vec<String> {
 }
 
 fn base64_decode(input: &str) -> Option<String> {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut values = Vec::new();
-    for byte in input.bytes() {
-        if byte == b'=' {
-            break;
-        }
-        values.push(TABLE.iter().position(|candidate| *candidate == byte)? as u32);
-    }
-    let mut bytes = Vec::new();
-    for chunk in values.chunks(4) {
-        let mut accumulator = 0u32;
-        for (index, value) in chunk.iter().enumerate() {
-            accumulator |= value << (18 - 6 * index);
-        }
-        bytes.push((accumulator >> 16) as u8);
-        if chunk.len() > 2 {
-            bytes.push((accumulator >> 8) as u8);
-        }
-        if chunk.len() > 3 {
-            bytes.push(accumulator as u8);
-        }
-    }
-    String::from_utf8(bytes).ok()
+    String::from_utf8(domain::encoding::base64_decode(input)?).ok()
 }
 
 /// Encode base64 (dipakai codegen untuk Basic auth).
 #[must_use]
 pub fn base64_encode(input: &str) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let bytes = input.as_bytes();
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let accumulator = chunk
-            .iter()
-            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            << (8 * (3 - chunk.len()));
-        for index in 0..4 {
-            if index <= chunk.len() {
-                out.push(TABLE[((accumulator >> (18 - 6 * index)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+    domain::encoding::base64_encode(input.as_bytes())
 }
 
 const NO_VALUE_FLAGS: &[&str] = &[

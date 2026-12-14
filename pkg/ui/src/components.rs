@@ -4,7 +4,7 @@
 //! `ThemeStyle` style aktif (`theme.style()`), jadi button/chip/
 //! card/tab/nav/field/panel berubah bahasa komponen mengikuti
 //! style terpilih. Komponen kecil tanpa varian struktural
-//! (switch/checkbox/badge/snackbar/dialog) memakai token style
+//! (switch/checkbox/badge) memakai token style
 //! aktif (radius/border/shadow/tipografi label).
 //!
 //! Pola: komponen interaktif mengembalikan `Stateful<Div>` ber-id;
@@ -46,24 +46,6 @@ pub fn button(
     theme
         .style()
         .button(theme, id.into(), variant, icon_kind, text.into())
-}
-
-/// Tombol utama lama = filled (tanpa ikon; migrasi ke `button`).
-pub fn primary_button(
-    theme: &Theme,
-    id: &'static str,
-    text: impl Into<SharedString>,
-) -> Stateful<Div> {
-    button(theme, id, ButtonVariant::Filled, None, text)
-}
-
-/// Tombol sekunder lama = outlined (tanpa ikon; migrasi ke `button`).
-pub fn ghost_button(
-    theme: &Theme,
-    id: &'static str,
-    text: impl Into<SharedString>,
-) -> Stateful<Div> {
-    button(theme, id, ButtonVariant::Outlined, None, text)
 }
 
 /// Varian icon button (semantik bersama semua style).
@@ -385,91 +367,6 @@ pub fn badge(theme: &Theme, text: impl Into<SharedString>) -> Div {
 /// Titik badge (indikator dirty/aktif tanpa angka).
 pub fn dot_badge(color: Rgba) -> Div {
     div().size(px(8.)).rounded(px(999.)).bg(color)
-}
-
-/// Snackbar style aktif: inverse-surface, ikon, pesan, aksi teks
-/// opsional. Seluruh permukaan bisa diklik (handler pemanggil).
-pub fn snackbar(
-    theme: &Theme,
-    id: impl Into<ElementId>,
-    icon_kind: Icon,
-    message: impl Into<SharedString>,
-    action: Option<&str>,
-) -> Stateful<Div> {
-    let tokens = theme.tokens();
-    let message: SharedString = message.into();
-    let mut element = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .rounded(px(tokens.radius_chip))
-        .bg(theme.inverse_surface)
-        .cursor_pointer()
-        .child(icon(icon_kind, icon_size::MEDIUM, theme.inverse_on_surface))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .text_size(theme.text(typography::BODY_MEDIUM))
-                .line_height(theme.line(typography::BODY_MEDIUM))
-                .font_family(tokens.label_font())
-                .text_color(theme.inverse_on_surface)
-                .child(message),
-        );
-    element = apply_shadow(element, &tokens, theme, 2);
-    if tokens.border_width >= 3. {
-        element = bordered(element, 3., theme.outline);
-    }
-    if let Some(action) = action {
-        element = element.child(small_label(theme, action, theme.inverse_primary));
-    }
-    element
-}
-
-/// Permukaan dialog style aktif: radius kartu, surface-container-
-/// high, judul + isi mengikuti tipografi label style.
-pub fn dialog_surface(
-    theme: &Theme,
-    title: impl Into<SharedString>,
-    body: impl Into<SharedString>,
-) -> Div {
-    let tokens = theme.tokens();
-    let title: SharedString = title.into();
-    let body: SharedString = body.into();
-    let element = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .p_6()
-        .rounded(px(tokens.radius_card))
-        .bg(theme.surface_container_high)
-        .child(
-            div()
-                .text_size(theme.text(typography::HEADLINE_SMALL))
-                .line_height(theme.line(typography::HEADLINE_SMALL))
-                .font_weight(tokens.label_weight)
-                .font_family(tokens.label_font())
-                .text_color(theme.on_surface)
-                .child(SharedString::from(tokens.transform_label(&title))),
-        )
-        .child(
-            div()
-                .text_size(theme.text(typography::BODY_MEDIUM))
-                .line_height(theme.line(typography::BODY_MEDIUM))
-                .font_family(tokens.label_font())
-                .text_color(theme.on_surface_variant)
-                .child(body),
-        );
-    let element = apply_shadow(element, &tokens, theme, 2);
-    if tokens.border_width >= 3. {
-        bordered(element, 3., theme.outline)
-    } else {
-        element
-    }
 }
 
 /// Judul seksi bersama: ikon primary + label title-small style.
@@ -937,7 +834,8 @@ fn menu_item_tone(
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
-        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
+        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)))
+        .tab_index(0);
     if let Some(icon_kind) = icon_kind {
         element = element.child(icon(
             icon_kind,

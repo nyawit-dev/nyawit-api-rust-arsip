@@ -63,11 +63,6 @@ pub struct GitView {
 }
 
 impl GitView {
-    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.notify();
-    }
-
     pub fn new(theme: Theme, dir: String, cx: &mut Context<Self>) -> Self {
         Self {
             theme,
@@ -500,5 +495,11 @@ impl Render for GitView {
             );
         }
         components::scroll_area("git-scroll", 640., column)
+    }
+}
+
+impl ::ui::ThemedView for GitView {
+    fn theme_mut(&mut self) -> &mut Theme {
+        &mut self.theme
     }
 }

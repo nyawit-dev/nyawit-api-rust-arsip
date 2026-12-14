@@ -9,7 +9,7 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-pub(crate) use ::ui::components::{self, ButtonVariant, TextField};
+pub(crate) use ::ui::components::{self, ButtonVariant};
 pub(crate) use ::ui::icons::{icon, icon_size, Icon};
 pub(crate) use ::ui::style::{bordered_right, StyleId};
 pub(crate) use ::ui::theme::typography;

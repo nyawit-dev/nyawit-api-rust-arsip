@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
+use ::ui::Component as _;
 
 impl Shell {
     pub(crate) fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -186,8 +187,7 @@ impl Shell {
         field: SettingField,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.settings_ui.active_setting == Some(field));
-        spec.leading = Some(match field {
+        let leading = match field {
             SettingField::ProxyUrl
             | SettingField::ProxyBypass
             | SettingField::ProxyPac
@@ -205,9 +205,17 @@ impl Shell {
             | SettingField::WorkspaceDocs
             | SettingField::WorkspaceVars => Icon::Layers,
             SettingField::TerminalInput => Icon::Terminal,
-        });
+        };
         div().w_full().min_w_0().child(
-            components::outlined_text_field(&theme, id, &spec).on_mouse_down(
+            ::ui::Field::new(
+                id,
+                label,
+                value,
+                self.settings_ui.active_setting == Some(field),
+            )
+            .leading(leading)
+            .render(&theme)
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.settings_ui.active_setting = Some(field);

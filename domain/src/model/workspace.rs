@@ -18,12 +18,11 @@ pub const DEFAULT_WORKSPACE: &str = "Utama";
 /// Slug folder workspace dari nama (huruf kecil, non-alfanumerik
 /// menjadi `-`, tanpa `-` di ujung).
 pub fn workspace_slug(name: &str) -> String {
+    let raw = crate::service::encoding::slugify(name);
     let mut slug = String::new();
-    for ch in name.chars() {
-        if ch.is_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
+    for ch in raw.chars() {
+        if ch != '-' || (!slug.is_empty() && !slug.ends_with('-')) {
+            slug.push(ch);
         }
     }
     let slug = slug.trim_end_matches('-').to_string();

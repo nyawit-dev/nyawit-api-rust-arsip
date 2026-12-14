@@ -111,7 +111,7 @@ impl Shell {
         let name = mock.name.clone();
         let routes = mock.routes.len();
         mocks.push(mock);
-        let _ = storage.save_mocks(&mocks);
+        Shell::report_save(&mut self.status_left, storage.save_mocks(&mocks), "simpan");
         let view = self.panels.mock.clone();
         view.update(cx, |view, cx| view.set_mocks(mocks, cx));
         self.nav.go(SidebarSection::Mock);

@@ -79,46 +79,7 @@ impl DataWatcher {
 /// tunggal/ganda, komentar `#`. Nilai tanpa quote: komentar
 /// ` #...` di akhir dibuang.
 pub fn parse_dotenv(text: &str) -> Vec<(String, String)> {
-    let mut vars = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line).trim();
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty()
-            || !key
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        {
-            continue;
-        }
-        let value = value.trim();
-        // Nilai ter-quote boleh diikuti komentar: 'x' # catatan.
-        let value = if value.starts_with(['"', '\'']) {
-            let quote = value.chars().next().unwrap_or('"');
-            match value[1..].find(quote) {
-                Some(end) => &value[..end + 2],
-                None => value,
-            }
-        } else {
-            value
-        };
-        let value = if value.len() >= 2
-            && ((value.starts_with('"') && value.ends_with('"'))
-                || (value.starts_with('\'') && value.ends_with('\'')))
-        {
-            value[1..value.len() - 1].to_string()
-        } else {
-            value.split(" #").next().unwrap_or(value).trim().to_string()
-        };
-        vars.push((key.to_string(), value));
-    }
-    vars
+    domain::DotEnvDocument::parse(text).entries()
 }
 
 /// Baca `.env` bila ada (kosong bila tidak ada/gagal).

@@ -104,7 +104,7 @@ paling cepat dan menanggung hampir semua kekacauan.
 4. ✅ Overlay stack Vec<Overlay>, satu urutan Esc.
 5. ✅ WorkbenchState identitas stabil, buka request idempoten (D5).
 6. ✅ Settings nested stack + restore surface/panel/seksi + deep link.
-Plus quick win: helper bersama feature di pkg/ui, satukan base64/slug/
+Plus quick win ✅: helper bersama feature di pkg/ui, satukan base64/slug/
 percent/dotenv, cache body response, hapus dead code terbukti, adopsi
 primitif overlay pkg/ui di shell, state disabled+tab_index.
 

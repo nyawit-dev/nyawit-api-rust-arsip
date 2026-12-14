@@ -24,14 +24,16 @@ pub fn form_encode(input: &str) -> String {
     out
 }
 
+/// Percent-decode tunggal untuk seluruh workspace.
+/// `plus_as_space` untuk form/query, bukan untuk path/userinfo.
 #[must_use]
-pub fn form_decode(input: &str) -> String {
+pub fn percent_decode(input: &str, plus_as_space: bool) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'+' => {
+            b'+' if plus_as_space => {
                 out.push(b' ');
                 i += 1;
             }
@@ -165,6 +167,100 @@ pub fn parse_key_value_lines(text: &str) -> Vec<KeyValue> {
             }
         })
         .collect()
+}
+
+/// Slug nama file: alfanumerik huruf kecil, sisanya `-`
+/// (semantik nama file lama dipertahankan persis).
+#[must_use]
+pub fn slugify(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Base64 standar RFC 4648, satu implementasi workspace.
+#[must_use]
+pub fn base64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        out.push(B64_TABLE[(n >> 18) as usize & 63] as char);
+        out.push(B64_TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            B64_TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64_TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Decode base64 standar + url-safe, whitespace diabaikan,
+/// padding opsional. Satu implementasi workspace.
+pub fn base64_decode_result(text: &str) -> Result<Vec<u8>, String> {
+    let mut values: Vec<u8> = Vec::new();
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch == '=' {
+            continue;
+        }
+        let value = match ch {
+            'A'..='Z' => ch as u8 - b'A',
+            'a'..='z' => ch as u8 - b'a' + 26,
+            '0'..='9' => ch as u8 - b'0' + 52,
+            '+' | '-' => 62,
+            '/' | '_' => 63,
+            other => return Err(format!("karakter base64 tidak valid: {other}")),
+        };
+        values.push(value);
+    }
+    if values.len() % 4 == 1 {
+        return Err("panjang base64 tidak valid".to_string());
+    }
+    let mut out = Vec::new();
+    for chunk in values.chunks(4) {
+        let mut n: u32 = 0;
+        for i in 0..4 {
+            n = (n << 6) | u32::from(*chunk.get(i).unwrap_or(&0));
+        }
+        out.push(u8::try_from(n >> 16).unwrap_or_default());
+        if chunk.len() > 2 {
+            out.push(u8::try_from((n >> 8) & 0xff).unwrap_or_default());
+        }
+        if chunk.len() > 3 {
+            out.push(u8::try_from(n & 0xff).unwrap_or_default());
+        }
+    }
+    Ok(out)
+}
+
+/// Varian Option dari `base64_decode_result`.
+#[must_use]
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    base64_decode_result(text).ok()
+}
+
+/// Form-decode = percent-decode dengan `+` sebagai spasi.
+#[must_use]
+pub fn form_decode(input: &str) -> String {
+    percent_decode(input, true)
 }
 
 #[cfg(test)]
