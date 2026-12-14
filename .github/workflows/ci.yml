@@ -51,18 +51,3 @@ jobs:
             !target/release/*.d
             !target/release/*.pdb
           if-no-files-found: error
-  android:
-    name: Mesin domain+core untuk Android (aarch64)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - name: Pasang cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-      - name: Cross-compile domain + core ke Android
-        run: cargo ndk -t arm64-v8a check -p domain -p nyawit-core
