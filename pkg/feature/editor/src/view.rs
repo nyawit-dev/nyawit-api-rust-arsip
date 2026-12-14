@@ -122,7 +122,7 @@ impl EditorView {
             value.to_string()
         }
     }
-    /// Daftar variabel aktif (nama, preview_nilai) dari shell untuk
+    /// Daftar variabel aktif (nama, `preview_nilai`) dari shell untuk
     /// autocomplete & preview `{{variabel}}` di URL dan field kode.
     pub fn set_available_vars(&mut self, vars: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.available_vars = vars;

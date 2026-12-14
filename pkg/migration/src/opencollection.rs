@@ -489,6 +489,7 @@ pub fn import_opencollection(text_input: &str) -> Result<ImportedCollection, Str
         collection,
         environments: Vec::new(),
         format: crate::ImportFormat::OpenCollection,
+        warnings: Vec::new(),
     })
 }
 

@@ -315,6 +315,7 @@ pub fn import_wsdl(text_input: &str) -> Result<ImportedCollection, String> {
         },
         environments: Vec::new(),
         format: crate::ImportFormat::Wsdl,
+        warnings: Vec::new(),
     })
 }
 

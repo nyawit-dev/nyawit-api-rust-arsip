@@ -1,5 +1,11 @@
-# Mesin ini tidak punya Visual Studio Build Tools (link.exe), jadi
-# proyek memakai toolchain GNU yang sudah terpasang di rustup.
-# Rustup memilih toolchain ini otomatis saat berada di folder proyek.
+# Channel harus nama toolchain yang dikenal semua mesin/CI.
+# Nama ber-target seperti "stable-x86_64-pc-windows-gnu" membuat
+# rustup di Linux/macOS/Windows CI gagal ("target tuple in
+# channel name"). Mesin Windows tanpa Visual Studio Build Tools
+# yang butuh toolchain GNU: pasang sekali per mesin dengan
+#   rustup toolchain install stable-x86_64-pc-windows-gnu
+#   rustup override set stable-x86_64-pc-windows-gnu
+# Override lokal itu menang atas file ini dan tidak ikut repo.
 [toolchain]
-channel = "stable-x86_64-pc-windows-gnu"
+channel = "stable"
+components = ["rustfmt", "clippy"]

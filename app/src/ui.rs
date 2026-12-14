@@ -90,7 +90,11 @@ pub fn request_tab(
         .max_w(px(240.))
         .h(px(36.))
         .pl_3()
-        .pr(if close_button.is_some() { px(6.) } else { px(12.) })
+        .pr(if close_button.is_some() {
+            px(6.)
+        } else {
+            px(12.)
+        })
         .rounded(px(theme.tokens().radius_nav))
         .bg(bg)
         .text_color(fg)

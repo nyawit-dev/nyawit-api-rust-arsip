@@ -41,11 +41,16 @@ pub struct BruBlock {
 /// Pecah teks `.bru` menjadi blok-blok berurutan.
 #[must_use]
 pub fn parse_bru_blocks(text: &str) -> Vec<BruBlock> {
+    // File dari editor Windows sering ber-BOM; tanpa dibuang,
+    // blok pertama (biasanya `meta`) tidak dikenali.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut blocks = Vec::new();
     let mut current: Option<(String, Vec<String>)> = None;
     for line in text.lines() {
         if let Some((name, lines)) = &mut current {
-            if line == "}" || line == "]" {
+            // Penutup blok di kolom 0 (boleh ada spasi ekor);
+            // `}` berindentasi adalah isi body/script.
+            if line.trim_end() == "}" || line.trim_end() == "]" {
                 blocks.push(BruBlock {
                     name: std::mem::take(name),
                     content: dedent(lines),
@@ -107,7 +112,7 @@ fn parse_dictionary(content: &str) -> Vec<(String, String, bool)> {
     let mut rows = Vec::new();
     for line in content.lines() {
         let line = line.trim();
-        if line.is_empty() {
+        if line.is_empty() || line.starts_with("//") {
             continue;
         }
         let (enabled, line) = match line.strip_prefix('~') {
@@ -561,50 +566,163 @@ fn parse_bru_scope(text: &str) -> BruScope {
     }
 }
 
-fn collect_bru_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("gagal membaca folder {}: {e}", dir.display()))?
+/// Folder yang tidak pernah berisi request Bruno: repo git,
+/// dependensi, hasil build, folder tersembunyi.
+fn skip_dir(path: &Path) -> bool {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .is_some_and(|name| {
+            name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target")
+        })
+}
+
+/// Kumpulkan file `.bru` rekursif (folder bersarang berapa pun
+/// dalam), ekstensi tidak peka huruf besar/kecil (`.BRU` dari
+/// Windows tetap terbaca). Subfolder yang tidak terbaca jadi
+/// peringatan, bukan menggagalkan seluruh import.
+fn collect_bru_files(dir: &Path, out: &mut Vec<PathBuf>, warnings: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            warnings.push(format!(
+                "folder {} dilewati: gagal dibaca ({error})",
+                dir.display()
+            ));
+            return;
+        }
+    };
+    let mut paths: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .collect();
-    entries.sort();
-    for path in entries {
+    paths.sort();
+    for path in paths {
         if path.is_dir() {
-            collect_bru_files(&path, out)?;
-        } else if path.extension().is_some_and(|ext| ext == "bru") {
+            if !skip_dir(&path) {
+                collect_bru_files(&path, out, warnings);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("bru"))
+        {
             out.push(path);
         }
     }
-    Ok(())
+}
+
+/// Cari `bruno.json` di subfolder (maks 3 tingkat): pengguna
+/// sering memilih folder induk proyek, bukan folder collection.
+fn find_bruno_roots(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() && !skip_dir(&path) {
+            if path.join("bruno.json").is_file() {
+                out.push(path.clone());
+            }
+            find_bruno_roots(&path, depth + 1, out);
+        }
+    }
 }
 
 /// Import folder collection Bruno utuh: `bruno.json` (nama),
 /// `collection.bru` (scope collection), `folder.bru` per folder,
-/// file request `.bru` (folder bersarang -> `request.folder`),
-/// `environments/*.bru` -> environment kita.
+/// file request `.bru` rekursif (folder bersarang ->
+/// `request.folder`), `environments/*.bru` -> environment kita.
+///
+/// Tahan banting terhadap proyek Bruno nyata: memilih folder
+/// induk proyek diteruskan ke subfolder ber-`bruno.json`, satu
+/// file `.bru` rusak dilewati dengan peringatan (bukan
+/// menggagalkan semua), ekstensi `.BRU` huruf besar terbaca,
+/// BOM/CRLF Windows ditoleransi.
 #[allow(clippy::too_many_lines)]
 pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
     if !dir.is_dir() {
-        return Err(format!("{} bukan folder collection Bruno", dir.display()));
+        return Err(format!(
+            "folder {} tidak ditemukan atau bukan folder; pilih folder collection Bruno \
+             (yang berisi bruno.json + file .bru), file bruno.json-nya, atau satu file .bru",
+            dir.display()
+        ));
     }
+    // Folder induk proyek: tidak ada bruno.json di sini, cari di
+    // subfolder. Satu kandidat -> pakai itu; banyak -> minta
+    // pengguna memilih yang spesifik, jangan menebak.
+    if !dir.join("bruno.json").is_file() {
+        let mut roots = Vec::new();
+        find_bruno_roots(dir, 1, &mut roots);
+        match roots.len() {
+            1 => {
+                let root = roots.remove(0);
+                let mut imported = import_bruno_dir(&root)?;
+                imported.warnings.insert(
+                    0,
+                    format!(
+                        "folder {} tidak berisi bruno.json; collection Bruno ditemukan \
+                         di subfolder {} dan itu yang diimport",
+                        dir.display(),
+                        root.display()
+                    ),
+                );
+                return Ok(imported);
+            }
+            n if n > 1 => {
+                let list = roots
+                    .iter()
+                    .map(|root| root.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "di folder {} ada {n} collection Bruno ({list}); \
+                     pilih salah satu folder collection-nya langsung",
+                    dir.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    let mut warnings = Vec::new();
     let mut name = dir.file_name().map_or_else(
         || "Import Bruno".to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    if let Ok(text) = std::fs::read_to_string(dir.join("bruno.json")) {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(json_name) = value.get("name").and_then(serde_json::Value::as_str) {
-                if !json_name.trim().is_empty() {
-                    name = json_name.to_string();
+    match std::fs::read(dir.join("bruno.json")) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(value) => {
+                    if let Some(json_name) = value.get("name").and_then(serde_json::Value::as_str) {
+                        if !json_name.trim().is_empty() {
+                            name = json_name.to_string();
+                        }
+                    }
                 }
+                Err(error) => warnings.push(format!(
+                    "bruno.json di {} tidak terbaca ({error}); nama collection \
+                     memakai nama folder",
+                    dir.display()
+                )),
             }
         }
+        Err(_) => warnings.push(format!(
+            "tidak ada bruno.json di {}; folder diperlakukan sebagai collection Bruno \
+             dari file .bru-nya saja",
+            dir.display()
+        )),
     }
     let mut collection = Collection {
         name,
         ..Collection::default()
     };
-    if let Ok(text) = std::fs::read_to_string(dir.join("collection.bru")) {
-        let scope = parse_bru_scope(&text);
+    if let Ok(bytes) = std::fs::read(dir.join("collection.bru")) {
+        let scope = parse_bru_scope(&String::from_utf8_lossy(&bytes));
         collection.auth = scope.auth;
         collection.headers = scope.headers;
         collection.docs = scope.docs;
@@ -616,7 +734,8 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
     }
 
     let mut files = Vec::new();
-    collect_bru_files(dir, &mut files)?;
+    collect_bru_files(dir, &mut files, &mut warnings);
+    let found = files.len();
     let mut environments = Vec::new();
     let mut folders: BTreeMap<String, Folder> = BTreeMap::new();
     let mut requests: Vec<(String, u32, String, ApiRequest)> = Vec::new();
@@ -627,24 +746,38 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect();
         let file_name = parts.last().cloned().unwrap_or_default();
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("gagal membaca {}: {e}", path.display()))?;
-        if parts.first().is_some_and(|part| part == "environments") {
+        // Baca lossy: satu file non-UTF8 tidak boleh menggagalkan
+        // seluruh folder.
+        let text = match std::fs::read(&path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => {
+                warnings.push(format!(
+                    "{} dilewati: gagal dibaca ({error})",
+                    relative.display()
+                ));
+                continue;
+            }
+        };
+        let folder_name = if parts.len() > 1 {
+            parts[..parts.len() - 1].join("/")
+        } else {
+            String::new()
+        };
+        // Environment: file langsung di folder bernama
+        // `environments`, di tingkat mana pun.
+        if parts.len() >= 2 && parts[parts.len() - 2].eq_ignore_ascii_case("environments") {
             let env_name = Path::new(&file_name)
                 .file_stem()
                 .map_or_else(|| file_name.clone(), |s| s.to_string_lossy().into_owned());
             environments.push(parse_bru_environment(&text, &env_name));
             continue;
         }
-        if file_name == "collection.bru" && parts.len() == 1 {
-            continue;
-        }
-        let folder_name = if parts.len() > 1 {
-            parts[..parts.len() - 1].join("/")
-        } else {
-            String::new()
-        };
-        if file_name == "folder.bru" {
+        // `folder.bru`, dan `collection.bru` di subfolder,
+        // adalah scope folder itu; `collection.bru` di akar
+        // sudah diproses di atas.
+        if file_name.eq_ignore_ascii_case("folder.bru")
+            || file_name.eq_ignore_ascii_case("collection.bru")
+        {
             if !folder_name.is_empty() {
                 let scope = parse_bru_scope(&text);
                 folders.insert(
@@ -667,8 +800,13 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
         let fallback = Path::new(&file_name)
             .file_stem()
             .map_or_else(|| file_name.clone(), |s| s.to_string_lossy().into_owned());
-        let mut request = parse_bru_request(&text, &fallback)
-            .map_err(|e| format!("{}: {e}", relative.display()))?;
+        let mut request = match parse_bru_request(&text, &fallback) {
+            Ok(request) => request,
+            Err(error) => {
+                warnings.push(format!("{} dilewati: {error}", relative.display()));
+                continue;
+            }
+        };
         if !folder_name.is_empty() {
             folders
                 .entry(folder_name.clone())
@@ -681,8 +819,17 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
         requests.push((folder_name, bru_seq(&text), file_name, request));
     }
     if requests.is_empty() && environments.is_empty() {
+        let skipped = if warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" Yang dilewati: {}.", warnings.join("; "))
+        };
         return Err(format!(
-            "tidak ada file request .bru di {} (folder Bruno?)",
+            "tidak ada file request .bru yang bisa dibaca di folder {} \
+             (sudah dicari rekursif termasuk semua subfolder; {found} file .bru \
+             ditemukan).{skipped} Pastikan folder yang dipilih adalah folder \
+             collection Bruno (berisi bruno.json + file .bru), bukan folder \
+             induk proyeknya",
             dir.display()
         ));
     }
@@ -712,6 +859,7 @@ pub fn import_bruno_dir(dir: &Path) -> Result<ImportedCollection, String> {
         collection,
         environments,
         format: crate::ImportFormat::Bruno,
+        warnings,
     })
 }
 
@@ -888,6 +1036,91 @@ docs {
         assert!(matches!(imported.collection.auth, Auth::Bearer { .. }));
         assert_eq!(imported.environments.len(), 1);
         assert_eq!(imported.environments[0].name, "lokal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fixture_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nyawit-bruno-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir fixture");
+        dir
+    }
+
+    #[test]
+    fn import_bruno_nyata_bersarang_bom_huruf_besar_dan_file_rusak() {
+        // Proyek Bruno nyata: folder bersarang dalam, ekstensi
+        // .BRU huruf besar (Windows), BOM, CRLF, auth/vars/script,
+        // satu file rusak dan satu draft kosong yang harus
+        // dilewati dengan peringatan, bukan menggagalkan semua.
+        let root = fixture_dir("nyata");
+        let dir = root.join("proyek").join("collection");
+        std::fs::create_dir_all(dir.join("Produk/Sub")).expect("mkdir nested");
+        std::fs::create_dir_all(dir.join("environments")).expect("mkdir env");
+        std::fs::create_dir_all(dir.join(".git")).expect("mkdir git");
+        std::fs::write(
+            dir.join("bruno.json"),
+            "\u{feff}{\"version\":\"1\",\"name\":\"API Nyata\",\"type\":\"collection\"}",
+        )
+        .expect("bruno.json");
+        std::fs::write(
+            dir.join("Produk/Sub/detail.BRU"),
+            "\u{feff}meta {\r\n  name: Detail\r\n  type: http\r\n  seq: 2\r\n}\r\n\r\nget {\r\n  url: {{baseUrl}}/produk/1\r\n  body: none\r\n  auth: inherit\r\n}\r\n",
+        )
+        .expect("detail");
+        std::fs::write(dir.join("Produk/daftar.bru"), REQUEST).expect("daftar");
+        std::fs::write(dir.join("rusak.bru"), "ini bukan file bru sama sekali {{{").expect("rusak");
+        std::fs::write(dir.join("draft.bru"), "meta {\n  name: Draft\n}\n").expect("draft");
+        std::fs::write(
+            dir.join(".git/abaikan.bru"),
+            "get {\n  url: https://x.y/\n}\n",
+        )
+        .expect("git bru");
+        std::fs::write(
+            dir.join("environments/produksi.bru"),
+            "vars {\n  baseUrl: https://api.contoh.id\n}\n\nvars:secret [\n  token\n]\n",
+        )
+        .expect("env");
+
+        // Memilih folder induk proyek harus diteruskan ke
+        // subfolder collection-nya.
+        let imported = import_bruno_dir(&root.join("proyek")).expect("import induk");
+        assert_eq!(imported.collection.name, "API Nyata");
+        assert_eq!(imported.collection.requests.len(), 2);
+        assert!(imported
+            .collection
+            .requests
+            .iter()
+            .any(|r| r.folder.as_deref() == Some("Produk/Sub")));
+        assert_eq!(imported.environments.len(), 1);
+        assert_eq!(imported.environments[0].secrets, vec!["token".to_string()]);
+        assert!(
+            imported.warnings.iter().any(|w| w.contains("rusak.bru")),
+            "{:?}",
+            imported.warnings
+        );
+        assert!(
+            imported.warnings.iter().any(|w| w.contains("draft.bru")),
+            "{:?}",
+            imported.warnings
+        );
+
+        // Memilih file bruno.json langsung juga harus bisa.
+        let via_json = crate::import_path(&dir.join("bruno.json")).expect("via bruno.json");
+        assert_eq!(via_json.collection.requests.len(), 2);
+
+        // Satu file .bru tunggal tetap bisa.
+        let single = crate::import_path(&dir.join("Produk/daftar.bru")).expect("satu file");
+        assert_eq!(single.collection.requests.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_bruno_folder_kosong_error_menyebut_folder_yang_dicari() {
+        let dir = fixture_dir("kosong");
+        let error = import_bruno_dir(&dir).expect_err("harus gagal");
+        assert!(error.contains("tidak ada file request .bru"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
+        assert!(error.contains("rekursif"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

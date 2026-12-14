@@ -1,1 +1,4 @@
 /target
+# Konfigurasi cargo per-mesin (path absolut); contohnya
+# .cargo/config.toml.example
+/.cargo/config.toml

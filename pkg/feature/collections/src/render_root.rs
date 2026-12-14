@@ -130,8 +130,7 @@ impl Render for CollectionsView {
             let shown_rename = self.display_value(ActiveField::Rename, &self.rename_text);
             sidebar = sidebar
                 .child(components::outlined_text_field(&theme, "rename-field", &{
-                    let mut spec =
-                        TextField::new("Nama baru (Enter simpan)", &shown_rename, true);
+                    let mut spec = TextField::new("Nama baru (Enter simpan)", &shown_rename, true);
                     spec.leading = Some(Icon::Edit);
                     spec
                 }))

@@ -197,11 +197,7 @@ impl Shell {
         cx.notify();
     }
     /// Ganti aksen color palette aplikasi (None = bawaan style).
-    pub(crate) fn apply_accent_palette(
-        &mut self,
-        accent: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn apply_accent_palette(&mut self, accent: Option<String>, cx: &mut Context<Self>) {
         self.settings.accent_palette = accent;
         let id = style_id_of(self.settings.theme_style);
         self.theme = Theme::for_style(id)
@@ -309,9 +305,15 @@ impl Shell {
         .detach();
     }
     pub(crate) fn pick_import_file(cx: &mut Context<Self>) {
-        Self::pick_path(true, false, "Pilih file import collection", cx, |this, path, cx| {
-            this.import_collection(&path, cx);
-        });
+        Self::pick_path(
+            true,
+            false,
+            "Pilih file import collection",
+            cx,
+            |this, path, cx| {
+                this.import_collection(&path, cx);
+            },
+        );
     }
     pub(crate) fn pick_import_folder(cx: &mut Context<Self>) {
         Self::pick_path(
@@ -325,45 +327,69 @@ impl Shell {
         );
     }
     pub(crate) fn pick_git_dir(cx: &mut Context<Self>) {
-        Self::pick_path(false, true, "Pilih folder repo Git", cx, |this, path, cx| {
-            let git = this.panels.git.clone();
-            git.update(cx, |view, cx| view.set_dir(path.clone(), cx));
-            this.status_left = format!("folder git: {path}").into();
-            cx.notify();
-        });
+        Self::pick_path(
+            false,
+            true,
+            "Pilih folder repo Git",
+            cx,
+            |this, path, cx| {
+                let git = this.panels.git.clone();
+                git.update(cx, |view, cx| view.set_dir(path.clone(), cx));
+                this.status_left = format!("folder git: {path}").into();
+                cx.notify();
+            },
+        );
     }
     pub(crate) fn pick_body_file(index: usize, cx: &mut Context<Self>) {
-        Self::pick_path(true, false, "Pilih file upload", cx, move |this, path, cx| {
-            if let Some(tab) = this.workbench.tabs.items.get(index) {
-                let editor = tab.editor.clone();
-                editor.update(cx, |view, cx| view.set_body_file_path(path, cx));
-            }
-            cx.notify();
-        });
+        Self::pick_path(
+            true,
+            false,
+            "Pilih file upload",
+            cx,
+            move |this, path, cx| {
+                if let Some(tab) = this.workbench.tabs.items.get(index) {
+                    let editor = tab.editor.clone();
+                    editor.update(cx, |view, cx| view.set_body_file_path(path, cx));
+                }
+                cx.notify();
+            },
+        );
     }
     pub(crate) fn pick_proto_file(index: usize, cx: &mut Context<Self>) {
-        Self::pick_path(true, false, "Pilih file .proto", cx, move |this, path, cx| {
-            if let Some(tab) = this.workbench.tabs.items.get(index) {
-                let grpc = tab.grpc.clone();
-                grpc.update(cx, |view, cx| view.set_proto_path(path, cx));
-            }
-            cx.notify();
-        });
+        Self::pick_path(
+            true,
+            false,
+            "Pilih file .proto",
+            cx,
+            move |this, path, cx| {
+                if let Some(tab) = this.workbench.tabs.items.get(index) {
+                    let grpc = tab.grpc.clone();
+                    grpc.update(cx, |view, cx| view.set_proto_path(path, cx));
+                }
+                cx.notify();
+            },
+        );
     }
     /// Pilih file CA kustom / sertifikat klien dari Preferences.
     pub(crate) fn pick_cert_file(ca: bool, cx: &mut Context<Self>) {
-        Self::pick_path(true, false, "Pilih file sertifikat", cx, move |this, path, cx| {
-            if ca {
-                this.settings_ui.custom_ca_text = path;
-            } else if this.settings_ui.client_certs_text.trim().is_empty() {
-                this.settings_ui.client_certs_text = format!("*={path}");
-            } else {
-                this.settings_ui.client_certs_text.push_str("\n*=");
-                this.settings_ui.client_certs_text.push_str(&path);
-            }
-            this.apply_settings_texts();
-            cx.notify();
-        });
+        Self::pick_path(
+            true,
+            false,
+            "Pilih file sertifikat",
+            cx,
+            move |this, path, cx| {
+                if ca {
+                    this.settings_ui.custom_ca_text = path;
+                } else if this.settings_ui.client_certs_text.trim().is_empty() {
+                    this.settings_ui.client_certs_text = format!("*={path}");
+                } else {
+                    this.settings_ui.client_certs_text.push_str("\n*=");
+                    this.settings_ui.client_certs_text.push_str(&path);
+                }
+                this.apply_settings_texts();
+                cx.notify();
+            },
+        );
     }
     /// Simpan editor .env ke folder data + muat ulang variabel.
     pub(crate) fn save_dotenv(&mut self, cx: &mut Context<Self>) {

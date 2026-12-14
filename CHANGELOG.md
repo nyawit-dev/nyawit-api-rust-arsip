@@ -2,6 +2,30 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.2.2] - 2026-12-14
+
+### Fixed
+- CI merah di semua runner: `rust-toolchain.toml` memakai
+  channel `stable-x86_64-pc-windows-gnu` yang tidak dikenal
+  rustup di mesin lain; sekarang `channel = "stable"` +
+  rustfmt/clippy. Mesin Windows tanpa Build Tools memakai
+  `rustup override set stable-x86_64-pc-windows-gnu` lokal.
+- `.cargo/config.toml` (path absolut satu mesin) keluar dari
+  repo dan di-gitignore; contohnya di
+  `.cargo/config.toml.example`. Salin kembali ke
+  `.cargo/config.toml` di mesin yang membutuhkannya.
+- Membuka proyek Bruno yang gagal "tidak ada file .bru":
+  pencarian `.bru` rekursif termasuk folder bersarang dalam,
+  ekstensi tidak peka huruf besar/kecil (`.BRU`), folder
+  induk proyek diteruskan ke subfolder ber-`bruno.json`,
+  file `bruno.json` dan satu file `.bru` bisa dipilih
+  langsung, folder OpenCollection (`opencollection.yml`)
+  dikenali, BOM/CRLF Windows ditoleransi, path terbungkus
+  tanda kutip dibersihkan. Satu file `.bru` rusak/draft
+  dilewati dengan peringatan yang ditampilkan, bukan
+  menggagalkan seluruh import; pesan error menyebut folder
+  yang dicari dan jumlah file yang ditemukan/dilewati.
+
 ## [1.2.1] - 2026-12-14
 
 Perbaikan UI dari tangkapan layar v1.2.0.

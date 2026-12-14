@@ -232,7 +232,8 @@ pub enum TextKeyOutcome {
 }
 
 /// Terapkan event keyboard GPUI ke `(text, cursor)` lengkap dengan
-/// panah, Home/End, Delete/Backspace, Ctrl+A/C/X/V, dan AltGr (`ctrl+alt`).
+/// panah, Home/End, Delete/Backspace, Ctrl+A/C/X/V, dan `AltGr` (`ctrl+alt`).
+#[allow(clippy::too_many_lines)]
 pub fn apply_text_key(
     text: &mut String,
     cursor: &mut TextCursor,

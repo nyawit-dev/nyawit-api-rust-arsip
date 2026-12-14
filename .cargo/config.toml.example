@@ -1,3 +1,8 @@
+# CONTOH konfigurasi lokal (tidak dipakai cargo). Salin menjadi
+# .cargo/config.toml di mesinmu bila perlu; file itu di-gitignore
+# karena isinya path absolut per-mesin dan merusak CI/mesin lain.
+# Sesuaikan path di bawah dengan mesinmu.
+#
 # Konfigurasi build untuk mesin tanpa Visual Studio Build Tools.
 #
 # 1. target-dir dipindah ke path tanpa spasi. Build script `gpui`

@@ -150,7 +150,7 @@ impl Shell {
                     this.container
                         .storage
                         .as_ref()
-                        .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().to_path_buf())
+                        .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().clone())
                 } else {
                     std::path::PathBuf::from(dir.trim())
                 };

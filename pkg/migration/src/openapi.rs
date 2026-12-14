@@ -504,6 +504,7 @@ pub fn import_openapi(text_input: &str) -> Result<ImportedCollection, String> {
         collection,
         environments: Vec::new(),
         format: crate::ImportFormat::OpenApi,
+        warnings: Vec::new(),
     })
 }
 

@@ -235,6 +235,7 @@ pub fn import_collection_zip(bytes: &[u8]) -> Result<ImportedCollection, String>
                 collection,
                 environments: Vec::new(),
                 format: crate::ImportFormat::Zip,
+                warnings: Vec::new(),
             });
         }
     }

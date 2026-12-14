@@ -112,6 +112,10 @@ pub struct ImportedCollection {
     pub collection: Collection,
     pub environments: Vec<Environment>,
     pub format: ImportFormat,
+    /// Masalah per-file yang dilewati saat import (mis. satu
+    /// file `.bru` rusak di folder Bruno): import tetap jalan,
+    /// pemanggil menampilkan daftar ini ke pengguna.
+    pub warnings: Vec<String>,
 }
 
 /// Format tujuan export collection.
@@ -286,6 +290,7 @@ pub fn import_text_as(
                         },
                         environments: vec![env],
                         format,
+                        warnings: Vec::new(),
                     });
                 }
             }
@@ -293,6 +298,7 @@ pub fn import_text_as(
                 collection: import_postman(text)?,
                 environments: Vec::new(),
                 format,
+                warnings: Vec::new(),
             })
         }
         ImportFormat::Bruno => {
@@ -305,6 +311,7 @@ pub fn import_text_as(
                     },
                     environments: vec![env],
                     format,
+                    warnings: Vec::new(),
                 });
             }
             let request = parse_bru_request(text, name_hint)?;
@@ -316,6 +323,7 @@ pub fn import_text_as(
                 },
                 environments: Vec::new(),
                 format,
+                warnings: Vec::new(),
             })
         }
         ImportFormat::OpenApi => import_openapi(text),
@@ -330,6 +338,7 @@ pub fn import_text_as(
                         collection,
                         environments: Vec::new(),
                         format,
+                        warnings: Vec::new(),
                     });
                 }
             }
@@ -346,6 +355,7 @@ pub fn import_text_as(
                 },
                 environments: vec![env],
                 format,
+                warnings: Vec::new(),
             })
         }
         ImportFormat::OpenCollection => import_opencollection(text),
@@ -360,6 +370,7 @@ pub fn import_text_as(
                 },
                 environments: Vec::new(),
                 format,
+                warnings: Vec::new(),
             })
         }
     }
@@ -381,11 +392,38 @@ pub fn import_text(text: &str, filename_hint: Option<&str>) -> Result<ImportedCo
     import_text_as(text, format, &name_hint)
 }
 
-/// Import dari path: folder = collection Bruno; file = deteksi
-/// otomatis dari isi + nama file.
+/// Import dari path: folder = collection Bruno (atau
+/// `OpenCollection` YAML); file `bruno.json` = folder
+/// collection-nya; file lain = deteksi otomatis dari isi +
+/// nama file.
 pub fn import_path(path: &Path) -> Result<ImportedCollection, String> {
+    if !path.exists() {
+        return Err(format!(
+            "path {} tidak ditemukan; periksa lagi folder/file yang dipilih \
+             (folder collection Bruno, file bruno.json, atau satu file .bru)",
+            path.display()
+        ));
+    }
     if path.is_dir() {
+        // Bruno format baru (OpenCollection): folder berisi
+        // opencollection.yml tanpa file .bru sama sekali.
+        for candidate in ["opencollection.yml", "opencollection.yaml"] {
+            let file = path.join(candidate);
+            if file.is_file() && !path.join("bruno.json").is_file() {
+                let text = std::fs::read_to_string(&file)
+                    .map_err(|e| format!("gagal membaca {}: {e}", file.display()))?;
+                return import_opencollection(&text);
+            }
+        }
         return import_bruno_dir(path);
+    }
+    if path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bruno.json"))
+    {
+        if let Some(parent) = path.parent() {
+            return import_bruno_dir(parent);
+        }
     }
     if path
         .extension()

@@ -13,7 +13,11 @@ pub(crate) enum OverlayAlign {
 
 impl Shell {
     pub(crate) fn rail_width(&self) -> f32 {
-        if self.compact() { 68. } else { 80. }
+        if self.compact() {
+            68.
+        } else {
+            80.
+        }
     }
     /// Lebar viewport < 1100: drawer sidebar otomatis ciut
     /// (rail saja) supaya panel utama tetap lega di 1024px.
@@ -457,11 +461,11 @@ impl Shell {
             .gap_2()
             .min_w_0()
             .flex_none()
-            .child(div().flex_none().child(icon(
-                Icon::Bolt,
-                icon_size::LARGE,
-                theme.primary,
-            )))
+            .child(
+                div()
+                    .flex_none()
+                    .child(icon(Icon::Bolt, icon_size::LARGE, theme.primary)),
+            )
             .child(
                 div()
                     .flex_1()

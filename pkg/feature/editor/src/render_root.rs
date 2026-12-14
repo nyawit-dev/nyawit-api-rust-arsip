@@ -111,6 +111,7 @@ impl Render for EditorView {
 impl EditorView {
     /// Baris pintar `{{variabel}}`: autocomplete saat mengetik `{{...`
     /// dan preview URL ter-resolve bila URL mengandung `{{...}}`.
+    #[allow(clippy::too_many_lines)]
     fn render_variable_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let theme = self.theme;
         let active_text = match self.active {
@@ -262,7 +263,10 @@ impl EditorView {
                     out.push_str("{{");
                     out.push_str(name);
                     out.push_str("}}");
-                    if !name.is_empty() && !name.starts_with('$') && !missing.iter().any(|m| m == name) {
+                    if !name.is_empty()
+                        && !name.starts_with('$')
+                        && !missing.iter().any(|m| m == name)
+                    {
                         missing.push(name.to_string());
                     }
                 }

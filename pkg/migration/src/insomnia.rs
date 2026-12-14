@@ -303,6 +303,7 @@ pub fn import_insomnia(text_input: &str) -> Result<ImportedCollection, String> {
         collection,
         environments,
         format: crate::ImportFormat::Insomnia,
+        warnings: Vec::new(),
     })
 }
 
@@ -356,6 +357,7 @@ pub fn import_insomnia_v5(text_input: &str) -> Result<ImportedCollection, String
         collection,
         environments,
         format: crate::ImportFormat::Insomnia,
+        warnings: Vec::new(),
     })
 }
 

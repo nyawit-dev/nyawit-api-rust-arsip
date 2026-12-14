@@ -125,11 +125,7 @@ impl Shell {
                         ButtonVariant::Outlined
                     },
                     Some(Icon::Palette),
-                    if self.compact() {
-                        "Tema"
-                    } else {
-                        "Palet"
-                    },
+                    if self.compact() { "Tema" } else { "Palet" },
                 )
                 .on_mouse_down(
                     MouseButton::Left,

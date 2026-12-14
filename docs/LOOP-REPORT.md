@@ -535,3 +535,16 @@ Ctrl+O membuka), empty_state_compact, pencarian compact,
 scroll bersarang collections dihapus. Pola Voyager
 Screen/komponen class dipertahankan.
 Berikutnya: tes visual Tuan dari tangkapan layar v1.2.1.
+
+## Putaran perbaikan CI + import Bruno — v1.2.2
+Diubah: sinkron main 7322b61 (commit Tuan); channel
+rust-toolchain.toml jadi "stable" (nama ber-target
+windows-gnu memerahkan semua runner CI), .cargo/config.toml
+per-mesin keluar repo + .gitignore + .example; import Bruno
+tahan banting (rekursif bersarang, .BRU huruf besar, folder
+induk -> subfolder bruno.json, bruno.json/satu .bru langsung,
+opencollection.yml, BOM/CRLF, path berkutip, file rusak
+dilewati dengan peringatan tampil di UI, error menyebut
+folder yang dicari). ImportedCollection.warnings baru.
+Berikutnya: Tuan pull (salin .cargo/config.toml dari
+.example bila perlu) lalu buka lagi proyek Bruno-nya.

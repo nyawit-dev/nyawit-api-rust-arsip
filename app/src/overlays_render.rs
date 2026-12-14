@@ -120,6 +120,7 @@ impl Shell {
             )
     }
     /// Menu dropdown pemilih style tema + palet warna aksen (overlay).
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn render_style_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let mut list = div().id("style-menu-list").flex().flex_col().gap_1();
@@ -150,11 +151,7 @@ impl Shell {
                                 &theme,
                                 format!("style-menu-{index}"),
                                 if active { Icon::Check } else { Icon::Palette },
-                                format!(
-                                    "{}  ·  {}",
-                                    id.label(),
-                                    short_label(id.description(), 34)
-                                ),
+                                format!("{}  ·  {}", id.label(), short_label(id.description(), 34)),
                                 active,
                             )
                             .on_mouse_down(

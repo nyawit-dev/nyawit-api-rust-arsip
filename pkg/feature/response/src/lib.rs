@@ -677,8 +677,7 @@ impl Render for ResponseView {
         };
         column = column.child(toolbar).child(
             components::outlined_text_field(&theme, "response-search", &{
-                let mut spec =
-                    TextField::new("Cari di body", &search_display, self.search_active);
+                let mut spec = TextField::new("Cari di body", &search_display, self.search_active);
                 spec.leading = Some(Icon::Search);
                 spec.compact = true;
                 spec

@@ -353,7 +353,7 @@ impl Shell {
                     .container
                     .storage
                     .as_ref()
-                    .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().to_path_buf());
+                    .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().clone());
                 match nyawit_core::open_folder_in_explorer(&target) {
                     Ok(()) => {
                         self.status_left =

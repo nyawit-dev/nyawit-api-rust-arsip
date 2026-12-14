@@ -364,24 +364,19 @@ impl Shell {
                 .is_some_and(|spec| spec.eq_ignore_ascii_case(preset.slug));
             let slug = preset.slug.to_string();
             accent_chips = accent_chips.child(
-                components::filter_chip(
-                    &theme,
-                    ("accent-chip", index),
-                    preset.label,
-                    active,
-                )
-                .child(
-                    div()
-                        .size(px(10.))
-                        .rounded_full()
-                        .bg(gpui::rgb(preset.color)),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.apply_accent_palette(Some(slug.clone()), cx);
-                    }),
-                ),
+                components::filter_chip(&theme, ("accent-chip", index), preset.label, active)
+                    .child(
+                        div()
+                            .size(px(10.))
+                            .rounded_full()
+                            .bg(gpui::rgb(preset.color)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.apply_accent_palette(Some(slug.clone()), cx);
+                        }),
+                    ),
             );
         }
         panel = panel

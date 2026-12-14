@@ -311,6 +311,9 @@ impl Shell {
     /// WSDL/YAML/cURL) lewat `pkg/migration`; hasil disimpan
     /// sebagai YAML `*.nyawit.yaml` + environment ikut terbawa.
     pub(crate) fn import_collection(&mut self, path: &str, cx: &mut Context<Self>) {
+        // Path hasil salin dari Windows Explorer sering terbungkus
+        // tanda kutip: "D:\Proyek\collection" harus tetap terbaca.
+        let path = path.trim().trim_matches('"').trim_matches('\'');
         self.services.import_loading = true;
         self.services.import_error = None;
         self.services.last_import_path = path.to_string();
@@ -341,13 +344,28 @@ impl Shell {
                 self.refresh_collections(cx);
                 self.refresh_environments(cx);
                 let panel = self.panels.collections.clone();
-                panel.update(cx, |view, cx| view.clear_import_path(cx));
+                panel.update(cx, feature_collections::CollectionsView::clear_import_path);
                 self.status_left = format!(
                     "import {} {}: {count} request, {env_count} environment",
                     imported.format.label(),
                     imported.collection.name
                 )
                 .into();
+                if !imported.warnings.is_empty() {
+                    let first = imported.warnings[0].clone();
+                    self.services.import_error = Some(format!(
+                        "Import selesai dengan {} peringatan: {}",
+                        imported.warnings.len(),
+                        imported.warnings.join("; ")
+                    ));
+                    self.status_left = format!(
+                        "import {} {} selesai, {} file dilewati: {first}",
+                        imported.format.label(),
+                        imported.collection.name,
+                        imported.warnings.len()
+                    )
+                    .into();
+                }
             }
             Err(error) => {
                 self.services.import_error = Some(format!("Import gagal: {error}"));

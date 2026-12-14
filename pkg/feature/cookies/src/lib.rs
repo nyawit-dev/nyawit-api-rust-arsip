@@ -182,8 +182,7 @@ impl Render for CookiesView {
             .child(components::scroll_area("cookies-scroll", 420., list))
             .child(
                 components::outlined_text_field(&theme, "cookie-add", &{
-                    let mut spec =
-                        TextField::new("Tambah cookie", &add_display, self.add_active);
+                    let mut spec = TextField::new("Tambah cookie", &add_display, self.add_active);
                     spec.leading = Some(Icon::Cookie);
                     spec.compact = true;
                     spec.supporting = Some("domain nama=nilai [/path] lalu Enter");
