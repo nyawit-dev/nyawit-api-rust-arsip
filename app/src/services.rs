@@ -363,8 +363,28 @@ impl Shell {
             .map(|tab| tab.editor.read(cx).build_request())
             .collect();
         self.session.active_tab = self.workbench.tabs.active;
+        self.session.tab_ids = self
+            .workbench
+            .tabs
+            .items
+            .iter()
+            .map(|tab| tab.id.clone())
+            .collect();
+        self.session.tab_origins = self
+            .workbench
+            .tabs
+            .items
+            .iter()
+            .map(|tab| {
+                tab.origin
+                    .as_ref()
+                    .map_or_else(String::new, DocumentOrigin::encode)
+            })
+            .collect();
         if let Some(storage) = &self.container.storage {
-            let _ = storage.save_session(&self.session);
+            if let Err(error) = storage.save_session(&self.session) {
+                self.status_left = format!("gagal simpan sesi: {error}").into();
+            }
         }
     }
     /// Muat `.env` folder data sebagai variabel global (tidak

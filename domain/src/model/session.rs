@@ -15,6 +15,14 @@ pub struct SessionState {
     pub tabs: Vec<ApiRequest>,
     #[serde(default)]
     pub active_tab: usize,
+    /// Identitas stabil tiap tab (sejajar `tabs`), untuk
+    /// buka-request idempoten + deep link.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_ids: Vec<String>,
+    /// Asal tiap tab: "workspace\u{1f}collection\u{1f}request"
+    /// atau kosong untuk tab baru/riwayat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tab_origins: Vec<String>,
     /// Tab tertutup terakhir (maks 10), untuk reopen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed_tabs: Vec<ApiRequest>,
@@ -91,5 +99,21 @@ mod tests {
         });
         assert_eq!(session.runner_configs.len(), 1);
         assert_eq!(session.runner_configs[0].delay_ms, 9);
+    }
+
+    #[test]
+    fn identitas_tab_bertahan_serde() {
+        let session = SessionState {
+            tab_ids: vec!["doc-3".to_string()],
+            tab_origins: vec!["ws\u{1f}Koleksi\u{1f}Login".to_string()],
+            ..SessionState::default()
+        };
+        let text = serde_json::to_string(&session).expect("json");
+        let back: SessionState = serde_json::from_str(&text).expect("parse");
+        assert_eq!(back.tab_ids, session.tab_ids);
+        assert_eq!(back.tab_origins, session.tab_origins);
+        // Sesi lama tanpa field identitas tetap terbaca.
+        let lama: SessionState = serde_json::from_str("{\"active_tab\":0}").expect("lama");
+        assert_eq!(lama.tab_ids.len(), 0);
     }
 }

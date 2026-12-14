@@ -116,7 +116,12 @@ impl Shell {
                         self.workspace.collection_auth = found.auth.clone();
                         self.workspace.collection_context = Some(found.clone());
                         let request = found_request.clone();
-                        self.load_into_active_tab(&request, cx);
+                        let origin = DocumentOrigin {
+                            workspace: self.workspace.registry.active.clone(),
+                            collection: collection.clone(),
+                            request: request.name.clone(),
+                        };
+                        self.open_request(&request, Some(origin), cx);
                         self.status_left = format!("membuka {}", request.name).into();
                     }
                 }

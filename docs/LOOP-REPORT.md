@@ -460,3 +460,15 @@ onboarding modal teratas di luar stack (tidak bisa Esc, R4
 disadari). Menu Env/Style/Overflow memakai primitif
 menu_panel/menu_item pkg/ui. Method OverlayHost mati dihapus.
 Berikutnya: tahap 5 WorkbenchState identitas stabil.
+
+## Refactor tahap 5: identitas dokumen stabil
+Diubah: Tab punya id stabil `doc-<n>` + origin
+(workspace+collection+request); WorkbenchState fresh_id/
+find_origin; session.yaml memersist tab_ids+tab_origins
+(sejajar tabs, sesi lama tetap terbaca, ada test serde).
+`open_request()` satu pintu: sudah terbuka (origin sama) ->
+fokus tab itu; belum -> tab baru + fokus (tab tunggal kosong
+belum dirty dipakai ulang); dipakai collections, palette, dan
+riwayat (origin "(riwayat)" nama+URL). Error simpan sesi kini
+tampil di status bar, tidak ditelan.
+Berikutnya: tahap 6 settings nested + restore + deep link.

@@ -203,7 +203,10 @@ impl Shell {
                 }
             }
         });
+        let id = self.workbench.fresh_id();
         self.workbench.tabs.items.push(Tab {
+            id,
+            origin: None,
             editor,
             response,
             websocket,
@@ -275,6 +278,38 @@ impl Shell {
         self.persist_session(cx);
         cx.notify();
     }
+    /// Buka request: tab baru + fokus, idempoten per asal
+    /// (sudah terbuka -> fokus tab itu, D5). Tab tunggal yang
+    /// masih kosong/default dipakai ulang agar tidak menumpuk.
+    pub(crate) fn open_request(
+        &mut self,
+        request: &ApiRequest,
+        origin: Option<DocumentOrigin>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(origin) = &origin {
+            if let Some(index) = self.workbench.find_origin(origin) {
+                self.workbench.tabs.select(index);
+                self.navigate(SidebarSection::Collections, cx);
+                self.status_left = format!("{} sudah terbuka", request.name).into();
+                cx.notify();
+                return;
+            }
+        }
+        let reuse_single = self.workbench.tabs.items.len() == 1
+            && self.workbench.tabs.items[0].origin.is_none()
+            && !self.workbench.tabs.items[0].editor.read(cx).is_dirty();
+        if !reuse_single {
+            self.add_tab(cx);
+            self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
+        }
+        self.load_into_active_tab(request, cx);
+        let active = self.workbench.tabs.active;
+        self.workbench.tabs.items[active].origin = origin;
+        self.navigate(SidebarSection::Collections, cx);
+        self.persist_session(cx);
+    }
+
     pub(crate) fn load_into_active_tab(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         if let Some(tab) = self
             .workbench

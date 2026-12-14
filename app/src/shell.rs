@@ -83,7 +83,12 @@ impl Shell {
                 this.workspace.collection_auth = collection.auth.clone();
                 this.session.push_recent(&collection.name);
                 this.workspace.collection_context = Some((**collection).clone());
-                this.load_into_active_tab(request, cx);
+                let origin = DocumentOrigin {
+                    workspace: this.workspace.registry.active.clone(),
+                    collection: collection.name.clone(),
+                    request: request.name.clone(),
+                };
+                this.open_request(request, Some(origin), cx);
                 this.persist_session(cx);
             }
             CollectionsEvent::ImportCollection(path) => this.import_collection(path, cx),
@@ -197,7 +202,12 @@ impl Shell {
         });
         let sub_history = cx.subscribe(&history, |this, _, event, cx| match event {
             HistoryEvent::Selected(request) => {
-                this.load_into_active_tab(request, cx);
+                let origin = DocumentOrigin {
+                    workspace: this.workspace.registry.active.clone(),
+                    collection: "(riwayat)".to_string(),
+                    request: format!("{} {}", request.name, request.url),
+                };
+                this.open_request(request, Some(origin), cx);
             }
             HistoryEvent::Clear => {
                 if let Some(uc) = &this.container.manage_history {
@@ -254,6 +264,7 @@ impl Shell {
             },
             workbench: WorkbenchState {
                 tabs: TabNavigator::new(),
+                next_id: 0,
             },
             panels: PanelViews {
                 collections,
@@ -350,14 +361,27 @@ impl Shell {
         // Session restore: tab dari sesi sebelumnya, atau satu tab
         // baru bila belum ada.
         let restored = shell.session.tabs.clone();
+        let restored_ids = shell.session.tab_ids.clone();
+        let restored_origins = shell.session.tab_origins.clone();
         let restored_active = shell.session.active_tab;
         if restored.is_empty() {
             shell.add_tab(cx);
         } else {
-            for request in &restored {
+            for (position, request) in restored.iter().enumerate() {
                 shell.add_tab(cx);
                 let index = shell.workbench.tabs.items.len() - 1;
                 shell.workbench.tabs.active = index;
+                if let Some(id) = restored_ids.get(position).filter(|id| !id.is_empty()) {
+                    if let Some(number) =
+                        id.strip_prefix("doc-").and_then(|n| n.parse::<u64>().ok())
+                    {
+                        shell.workbench.next_id = shell.workbench.next_id.max(number);
+                    }
+                    shell.workbench.tabs.items[index].id.clone_from(id);
+                }
+                shell.workbench.tabs.items[index].origin = restored_origins
+                    .get(position)
+                    .and_then(|text| DocumentOrigin::decode(text));
                 shell.load_into_active_tab(request, cx);
             }
             shell.workbench.tabs.active = restored_active.min(shell.workbench.tabs.items.len() - 1);

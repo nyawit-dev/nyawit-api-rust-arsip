@@ -3,7 +3,43 @@
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
 
+/// Asal dokumen: workspace + collection + nama request.
+/// Identitas idempoten buka request (D5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct DocumentOrigin {
+    pub(crate) workspace: String,
+    pub(crate) collection: String,
+    pub(crate) request: String,
+}
+
+impl DocumentOrigin {
+    pub(crate) fn encode(&self) -> String {
+        format!(
+            "{}\u{1f}{}\u{1f}{}",
+            self.workspace, self.collection, self.request
+        )
+    }
+
+    pub(crate) fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split('\u{1f}');
+        let workspace = parts.next()?.to_string();
+        let collection = parts.next()?.to_string();
+        let request = parts.next()?.to_string();
+        if collection.is_empty() || request.is_empty() {
+            return None;
+        }
+        Some(Self {
+            workspace,
+            collection,
+            request,
+        })
+    }
+}
+
 pub(crate) struct Tab {
+    /// Id dokumen stabil (dipersist di session).
+    pub(crate) id: String,
+    pub(crate) origin: Option<DocumentOrigin>,
     pub(crate) editor: Entity<EditorView>,
     pub(crate) response: Entity<ResponseView>,
     pub(crate) websocket: Entity<WebSocketView>,
@@ -178,6 +214,23 @@ pub(crate) struct NavState {
 /// Dokumen tab workbench (`TabNavigator` ala Voyager).
 pub(crate) struct WorkbenchState {
     pub(crate) tabs: TabNavigator<Tab>,
+    /// Penghitung id dokumen berikutnya.
+    pub(crate) next_id: u64,
+}
+
+impl WorkbenchState {
+    pub(crate) fn fresh_id(&mut self) -> String {
+        self.next_id += 1;
+        format!("doc-{}", self.next_id)
+    }
+
+    /// Indeks tab dengan asal sama (idempoten D5).
+    pub(crate) fn find_origin(&self, origin: &DocumentOrigin) -> Option<usize> {
+        self.tabs
+            .items
+            .iter()
+            .position(|tab| tab.origin.as_ref() == Some(origin))
+    }
 }
 
 impl NavState {
