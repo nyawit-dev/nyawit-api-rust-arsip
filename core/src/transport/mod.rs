@@ -7,6 +7,7 @@ pub mod engine;
 pub mod graphql;
 pub mod grpc;
 pub mod sse;
+pub mod timing;
 pub mod websocket;
 
 pub use engine::{

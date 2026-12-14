@@ -26,7 +26,9 @@ pub enum Cursor {
     Move,
 }
 
-/// Seberapa menonjol cincin fokus keyboard komponen.
+/// Seberapa menonjol cincin fokus keyboard komponen. Cincin selalu
+/// gaya `:focus-visible`: tampil untuk navigasi keyboard, tidak
+/// menetap sesudah klik mouse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusRing {
     /// Garis tepi aksen penuh; untuk tombol dan field teks.
@@ -90,12 +92,14 @@ pub struct Base {
 }
 
 impl Base {
-    /// Keadaan awal untuk komponen ber-id `id` dengan tema Hutan Malam.
+    /// Keadaan awal untuk komponen ber-id `id` dengan tema aktif
+    /// global ([`Theme::current`], bawaan Hutan Malam; host
+    /// memasang versi terskala font/zoom lewat `Theme::set_current`).
     #[must_use]
     pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
-            theme: Theme::hutan_malam(),
+            theme: Theme::current(),
             disabled: false,
             selected: false,
             tab_index: 0,
@@ -297,9 +301,13 @@ pub fn interactive(
         .tab_index(base.tab_index)
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg));
+    // focus_visible (bukan focus): cincin hanya digambar saat
+    // navigasi keyboard (Tab), bukan sesudah klik mouse — klik
+    // Chip/tombol tidak lagi meninggalkan cincin menetap. GPUI
+    // men-gate gaya ini pada `last_input_was_keyboard`.
     el = match base.focus_ring {
-        FocusRing::Accent => el.focus(move |s| s.border_color(c.accent)),
-        FocusRing::Subtle => el.focus(move |s| s.border_color(c.border_strong)),
+        FocusRing::Accent => el.focus_visible(move |s| s.border_color(c.accent)),
+        FocusRing::Subtle => el.focus_visible(move |s| s.border_color(c.border_strong)),
         FocusRing::None => el,
     };
     if let Some(handler) = base.on_click {

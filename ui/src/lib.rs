@@ -29,4 +29,4 @@ pub use model::{
     clamp_scroll_offset, scroll_offset_to_reveal, tokenize_variables, tokenize_with_known,
     CaretPosition, Segment, Selection, SelectionSpan, TextFieldModel,
 };
-pub use theme::{ColorTokens, Metrics, Radius, Spacing, Theme, TypeScale};
+pub use theme::{ColorTokens, Metrics, Radius, Spacing, Theme, TypeScale, BASE_FONT_SIZE};

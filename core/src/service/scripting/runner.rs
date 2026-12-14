@@ -725,6 +725,7 @@ mod tests {
                 body: format!(r#"{{"url":"{}"}}"#, request.url),
                 duration_ms: 1,
                 size_bytes: 10,
+                timing: None,
             })
         })
     }
@@ -853,6 +854,7 @@ mod tests {
                 body: format!(r#"{{"url":"{}"}}"#, request.url),
                 duration_ms: 1,
                 size_bytes: 10,
+                timing: None,
             })
         });
         let runner =
@@ -937,6 +939,7 @@ mod tests {
                 body: "{}".to_string(),
                 duration_ms: 1,
                 size_bytes: 2,
+                timing: None,
             })
         });
         let runner = ScriptedRunner::with_sender(None, sender).with_cancellation_token(token);

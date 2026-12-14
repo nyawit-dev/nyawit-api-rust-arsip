@@ -5,6 +5,8 @@
 //! Tema bawaan satu-satunya saat ini adalah Option A "Hutan Malam":
 //! lapisan hijau-obsidian, aksen cyan-green, variabel berwarna amber.
 
+use std::sync::{OnceLock, RwLock};
+
 use gpui::{rgb, rgba, Hsla, SharedString};
 
 /// Palet warna lengkap satu tema. Semua field publik agar tema lain bisa
@@ -312,6 +314,99 @@ impl Default for Theme {
     }
 }
 
+/// Ukuran font dasar yang menjadi acuan faktor skala tipografi:
+/// `font_size` 14 (bawaan settings) berarti faktor 1.0, sehingga
+/// skala huruf terukur 11/12/13/14/16/18 tidak berubah.
+pub const BASE_FONT_SIZE: f32 = 14.0;
+
+static CURRENT_THEME: OnceLock<RwLock<Theme>> = OnceLock::new();
+
+impl Theme {
+    /// Salinan tema ini dengan tipografi dan densitas diskalakan
+    /// live dari pengaturan tampilan pengguna.
+    ///
+    /// Semantiknya: `zoom_percent` (50..=200) menskala semuanya —
+    /// huruf, ukuran kontrol, spasi, dan radius. `font_size`
+    /// (10..=24, acuan [`BASE_FONT_SIZE`]) menskala huruf relatif
+    /// terhadap zoom; bila huruf diperbesar, densitas kontrol dan
+    /// spasi ikut membesar agar teks tidak terpotong di dalam
+    /// tombol/input, sedangkan huruf yang diperkecil tidak
+    /// mengecilkan densitas (kontrol tetap nyaman diklik). Warna
+    /// dan keluarga huruf tidak berubah. Ketebalan garis tepi
+    /// tetap 1px (hairline) di semua skala.
+    #[must_use]
+    pub fn scaled(mut self, font_size: u16, zoom_percent: u16) -> Self {
+        let font_factor = f32::from(font_size.clamp(10, 24)) / BASE_FONT_SIZE;
+        let zoom_factor = f32::from(zoom_percent.clamp(50, 200)) / 100.0;
+        let type_factor = font_factor * zoom_factor;
+        let density_factor = zoom_factor * font_factor.max(1.0);
+
+        let t = &mut self.type_scale;
+        t.micro *= type_factor;
+        t.small *= type_factor;
+        t.body *= type_factor;
+        t.emphasis *= type_factor;
+        t.title *= type_factor;
+        t.heading *= type_factor;
+
+        let m = &mut self.metrics;
+        m.button_height *= density_factor;
+        m.button_height_sm *= density_factor;
+        m.icon_button_size *= density_factor;
+        m.input_height *= density_factor;
+        m.tree_row_height *= density_factor;
+        m.tab_height *= density_factor;
+        m.menu_item_height *= density_factor;
+        m.title_bar_height *= density_factor;
+        m.status_bar_height *= density_factor;
+        m.chip_height *= density_factor;
+        m.kv_row_height *= density_factor;
+        m.switch_width *= density_factor;
+        m.switch_height *= density_factor;
+        m.checkbox_size *= density_factor;
+        m.indicator_width = (m.indicator_width * zoom_factor).max(1.0);
+
+        let s = &mut self.spacing;
+        s.xxs *= density_factor;
+        s.xs *= density_factor;
+        s.sm *= density_factor;
+        s.md *= density_factor;
+        s.lg *= density_factor;
+        s.xl *= density_factor;
+        s.xxl *= density_factor;
+        s.xxxl *= density_factor;
+
+        let r = &mut self.radius;
+        r.sm *= zoom_factor;
+        r.md *= zoom_factor;
+        r.lg *= zoom_factor;
+
+        self
+    }
+
+    /// Tema aktif global yang dipakai komponen yang dibangun tanpa
+    /// builder `.theme(...)`. Host memasangnya lewat
+    /// [`Theme::set_current`] saat pengaturan font/zoom berubah,
+    /// sehingga seluruh komponen ikut berskala pada render
+    /// berikutnya tanpa harus menyalurkan tema ke setiap komponen.
+    #[must_use]
+    pub fn current() -> Self {
+        CURRENT_THEME
+            .get_or_init(|| RwLock::new(Self::hutan_malam()))
+            .read()
+            .map_or_else(|_| Self::hutan_malam(), |theme| theme.clone())
+    }
+
+    /// Pasang tema aktif global (lihat [`Theme::current`]). Host
+    /// tetap perlu memicu render ulang sesudahnya.
+    pub fn set_current(theme: Self) {
+        let cell = CURRENT_THEME.get_or_init(|| RwLock::new(Self::hutan_malam()));
+        if let Ok(mut current) = cell.write() {
+            *current = theme;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +464,55 @@ mod tests {
         assert_ne!(c.accent, c.app_bg);
         assert_ne!(c.variable, c.variable_unresolved);
         assert_ne!(c.text, c.text_muted);
+    }
+
+    #[test]
+    fn skala_bawaan_tidak_mengubah_token() {
+        let tema = Theme::hutan_malam().scaled(14, 100);
+        assert_eq!(tema.type_scale, TypeScale::DEFAULT);
+        assert_eq!(tema.metrics, Metrics::DESKTOP);
+        assert_eq!(tema.spacing, Spacing::DEFAULT);
+        assert_eq!(tema.radius, Radius::DEFAULT);
+    }
+
+    #[test]
+    fn zoom_menskala_huruf_dan_densitas() {
+        let tema = Theme::hutan_malam().scaled(14, 150);
+        assert_eq!(tema.type_scale.body, 19.5);
+        assert_eq!(tema.type_scale.small, 18.0);
+        assert_eq!(tema.metrics.button_height, 42.0);
+        assert_eq!(tema.metrics.input_height, 45.0);
+        assert_eq!(tema.spacing.lg, 12.0);
+        assert_eq!(tema.radius.md, 9.0);
+        assert_eq!(tema.metrics.border_width, 1.0);
+        assert_eq!(tema.radius.pill, 999.0);
+    }
+
+    #[test]
+    fn font_besar_menskala_huruf_dan_densitas_font_kecil_hanya_huruf() {
+        let besar = Theme::hutan_malam().scaled(21, 100);
+        assert_eq!(besar.type_scale.body, 19.5);
+        assert_eq!(besar.metrics.button_height, 42.0);
+
+        let kecil = Theme::hutan_malam().scaled(7, 100);
+        assert!((kecil.type_scale.body - 13.0 * 10.0 / 14.0).abs() < f32::EPSILON);
+        assert_eq!(kecil.metrics, Metrics::DESKTOP);
+    }
+
+    #[test]
+    fn skala_dibatasi_rentang_pengaturan() {
+        let tema = Theme::hutan_malam().scaled(99, 999);
+        let batas = Theme::hutan_malam().scaled(24, 200);
+        assert_eq!(tema.type_scale, batas.type_scale);
+        assert_eq!(tema.metrics, batas.metrics);
+    }
+
+    #[test]
+    fn tema_aktif_global_bisa_dipasang() {
+        Theme::set_current(Theme::hutan_malam().scaled(14, 150));
+        assert_eq!(Theme::current().type_scale.body, 19.5);
+        Theme::set_current(Theme::hutan_malam());
+        assert_eq!(Theme::current().type_scale.body, 13.0);
     }
 
     #[test]

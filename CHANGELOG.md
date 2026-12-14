@@ -2,6 +2,28 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [2.0.0-alpha.4] - 2026-12-14
+
+Perbaikan bug review alpha.2 (`docs/UI-REVIEW.md` + 21 tangkapan layar).
+
+### Fixed
+- Response sukses lama tidak lagi menutupi error request baru: response
+  dikosongkan saat kirim dan error selalu diprioritaskan di panel.
+- Baris bawah editor Body/Script/Tests/Docs tidak terpotong saat panel
+  response tinggi; editor mengisi dan menyusut mengikuti ruangnya.
+- Focus ring chip/kontrol hanya tampil untuk navigasi keyboard
+  (`focus_visible`), tidak tertinggal setelah klik mouse.
+- Placeholder pencarian sidebar menyesuaikan lebar sidebar.
+
+### Added
+- Editor Auth lanjutan: Digest, NTLM, OAuth 1.0, OAuth 2.0 (semua
+  grant), AWS SigV4, EdgeGrid, WSSE — 12 jenis auth bisa disunting.
+- Editor file `.env` mentah di tab Env (buka/sunting/simpan/muat
+  ulang, validasi live).
+- Zoom dan ukuran font menskala tema secara live.
+- Timeline response berinci DNS, koneksi (TCP+TLS), TTFB, unduh
+  body, total — dari koneksi aktual, ikut tersimpan di riwayat.
+
 ## [2.0.0-alpha.3] - 2026-12-14
 
 Batas alpha.2 yang diakui kini dibangun: UI streaming, stop runner,

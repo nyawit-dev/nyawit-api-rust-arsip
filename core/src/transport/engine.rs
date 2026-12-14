@@ -19,11 +19,12 @@ use domain::contract::{HttpTransport, TransportError};
 use domain::encoding::{encode_form, graphql_body, join_query};
 use domain::models::{
     soap_action_header, ApiRequest, ApiResponse, Auth, FormValue, Header, Method, RequestBody,
-    Settings,
+    ResponseTiming, Settings,
 };
 
 use crate::storage::Storage;
-use crate::tls::build_client_for_url;
+use crate::tls::build_client_for_url_timed;
+use crate::transport::timing::TimingRecorder;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -84,7 +85,10 @@ async fn send_inner(
         .unwrap_or(settings.follow_redirects);
     let max_redirects = effective.settings.max_redirects.unwrap_or(10);
     let host = domain::cookies::split_url(&effective.url).map(|(_, host, _)| host);
-    let client = build_client_for_url(settings, &effective.url)?;
+    // Client per pengiriman dengan recorder fase koneksi
+    // (DNS + TCP/TLS) untuk rincian Timeline response.
+    let recorder = TimingRecorder::new();
+    let client = build_client_for_url_timed(settings, &effective.url, recorder.clone())?;
     let _ = &host;
 
     let mut current_url = join_query(&effective.url, &effective.query_params);
@@ -101,7 +105,11 @@ async fn send_inner(
     let mut strip_auth = false;
 
     let started = Instant::now();
+    let mut attempts = 0u32;
     loop {
+        attempts += 1;
+        recorder.begin_attempt();
+        let attempt_started = Instant::now();
         let mut attempt = effective.clone();
         attempt.url.clone_from(&current_url);
         attempt.method = current_method;
@@ -170,6 +178,11 @@ async fn send_inner(
 
         tracing::debug!(method = %current_method, url = %applied.url, "mengirim request");
         let response = builder.send().await?;
+        // Header diterima: fase koneksi percobaan ini selesai,
+        // sisanya menunggu byte pertama (TTFB) di luar koneksi.
+        let headers_elapsed = attempt_started.elapsed();
+        let connection = recorder.snapshot();
+        let ttfb = headers_elapsed.saturating_sub(connection.connection_total);
         let status = response.status().as_u16();
         let headers: Vec<Header> = response
             .headers()
@@ -187,7 +200,9 @@ async fn send_inner(
             .iter()
             .filter_map(|value| value.to_str().ok().map(str::to_string))
             .collect();
+        let download_started = Instant::now();
         let body = response.text().await?;
+        let download = download_started.elapsed();
 
         if settings.cookies_enabled && !set_cookies.is_empty() {
             if let Some(storage) = storage {
@@ -349,6 +364,14 @@ async fn send_inner(
             size_bytes: body.len(),
             body,
             duration_ms,
+            timing: Some(ResponseTiming {
+                dns_ms: connection.dns.map(|elapsed| elapsed.as_millis()),
+                connect_ms: connection.connect.map(|elapsed| elapsed.as_millis()),
+                ttfb_ms: ttfb.as_millis(),
+                download_ms: download.as_millis(),
+                total_ms: duration_ms,
+                attempts,
+            }),
         });
     }
 }
@@ -622,6 +645,50 @@ mod tests {
             encode_url("https://a.b/x y?q=é&z=%20"),
             "https://a.b/x%20y?q=%C3%A9&z=%20"
         );
+    }
+
+    #[tokio::test]
+    async fn timing_fase_tercatat_dari_server_lokal() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let _ = socket.read(&mut buffer);
+                // Jeda sebelum header: harus terbaca sebagai TTFB,
+                // bukan fase koneksi.
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                let body = "{\"ok\":true}";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes());
+            }
+        });
+        let request = ApiRequest::new("timing", Method::Get, format!("http://{addr}/halo"));
+        let settings = Settings {
+            cookies_enabled: false,
+            ..Settings::default()
+        };
+        let response = send_inner(&request, &settings, None)
+            .await
+            .expect("kirim ke server lokal");
+        assert_eq!(response.status, 200);
+        let timing = response.timing.expect("timing tercatat");
+        assert_eq!(timing.attempts, 1);
+        assert_eq!(timing.total_ms, response.duration_ms);
+        // Host IP langsung: tidak ada resolusi DNS.
+        assert_eq!(timing.dns_ms, None);
+        assert!(timing.connect_ms.is_some(), "fase koneksi tercatat");
+        assert!(
+            timing.ttfb_ms >= 30,
+            "jeda server 40ms terbaca sebagai TTFB, dapat {}ms",
+            timing.ttfb_ms
+        );
+        assert!(timing.total_ms >= timing.ttfb_ms);
     }
 
     #[test]

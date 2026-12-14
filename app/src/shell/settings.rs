@@ -71,13 +71,22 @@ impl Shell {
                 }
             }
             FocusField::SetFontSize => {
+                // Hanya nilai dalam rentang yang diterapkan, agar
+                // ketikan parsial ("1" menuju "18") tidak membuat
+                // tema melompat live ke batas bawah.
                 if let Ok(value) = self.set_font_size.value().trim().parse::<u16>() {
-                    self.settings.font_size = value.clamp(10, 24);
+                    if (10..=24).contains(&value) {
+                        self.settings.font_size = value;
+                        self.refresh_theme();
+                    }
                 }
             }
             FocusField::SetZoom => {
                 if let Ok(value) = self.set_zoom.value().trim().parse::<u16>() {
-                    self.settings.zoom_percent = value.clamp(50, 200);
+                    if (50..=200).contains(&value) {
+                        self.settings.zoom_percent = value;
+                        self.refresh_theme();
+                    }
                 }
             }
             FocusField::SetScriptTimeout => {
@@ -355,7 +364,7 @@ pub(crate) fn settings_dialog(shell: &Shell, entity: &Entity<Shell>) -> AnyEleme
                     "Keybindings — satu baris `slug = chord`, chord kosong mematikan. \
                      Contoh: command_palette = ctrl+k",
                 ))
-                .child(div().h(px(180.0)).child(multiline_field(
+                .child(div().flex().flex_col().h(px(180.0)).child(multiline_field(
                     shell,
                     entity,
                     "set-keybindings",
@@ -532,7 +541,8 @@ pub(crate) fn settings_dialog(shell: &Shell, entity: &Entity<Shell>) -> AnyEleme
                 ))
                 .child(note(
                     shell,
-                    "Font/zoom tersimpan di settings; skala tema live menyusul di ronde poles.",
+                    "Font (10–24) dan zoom (50–200%) menskala tema secara live dan \
+                     tersimpan di settings.",
                 ));
         }
     }

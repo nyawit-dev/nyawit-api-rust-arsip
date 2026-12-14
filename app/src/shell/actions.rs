@@ -836,11 +836,11 @@ impl Shell {
                     AppAction::ZoomOut => self.settings.zoom_percent.saturating_sub(10).max(50),
                     _ => 100,
                 };
+                self.refresh_theme();
+                self.set_zoom
+                    .set_value(self.settings.zoom_percent.to_string());
                 self.persist_settings();
-                self.status = format!(
-                    "Zoom {}% (tersimpan; skala tema menyusul)",
-                    self.settings.zoom_percent
-                );
+                self.status = format!("Zoom {}%", self.settings.zoom_percent);
                 cx.notify();
             }
             AppAction::OpenDataFolder => {
@@ -947,6 +947,98 @@ impl Shell {
             } else {
                 format!("{key} tidak lagi secret")
             };
+        }
+        cx.notify();
+    }
+
+    // ---- Editor file `.env` mentah ----
+
+    /// Buka `.env` di folder workspace aktif untuk disunting mentah
+    /// di tab Env. File yang belum ada dibuka kosong; baru dibuat
+    /// di disk saat disimpan.
+    pub(crate) fn open_env_file(&mut self, cx: &mut Context<Self>) {
+        let path = self.storage.dotenv_path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                self.env_file.set_value(text.clone());
+                self.env_file_saved = text;
+                self.status = format!(".env dibuka: {}", path.display());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.env_file.set_value(String::new());
+                self.env_file_saved = String::new();
+                self.status = format!(
+                    ".env belum ada di {} — isi lalu Simpan untuk membuat",
+                    path.display()
+                );
+            }
+            Err(error) => {
+                self.status = format!("Gagal baca .env {}: {error}", path.display());
+                cx.notify();
+                return;
+            }
+        }
+        self.env_file_path = Some(path);
+        self.env_file_open = true;
+        self.focus = FocusField::EnvFile;
+        cx.notify();
+    }
+
+    /// Muat ulang `.env` dari disk, membuang suntingan belum disimpan.
+    pub(crate) fn reload_env_file(&mut self, cx: &mut Context<Self>) {
+        self.open_env_file(cx);
+    }
+
+    /// Tulis isi editor `.env` apa adanya ke path yang dibuka.
+    /// Masalah validasi (duplikat dll) dilaporkan di status tetapi
+    /// tidak menghalangi penyimpanan file mentah.
+    pub(crate) fn save_env_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.env_file_path.clone() else {
+            self.status = "Buka .env dulu sebelum menyimpan".to_string();
+            cx.notify();
+            return;
+        };
+        let text = normalize_dotenv_text(self.env_file.value());
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                self.status = format!("Gagal buat folder {}: {error}", parent.display());
+                cx.notify();
+                return;
+            }
+        }
+        match std::fs::write(&path, &text) {
+            Ok(()) => {
+                // Hanya sentuh model bila normalisasi mengubah teks,
+                // agar caret/seleksi editor tidak melompat saat simpan.
+                if self.env_file.value() != text {
+                    self.env_file.set_value(text.clone());
+                }
+                self.env_file_saved.clone_from(&text);
+                let problems = dotenv_problems(&text);
+                let entries = domain::DotEnvDocument::parse(&text).entries().len();
+                self.status = if problems.is_empty() {
+                    format!(".env tersimpan ({entries} variabel): {}", path.display())
+                } else {
+                    format!(
+                        ".env tersimpan ({entries} variabel) — peringatan: {}",
+                        problems.join("; ")
+                    )
+                };
+            }
+            Err(error) => {
+                self.status = format!("Gagal simpan .env {}: {error}", path.display());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_env_file(&mut self, cx: &mut Context<Self>) {
+        self.env_file_open = false;
+        self.env_file_path = None;
+        self.env_file.set_value(String::new());
+        self.env_file_saved = String::new();
+        if self.focus == FocusField::EnvFile {
+            self.focus = FocusField::None;
         }
         cx.notify();
     }

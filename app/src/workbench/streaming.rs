@@ -1974,14 +1974,21 @@ fn grpc_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         .child(schema_row)
         .child(method_list)
         .child(message_header)
-        .child(div().h(px(150.0)).flex_none().child(multiline_field(
-            shell,
-            entity,
-            "grpc-message",
-            shell.body.clone(),
-            FocusField::Body,
-            "{\"message\": \"halo\"}",
-        )))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .h(px(150.0))
+                .flex_none()
+                .child(multiline_field(
+                    shell,
+                    entity,
+                    "grpc-message",
+                    shell.body.clone(),
+                    FocusField::Body,
+                    "{\"message\": \"halo\"}",
+                )),
+        )
         .child(log_header)
         .child(log_scroll(
             shell,

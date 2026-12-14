@@ -82,8 +82,8 @@ pub use models::{
     substitute_with, ApiKeyPlacement, ApiRequest, ApiResponse, Auth, ClientCert, Collection,
     CollectionProxy, EnvScope, Environment, Folder, FormField, FormValue, GrpcConfig, Header,
     HistoryEntry, KeyValue, Method, OAuth2Grant, ProtobufSettings, ProxyMode, RequestBody,
-    RequestKind, RequestPreset, RequestSettings, ResponseExample, Settings, ThemeStyle,
-    HISTORY_BODY_TRUNCATION_MARKER, HISTORY_RESPONSE_BODY_MAX_BYTES,
+    RequestKind, RequestPreset, RequestSettings, ResponseExample, ResponseTiming, Settings,
+    ThemeStyle, HISTORY_BODY_TRUNCATION_MARKER, HISTORY_RESPONSE_BODY_MAX_BYTES,
 };
 pub use pac::{evaluate_pac, parse_pac_result, proxy_bypassed, ProxyDecision};
 pub use runner::{

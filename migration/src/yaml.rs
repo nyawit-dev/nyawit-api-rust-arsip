@@ -143,6 +143,7 @@ mod tests {
                 body: "{\"ok\":true}".to_string(),
                 duration_ms: 123,
                 size_bytes: 11,
+                timing: None,
             },
         );
         let text = to_yaml(&vec![entry.clone()]).expect("history yaml");

@@ -1,12 +1,12 @@
 //! Panel sidebar: workspace switcher, drawer Koleksi/Env/Riwayat/
 //! Cookie/Runner, pohon koleksi (urutan natural, cari folder juga).
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity};
-use ui::{Badge, Button, ButtonVariant, Chip, EmptyState, IconButton, Switch, TreeRow};
+use ui::{Badge, Button, ButtonVariant, Chip, EmptyState, IconButton, Switch, Tone, TreeRow};
 
 use crate::shell::{
-    click, click_at, click_trigger, entity_menu_anchor, mask_value, method_color, natural_cmp,
-    status_tone, text_field, trigger_wrap, ConfirmKind, DrawerTab, EntityRef, FocusField, Overlay,
-    PromptKind, Shell,
+    click, click_at, click_trigger, dotenv_problems, entity_menu_anchor, mask_value, method_color,
+    multiline_field, natural_cmp, status_tone, text_field, trigger_wrap, ConfirmKind, DrawerTab,
+    EntityRef, FocusField, Overlay, PromptKind, Shell,
 };
 
 #[allow(clippy::too_many_lines)]
@@ -89,7 +89,7 @@ pub(crate) fn sidebar(
                         "search",
                         shell.search.clone(),
                         FocusField::Search,
-                        "Cari koleksi, folder, request…  Ctrl+F",
+                        search_placeholder(shell.sidebar_width),
                         false,
                     )
                     .prefix_glyph("⌕")
@@ -112,6 +112,20 @@ pub(crate) fn sidebar(
             .child(body),
     );
     column.into_any_element()
+}
+
+/// Placeholder pencarian sidebar menyesuaikan lebar sidebar:
+/// petunjuk `Ctrl+F` (lalu daftar objeknya) dibuang bertahap saat
+/// sidebar dipersempit splitter, agar teks tidak terpotong di tepi
+/// kanan field (screenshot 11, sidebar ~245px).
+fn search_placeholder(sidebar_width: f32) -> &'static str {
+    if sidebar_width >= 340.0 {
+        "Cari koleksi, folder, request…  Ctrl+F"
+    } else if sidebar_width >= 280.0 {
+        "Cari koleksi, folder, request…"
+    } else {
+        "Cari koleksi…"
+    }
 }
 
 fn drawer_chip(
@@ -479,7 +493,8 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                             shell.prompt(PromptKind::NewEnvironment, "", cx);
                         })),
                 ),
-        );
+        )
+        .child(env_file_section(shell, entity));
     if shell.store.collections.environments().is_empty() {
         return column
             .child(EmptyState::message(
@@ -679,6 +694,148 @@ fn environments_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         }
     }
     column.into_any_element()
+}
+
+/// Editor file `.env` mentah (folder workspace aktif), berdampingan
+/// dengan CRUD environment YAML di bawahnya: buka, sunting
+/// multi-baris persis apa adanya (komentar/urutan dipertahankan),
+/// simpan, muat ulang dari disk, tutup. Indikator kotor +
+/// peringatan validasi (duplikat/nama tidak valid) tampil live.
+#[allow(clippy::too_many_lines)]
+fn env_file_section(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
+    let theme = shell.theme.clone();
+    let mut column = div()
+        .flex()
+        .flex_col()
+        .gap(px(theme.spacing.sm))
+        .px(px(theme.spacing.lg))
+        .pb(px(theme.spacing.md));
+    if !shell.env_file_open {
+        return column
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(theme.spacing.sm))
+                    .child(
+                        Button::new("env-file-open", "Buka file .env")
+                            .variant(ButtonVariant::Secondary)
+                            .tooltip("Sunting .env mentah di folder workspace aktif")
+                            .on_click(click(entity, |shell, cx| {
+                                shell.open_env_file(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(theme.type_scale.small))
+                    .text_color(theme.colors.text_muted)
+                    .child("File .env mentah di folder workspace, di samping environment YAML."),
+            )
+            .into_any_element();
+    }
+    let dirty = shell.env_file.value() != shell.env_file_saved;
+    let path_label = shell
+        .env_file_path
+        .as_ref()
+        .map_or_else(|| ".env".to_string(), |path| path.display().to_string());
+    let problems = dotenv_problems(shell.env_file.value());
+    let entries = domain::DotEnvDocument::parse(shell.env_file.value())
+        .entries()
+        .len();
+    column = column
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .child(
+                    div()
+                        .flex_none()
+                        .child(Badge::new("env-file-badge", ".env").tone(Tone::Accent)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme.mono_font.clone())
+                        .text_size(px(theme.type_scale.small))
+                        .text_color(theme.colors.text_secondary)
+                        .child(path_label),
+                )
+                .child(
+                    div().flex_none().child(
+                        Badge::new(
+                            "env-file-state",
+                            if dirty { "belum disimpan" } else { "tersimpan" },
+                        )
+                        .tone(if dirty {
+                            Tone::Warning
+                        } else {
+                            Tone::Success
+                        }),
+                    ),
+                ),
+        )
+        .child(div().flex().flex_col().h(px(240.0)).child(multiline_field(
+            shell,
+            entity,
+            "env-file-editor",
+            shell.env_file.clone(),
+            FocusField::EnvFile,
+            "# komentar\nAPI_URL=http://localhost:3000\nTOKEN={{secret}}",
+        )))
+        .child(
+            div()
+                .text_size(px(theme.type_scale.small))
+                .text_color(theme.colors.text_muted)
+                .child(format!(
+                    "{entries} variabel terbaca · format KUNCI=nilai, komentar # dipertahankan"
+                )),
+        );
+    for problem in problems.iter().take(4) {
+        column = column.child(
+            div()
+                .text_size(px(theme.type_scale.small))
+                .text_color(theme.colors.warning)
+                .child(format!("⚠ {problem}")),
+        );
+    }
+    column
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(theme.spacing.sm))
+                .child(
+                    Button::new("env-file-save", "Simpan .env")
+                        .variant(ButtonVariant::Primary)
+                        .disabled(!dirty)
+                        .on_click(click(entity, |shell, cx| {
+                            shell.save_env_file(cx);
+                        })),
+                )
+                .child(
+                    Button::new("env-file-reload", "Muat ulang")
+                        .variant(ButtonVariant::Secondary)
+                        .tooltip("Buang suntingan, baca ulang dari disk")
+                        .on_click(click(entity, |shell, cx| {
+                            shell.reload_env_file(cx);
+                        })),
+                )
+                .child(
+                    Button::new("env-file-close", "Tutup")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(click(entity, |shell, cx| {
+                            shell.close_env_file(cx);
+                        })),
+                ),
+        )
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1147,4 +1304,26 @@ fn runner_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         column = column.child(results);
     }
     column.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_placeholder;
+
+    #[test]
+    fn placeholder_pencarian_menyesuaikan_lebar_sidebar() {
+        assert_eq!(
+            search_placeholder(480.0),
+            "Cari koleksi, folder, request…  Ctrl+F"
+        );
+        assert_eq!(
+            search_placeholder(340.0),
+            "Cari koleksi, folder, request…  Ctrl+F"
+        );
+        // Lebar screenshot 11 (~245px): tanpa petunjuk Ctrl+F yang
+        // sebelumnya terpotong menjadi "… Ctrl".
+        assert_eq!(search_placeholder(245.0), "Cari koleksi…");
+        assert_eq!(search_placeholder(200.0), "Cari koleksi…");
+        assert_eq!(search_placeholder(300.0), "Cari koleksi, folder, request…");
+    }
 }

@@ -246,7 +246,7 @@ pub(crate) fn workbench(
             .flex_1()
             .min_h_0()
             .px(px(theme.spacing.xl))
-            .pb(px(theme.spacing.md))
+            .pb(px(theme.spacing.lg))
             .child(editor_body(shell, entity, &request))
             .into_any_element()
     } else {
@@ -351,23 +351,37 @@ fn editor_body(
                 shell,
                 "Script bru.* sebelum request (pre-request):",
             ))
-            .child(div().flex_1().min_h_0().child(multiline_field(
-                shell,
-                entity,
-                "script-pre",
-                shell.script_pre.clone(),
-                FocusField::ScriptPre,
-                "bru.setVar('token', '…')",
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(multiline_field(
+                        shell,
+                        entity,
+                        "script-pre",
+                        shell.script_pre.clone(),
+                        FocusField::ScriptPre,
+                        "bru.setVar('token', '…')",
+                    )),
+            )
             .child(note_text(shell, "Script sesudah response (post-response):"))
-            .child(div().flex_1().min_h_0().child(multiline_field(
-                shell,
-                entity,
-                "script-post",
-                shell.script_post.clone(),
-                FocusField::ScriptPost,
-                "bru.setEnvVar('access_token', res.body.token)",
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(multiline_field(
+                        shell,
+                        entity,
+                        "script-post",
+                        shell.script_post.clone(),
+                        FocusField::ScriptPost,
+                        "bru.setEnvVar('access_token', res.body.token)",
+                    )),
+            )
             .into_any_element(),
         EditorTab::Tests => div()
             .flex()
@@ -379,14 +393,21 @@ fn editor_body(
                 shell,
                 "Script test(...) / expect(...) — hasil tampil di Response > Tests:",
             ))
-            .child(div().flex_1().min_h_0().child(multiline_field(
-                shell,
-                entity,
-                "script-tests",
-                shell.script_tests.clone(),
-                FocusField::ScriptTests,
-                "test('status 200', () => expect(res.status).to.equal(200))",
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(multiline_field(
+                        shell,
+                        entity,
+                        "script-tests",
+                        shell.script_tests.clone(),
+                        FocusField::ScriptTests,
+                        "test('status 200', () => expect(res.status).to.equal(200))",
+                    )),
+            )
             .child(note_text(
                 shell,
                 format!(
@@ -465,14 +486,21 @@ fn body_editor(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
             ),
         ));
     } else {
-        column = column.child(div().flex_1().min_h_0().child(multiline_field(
-            shell,
-            entity,
-            "body",
-            shell.body.clone(),
-            FocusField::Body,
-            "{\"nama\": \"{{nama}}\"}",
-        )));
+        column = column.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(multiline_field(
+                    shell,
+                    entity,
+                    "body",
+                    shell.body.clone(),
+                    FocusField::Body,
+                    "{\"nama\": \"{{nama}}\"}",
+                )),
+        );
     }
     if let Some(label) = shell.body_kind.meta_label() {
         column = column.child(
@@ -511,40 +539,32 @@ fn auth_editor(
     request: &domain::models::ApiRequest,
 ) -> AnyElement {
     let theme = shell.theme.clone();
+    let auth = &shell.auth;
     let mut kinds = div()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
         .gap(px(theme.spacing.sm));
-    for kind in [
-        AuthKind::None,
-        AuthKind::Inherit,
-        AuthKind::Bearer,
-        AuthKind::Basic,
-        AuthKind::ApiKey,
-    ] {
+    for kind in AuthKind::all() {
         kinds = kinds.child(
             Chip::new(format!("auth-kind-{}", kind.label()), kind.label())
-                .selected(shell.auth_kind == kind)
+                .selected(auth.kind == kind)
                 .on_click(click(entity, move |shell, cx| {
-                    shell.auth_kind = kind;
+                    // Nilai jenis lain tetap di model form, jadi
+                    // kembali ke jenis sebelumnya memulihkan isian.
+                    shell.auth.kind = kind;
                     shell.apply_editor_to_document();
+                    shell.status = format!("Jenis auth: {}", kind.label());
                     cx.notify();
                 })),
-        );
-    }
-    if shell.auth_kind == AuthKind::Advanced {
-        kinds = kinds.child(
-            div()
-                .flex_none()
-                .child(Badge::new("auth-advanced", request.auth.label()).tone(Tone::Warning)),
         );
     }
     let mut column = div()
         .flex()
         .flex_col()
         .gap(px(theme.spacing.md))
+        .pb(px(theme.spacing.lg))
         .child(
             div()
                 .flex()
@@ -562,7 +582,28 @@ fn auth_editor(
                 )),
         )
         .child(kinds);
-    match shell.auth_kind {
+    let field = |label: &'static str,
+                 focus: FocusField,
+                 model: ui::TextFieldModel,
+                 placeholder: &'static str| {
+        labeled_field(shell, entity, label, focus, model, placeholder)
+    };
+    let user_pass = |column: gpui::Div| {
+        column
+            .child(field(
+                "Username",
+                FocusField::AuthUser,
+                auth.user.clone(),
+                "username",
+            ))
+            .child(field(
+                "Password",
+                FocusField::AuthPass,
+                auth.pass.clone(),
+                "{{password}}",
+            ))
+    };
+    match auth.kind {
         AuthKind::None => {
             column = column.child(note_text(shell, "Request dikirim tanpa header auth."));
         }
@@ -573,51 +614,29 @@ fn auth_editor(
             ));
         }
         AuthKind::Bearer => {
-            column = column.child(labeled_field(
-                shell,
-                entity,
+            column = column.child(field(
                 "Token",
                 FocusField::AuthToken,
-                shell.auth_token.clone(),
+                auth.token.clone(),
                 "{{access_token}}",
             ));
         }
         AuthKind::Basic => {
-            column = column
-                .child(labeled_field(
-                    shell,
-                    entity,
-                    "Username",
-                    FocusField::AuthUser,
-                    shell.auth_user.clone(),
-                    "username",
-                ))
-                .child(labeled_field(
-                    shell,
-                    entity,
-                    "Password",
-                    FocusField::AuthPass,
-                    shell.auth_pass.clone(),
-                    "{{password}}",
-                ));
+            column = user_pass(column);
         }
         AuthKind::ApiKey => {
-            let placement = shell.auth_placement;
+            let placement = auth.placement;
             column = column
-                .child(labeled_field(
-                    shell,
-                    entity,
+                .child(field(
                     "Nama key",
                     FocusField::AuthKey,
-                    shell.auth_key.clone(),
+                    auth.key.clone(),
                     "X-API-Key",
                 ))
-                .child(labeled_field(
-                    shell,
-                    entity,
+                .child(field(
                     "Nilai key",
                     FocusField::AuthValue,
-                    shell.auth_value.clone(),
+                    auth.value.clone(),
                     "{{api_key}}",
                 ))
                 .child(
@@ -631,7 +650,7 @@ fn auth_editor(
                             Chip::new("auth-place-header", "Header")
                                 .selected(placement == domain::models::ApiKeyPlacement::Header)
                                 .on_click(click(entity, |shell, cx| {
-                                    shell.auth_placement = domain::models::ApiKeyPlacement::Header;
+                                    shell.auth.placement = domain::models::ApiKeyPlacement::Header;
                                     shell.apply_editor_to_document();
                                     cx.notify();
                                 })),
@@ -640,19 +659,227 @@ fn auth_editor(
                             Chip::new("auth-place-query", "Query")
                                 .selected(placement == domain::models::ApiKeyPlacement::Query)
                                 .on_click(click(entity, |shell, cx| {
-                                    shell.auth_placement = domain::models::ApiKeyPlacement::Query;
+                                    shell.auth.placement = domain::models::ApiKeyPlacement::Query;
                                     shell.apply_editor_to_document();
                                     cx.notify();
                                 })),
                         ),
                 );
         }
-        AuthKind::Advanced => {
-            column = column.child(note_text(
+        AuthKind::Digest => {
+            column = user_pass(column).child(note_text(
                 shell,
-                "Auth lanjutan dari import (OAuth/Digest/NTLM/dll) dipertahankan apa adanya \
-                 saat kirim dan simpan. Pilih jenis lain di atas hanya bila ingin menggantinya.",
+                "Challenge-response Digest (RFC 7616) dijalankan otomatis saat server membalas 401.",
             ));
+        }
+        AuthKind::Ntlm => {
+            column = user_pass(column)
+                .child(field(
+                    "Domain",
+                    FocusField::AuthDomain,
+                    auth.domain.clone(),
+                    "DOMAIN (boleh kosong)",
+                ))
+                .child(note_text(
+                    shell,
+                    "Negosiasi NTLM dijalankan otomatis saat server membalas 401.",
+                ));
+        }
+        AuthKind::Wsse => {
+            column = user_pass(column).child(note_text(
+                shell,
+                "Header X-WSSE UsernameToken (PasswordDigest) dibuat saat kirim.",
+            ));
+        }
+        AuthKind::OAuth1 => {
+            column = column
+                .child(field(
+                    "Consumer key",
+                    FocusField::AuthConsumerKey,
+                    auth.consumer_key.clone(),
+                    "{{consumer_key}}",
+                ))
+                .child(field(
+                    "Consumer secret",
+                    FocusField::AuthConsumerSecret,
+                    auth.consumer_secret.clone(),
+                    "{{consumer_secret}}",
+                ))
+                .child(field(
+                    "Token",
+                    FocusField::AuthToken,
+                    auth.token.clone(),
+                    "{{oauth_token}} (boleh kosong)",
+                ))
+                .child(field(
+                    "Token secret",
+                    FocusField::AuthTokenSecret,
+                    auth.token_secret.clone(),
+                    "{{oauth_token_secret}}",
+                ))
+                .child(note_text(
+                    shell,
+                    "Request ditandatangani HMAC-SHA1 (OAuth 1.0a) saat kirim.",
+                ));
+        }
+        AuthKind::OAuth2 => {
+            let mut grants = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(theme.spacing.sm))
+                .child(note_text(shell, "Grant:"));
+            for grant in [
+                domain::models::OAuth2Grant::ClientCredentials,
+                domain::models::OAuth2Grant::Password,
+                domain::models::OAuth2Grant::AuthorizationCode,
+                domain::models::OAuth2Grant::Implicit,
+            ] {
+                grants = grants.child(
+                    Chip::new(format!("auth-grant-{}", grant.label()), grant.label())
+                        .selected(auth.grant == grant)
+                        .on_click(click(entity, move |shell, cx| {
+                            shell.auth.grant = grant;
+                            shell.apply_editor_to_document();
+                            cx.notify();
+                        })),
+                );
+            }
+            column = column.child(grants).child(field(
+                "Token URL",
+                FocusField::AuthTokenUrl,
+                auth.token_url.clone(),
+                "https://auth.example.com/oauth/token",
+            ));
+            if matches!(
+                auth.grant,
+                domain::models::OAuth2Grant::AuthorizationCode
+                    | domain::models::OAuth2Grant::Implicit
+            ) {
+                column = column
+                    .child(field(
+                        "Auth URL",
+                        FocusField::AuthAuthUrl,
+                        auth.auth_url.clone(),
+                        "https://auth.example.com/oauth/authorize",
+                    ))
+                    .child(field(
+                        "Redirect URI",
+                        FocusField::AuthRedirectUri,
+                        auth.redirect_uri.clone(),
+                        "https://localhost/callback",
+                    ));
+            }
+            column = column
+                .child(field(
+                    "Client ID",
+                    FocusField::AuthClientId,
+                    auth.client_id.clone(),
+                    "{{client_id}}",
+                ))
+                .child(field(
+                    "Client secret",
+                    FocusField::AuthClientSecret,
+                    auth.client_secret.clone(),
+                    "{{client_secret}}",
+                ));
+            if auth.grant == domain::models::OAuth2Grant::Password {
+                column = user_pass(column);
+            }
+            column = column.child(field(
+                "Scope",
+                FocusField::AuthScope,
+                auth.scope.clone(),
+                "read write (boleh kosong)",
+            ));
+            if auth.grant == domain::models::OAuth2Grant::AuthorizationCode {
+                column = column.child(field(
+                    "Authorization code",
+                    FocusField::AuthAuthorizationCode,
+                    auth.authorization_code.clone(),
+                    "kode hasil login browser",
+                ));
+            }
+            column = column
+                .child(field(
+                    "Access token",
+                    FocusField::AuthAccessToken,
+                    auth.access_token.clone(),
+                    "diisi otomatis / tempel manual",
+                ))
+                .child(field(
+                    "Refresh token",
+                    FocusField::AuthRefreshToken,
+                    auth.refresh_token.clone(),
+                    "boleh kosong",
+                ))
+                .child(note_text(
+                    shell,
+                    "Token diambil dari Token URL saat kirim bila access token kosong/kedaluwarsa;                      field grant lain yang tersembunyi tetap tersimpan.",
+                ));
+        }
+        AuthKind::AwsSigV4 => {
+            column = column
+                .child(field(
+                    "Access key",
+                    FocusField::AuthAccessKey,
+                    auth.access_key.clone(),
+                    "{{aws_access_key_id}}",
+                ))
+                .child(field(
+                    "Secret key",
+                    FocusField::AuthSecretKey,
+                    auth.secret_key.clone(),
+                    "{{aws_secret_access_key}}",
+                ))
+                .child(field(
+                    "Region",
+                    FocusField::AuthRegion,
+                    auth.region.clone(),
+                    "us-east-1",
+                ))
+                .child(field(
+                    "Service",
+                    FocusField::AuthService,
+                    auth.service.clone(),
+                    "execute-api",
+                ))
+                .child(field(
+                    "Session token",
+                    FocusField::AuthSessionToken,
+                    auth.session_token.clone(),
+                    "boleh kosong (kredensial sementara)",
+                ))
+                .child(note_text(
+                    shell,
+                    "Request ditandatangani AWS Signature Version 4 saat kirim.",
+                ));
+        }
+        AuthKind::EdgeGrid => {
+            column = column
+                .child(field(
+                    "Client token",
+                    FocusField::AuthClientToken,
+                    auth.client_token.clone(),
+                    "akab-…",
+                ))
+                .child(field(
+                    "Client secret",
+                    FocusField::AuthEdgeClientSecret,
+                    auth.edge_client_secret.clone(),
+                    "{{edgegrid_client_secret}}",
+                ))
+                .child(field(
+                    "Access token",
+                    FocusField::AuthEdgeAccessToken,
+                    auth.edge_access_token.clone(),
+                    "akab-…",
+                ))
+                .child(note_text(
+                    shell,
+                    "Header Authorization EG1-HMAC-SHA256 (Akamai EdgeGrid) dibuat saat kirim.",
+                ));
         }
     }
     column.into_any_element()
@@ -675,7 +902,7 @@ fn labeled_field(
         .child(
             div()
                 .flex_none()
-                .w(px(130.0))
+                .w(px(150.0))
                 .text_size(px(theme.type_scale.small))
                 .text_color(theme.colors.text_secondary)
                 .child(label),
@@ -730,7 +957,7 @@ fn docs_editor(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
         column = column.child(markdown_preview(shell, shell.docs.value()));
     } else {
         column = column.child(
-            div().flex_1().min_h_0().child(
+            div().flex().flex_col().flex_1().min_h_0().child(
                 multiline_field(
                     shell,
                     entity,
@@ -1190,6 +1417,14 @@ fn response_panel(
                 .flex_none()
                 .child(Badge::new("resp-sending", "Mengirim…").tone(Tone::Info)),
         );
+    } else if shell.response_error.is_some() {
+        // Error kiriman terakhir menang atas response lama apa pun
+        // yang masih tersimpan: badge status lama tidak digambar.
+        header = header.child(
+            div()
+                .flex_none()
+                .child(Badge::new("resp-error", "Gagal").tone(Tone::Danger)),
+        );
     } else if let Some(response) = &shell.response {
         header = header
             .child(
@@ -1262,12 +1497,11 @@ fn response_panel(
                 })),
         );
 
+    // response_error diprioritaskan tanpa syarat: selama kiriman
+    // terakhir gagal, error_card yang tampil — bukan body/status
+    // response sukses sebelumnya.
     let content: AnyElement = if let Some(error) = &shell.response_error {
-        if shell.response.is_none() {
-            error_card(shell, entity, error)
-        } else {
-            response_tab_content(shell, entity, request)
-        }
+        error_card(shell, entity, error)
     } else {
         response_tab_content(shell, entity, request)
     };
@@ -1562,11 +1796,6 @@ fn response_tab_content(
                             response.status.to_string(),
                         ))
                         .child(KvRow::new(
-                            "tl-duration",
-                            "Durasi total",
-                            format!("{} ms", response.duration_ms),
-                        ))
-                        .child(KvRow::new(
                             "tl-size",
                             "Ukuran body",
                             format!("{} B", response.size_bytes),
@@ -1575,12 +1804,63 @@ fn response_tab_content(
                             "tl-headers",
                             "Header response",
                             response.headers.len().to_string(),
-                        ))
-                        .child(note_text(
-                            shell,
-                            "Rincian fase DNS/TLS/TTFB belum diekspos mesin HTTP core; \
-                             yang tercatat durasi total.",
                         ));
+                    column = match &response.timing {
+                        Some(timing) => {
+                            let fase = |nilai: Option<u128>| {
+                                nilai.map_or_else(|| "—".to_string(), |ms| format!("{ms} ms"))
+                            };
+                            let mut column = column
+                                .child(KvRow::new("tl-dns", "DNS", fase(timing.dns_ms)))
+                                .child(KvRow::new(
+                                    "tl-connect",
+                                    "Koneksi (TCP+TLS)",
+                                    fase(timing.connect_ms),
+                                ))
+                                .child(KvRow::new(
+                                    "tl-ttfb",
+                                    "TTFB (menunggu respons)",
+                                    format!("{} ms", timing.ttfb_ms),
+                                ))
+                                .child(KvRow::new(
+                                    "tl-download",
+                                    "Unduh body",
+                                    format!("{} ms", timing.download_ms),
+                                ))
+                                .child(KvRow::new(
+                                    "tl-duration",
+                                    "Durasi total",
+                                    format!("{} ms", timing.total_ms),
+                                ));
+                            if timing.attempts > 1 {
+                                column = column.child(KvRow::new(
+                                    "tl-attempts",
+                                    "Percobaan (redirect/retry)",
+                                    timing.attempts.to_string(),
+                                ));
+                            }
+                            column.child(note_text(
+                                shell,
+                                "Fase diukur pada koneksi aktual percobaan terakhir; \
+                                 TCP dan TLS digabung karena mesin HTTP tidak mengekspos \
+                                 pemisah handshake. Fase \"—\" berarti tidak terjadi \
+                                 (koneksi dipakai ulang, host IP langsung, atau DNS \
+                                 diselesaikan proxy).",
+                            ))
+                        }
+                        None => column
+                            .child(KvRow::new(
+                                "tl-duration",
+                                "Durasi total",
+                                format!("{} ms", response.duration_ms),
+                            ))
+                            .child(note_text(
+                                shell,
+                                "Response ini tidak punya rincian fase (riwayat lama / \
+                                 contoh tersimpan); kirim ulang untuk mengukur \
+                                 DNS, koneksi, dan TTFB.",
+                            )),
+                    };
                 }
                 _ if shell.sending => {
                     column = column.child(note_text(

@@ -639,6 +639,7 @@ mod tests {
                 body: r#"{"data":{"id":7,"nama":"sawit"},"items":[1,2]}"#.to_string(),
                 duration_ms: 42,
                 size_bytes: 40,
+                timing: None,
             }),
             state,
             &ScriptHost::default(),
@@ -826,6 +827,7 @@ mod tests {
                     body: format!(r#"{{"url":"{}"}}"#, request.url),
                     duration_ms: 1,
                     size_bytes: 10,
+                    timing: None,
                 })
             })),
             ..ScriptHost::default()

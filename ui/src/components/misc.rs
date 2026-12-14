@@ -170,11 +170,11 @@ pub struct Divider {
 }
 
 impl Divider {
-    /// Pemisah mendatar tanpa label, tema Hutan Malam.
+    /// Pemisah mendatar tanpa label, tema aktif global.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            theme: Theme::hutan_malam(),
+            theme: Theme::current(),
             orientation: DividerOrientation::Horizontal,
             label: None,
         }

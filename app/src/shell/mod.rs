@@ -21,7 +21,7 @@ use std::time::Instant;
 use domain::cookies::CookieJar;
 use domain::models::{
     ApiKeyPlacement, ApiRequest, ApiResponse, Auth, Environment, FormField, FormValue,
-    HistoryEntry, KeyValue, Method, RequestBody, Settings,
+    HistoryEntry, KeyValue, Method, OAuth2Grant, RequestBody, Settings,
 };
 use domain::scripting::TestResult;
 use gpui::{
@@ -91,6 +91,27 @@ pub(crate) enum FocusField {
     AuthPass,
     AuthKey,
     AuthValue,
+    AuthDomain,
+    AuthConsumerKey,
+    AuthConsumerSecret,
+    AuthTokenSecret,
+    AuthTokenUrl,
+    AuthAuthUrl,
+    AuthClientId,
+    AuthClientSecret,
+    AuthScope,
+    AuthRedirectUri,
+    AuthAccessToken,
+    AuthRefreshToken,
+    AuthAuthorizationCode,
+    AuthAccessKey,
+    AuthSecretKey,
+    AuthRegion,
+    AuthService,
+    AuthSessionToken,
+    AuthClientToken,
+    AuthEdgeClientSecret,
+    AuthEdgeAccessToken,
     Docs,
     ScriptPre,
     ScriptPost,
@@ -98,6 +119,7 @@ pub(crate) enum FocusField {
     Palette,
     EnvKey,
     EnvValue,
+    EnvFile,
     HistoryFilter,
     CookieName,
     CookieValue,
@@ -136,6 +158,7 @@ impl FocusField {
                 | Self::ScriptPost
                 | Self::ScriptTests
                 | Self::SetKeybindings
+                | Self::EnvFile
                 | Self::ResponseBody
         )
     }
@@ -279,20 +302,43 @@ impl BodyKind {
     }
 }
 
-/// Jenis auth yang bisa disunting penuh di editor Auth. `Advanced`
-/// mempertahankan auth hasil import (OAuth/Digest/dst) apa adanya
-/// sampai pengguna sengaja memilih jenis lain.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Semua jenis auth yang bisa disunting penuh di editor Auth —
+/// sejajar varian `domain::models::Auth` (termasuk lanjutan:
+/// Digest, NTLM, OAuth 1.0/2.0, AWS `SigV4`, `EdgeGrid`, WSSE).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum AuthKind {
     None,
     Inherit,
     Bearer,
     Basic,
     ApiKey,
-    Advanced,
+    Digest,
+    Ntlm,
+    OAuth1,
+    OAuth2,
+    AwsSigV4,
+    EdgeGrid,
+    Wsse,
 }
 
 impl AuthKind {
+    pub(crate) fn all() -> [Self; 12] {
+        [
+            Self::None,
+            Self::Inherit,
+            Self::Bearer,
+            Self::Basic,
+            Self::ApiKey,
+            Self::Digest,
+            Self::Ntlm,
+            Self::OAuth1,
+            Self::OAuth2,
+            Self::AwsSigV4,
+            Self::EdgeGrid,
+            Self::Wsse,
+        ]
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::None => "Tanpa auth",
@@ -300,9 +346,318 @@ impl AuthKind {
             Self::Bearer => "Bearer",
             Self::Basic => "Basic",
             Self::ApiKey => "API Key",
-            Self::Advanced => "Lanjutan (import)",
+            Self::Digest => "Digest",
+            Self::Ntlm => "NTLM",
+            Self::OAuth1 => "OAuth 1.0",
+            Self::OAuth2 => "OAuth 2.0",
+            Self::AwsSigV4 => "AWS SigV4",
+            Self::EdgeGrid => "EdgeGrid",
+            Self::Wsse => "WSSE",
         }
     }
+
+    pub(crate) fn of(auth: &Auth) -> Self {
+        match auth {
+            Auth::None => Self::None,
+            Auth::Inherit => Self::Inherit,
+            Auth::Bearer { .. } => Self::Bearer,
+            Auth::Basic { .. } => Self::Basic,
+            Auth::ApiKey { .. } => Self::ApiKey,
+            Auth::Digest { .. } => Self::Digest,
+            Auth::Ntlm { .. } => Self::Ntlm,
+            Auth::OAuth1 { .. } => Self::OAuth1,
+            Auth::OAuth2 { .. } => Self::OAuth2,
+            Auth::AwsSigV4 { .. } => Self::AwsSigV4,
+            Auth::EdgeGrid { .. } => Self::EdgeGrid,
+            Auth::Wsse { .. } => Self::Wsse,
+        }
+    }
+}
+
+/// Model form editor Auth: satu `TextFieldModel` per field semua
+/// jenis auth. Berpindah jenis lewat chip tidak menghapus nilai
+/// jenis lain selama dokumen yang sama terbuka, jadi bolak-balik
+/// jenis tidak menghilangkan isian; `load` (buka dokumen lain)
+/// membersihkan semuanya agar secret tidak bocor antar-request.
+pub(crate) struct AuthForm {
+    pub(crate) kind: AuthKind,
+    pub(crate) token: TextFieldModel,
+    pub(crate) user: TextFieldModel,
+    pub(crate) pass: TextFieldModel,
+    pub(crate) key: TextFieldModel,
+    pub(crate) value: TextFieldModel,
+    pub(crate) placement: ApiKeyPlacement,
+    pub(crate) domain: TextFieldModel,
+    pub(crate) consumer_key: TextFieldModel,
+    pub(crate) consumer_secret: TextFieldModel,
+    pub(crate) token_secret: TextFieldModel,
+    pub(crate) grant: OAuth2Grant,
+    pub(crate) token_url: TextFieldModel,
+    pub(crate) auth_url: TextFieldModel,
+    pub(crate) client_id: TextFieldModel,
+    pub(crate) client_secret: TextFieldModel,
+    pub(crate) scope: TextFieldModel,
+    pub(crate) redirect_uri: TextFieldModel,
+    pub(crate) access_token: TextFieldModel,
+    pub(crate) refresh_token: TextFieldModel,
+    pub(crate) authorization_code: TextFieldModel,
+    pub(crate) access_key: TextFieldModel,
+    pub(crate) secret_key: TextFieldModel,
+    pub(crate) region: TextFieldModel,
+    pub(crate) service: TextFieldModel,
+    pub(crate) session_token: TextFieldModel,
+    pub(crate) client_token: TextFieldModel,
+    pub(crate) edge_client_secret: TextFieldModel,
+    pub(crate) edge_access_token: TextFieldModel,
+}
+
+impl AuthForm {
+    pub(crate) fn new() -> Self {
+        Self {
+            kind: AuthKind::None,
+            token: TextFieldModel::new(),
+            user: TextFieldModel::new(),
+            pass: TextFieldModel::new(),
+            key: TextFieldModel::new(),
+            value: TextFieldModel::new(),
+            placement: ApiKeyPlacement::Header,
+            domain: TextFieldModel::new(),
+            consumer_key: TextFieldModel::new(),
+            consumer_secret: TextFieldModel::new(),
+            token_secret: TextFieldModel::new(),
+            grant: OAuth2Grant::default(),
+            token_url: TextFieldModel::new(),
+            auth_url: TextFieldModel::new(),
+            client_id: TextFieldModel::new(),
+            client_secret: TextFieldModel::new(),
+            scope: TextFieldModel::new(),
+            redirect_uri: TextFieldModel::new(),
+            access_token: TextFieldModel::new(),
+            refresh_token: TextFieldModel::new(),
+            authorization_code: TextFieldModel::new(),
+            access_key: TextFieldModel::new(),
+            secret_key: TextFieldModel::new(),
+            region: TextFieldModel::new(),
+            service: TextFieldModel::new(),
+            session_token: TextFieldModel::new(),
+            client_token: TextFieldModel::new(),
+            edge_client_secret: TextFieldModel::new(),
+            edge_access_token: TextFieldModel::new(),
+        }
+    }
+
+    fn models_mut(&mut self) -> [&mut TextFieldModel; 26] {
+        [
+            &mut self.token,
+            &mut self.user,
+            &mut self.pass,
+            &mut self.key,
+            &mut self.value,
+            &mut self.domain,
+            &mut self.consumer_key,
+            &mut self.consumer_secret,
+            &mut self.token_secret,
+            &mut self.token_url,
+            &mut self.auth_url,
+            &mut self.client_id,
+            &mut self.client_secret,
+            &mut self.scope,
+            &mut self.redirect_uri,
+            &mut self.access_token,
+            &mut self.refresh_token,
+            &mut self.authorization_code,
+            &mut self.access_key,
+            &mut self.secret_key,
+            &mut self.region,
+            &mut self.service,
+            &mut self.session_token,
+            &mut self.client_token,
+            &mut self.edge_client_secret,
+            &mut self.edge_access_token,
+        ]
+    }
+
+    /// Muat auth dokumen ke form (mengosongkan isian sebelumnya).
+    pub(crate) fn load(&mut self, auth: &Auth) {
+        for model in self.models_mut() {
+            model.set_value(String::new());
+        }
+        self.placement = ApiKeyPlacement::Header;
+        self.grant = OAuth2Grant::default();
+        self.kind = AuthKind::of(auth);
+        match auth {
+            Auth::None | Auth::Inherit => {}
+            Auth::Bearer { token } => self.token.set_value(token.clone()),
+            Auth::Basic { username, password }
+            | Auth::Digest { username, password }
+            | Auth::Wsse { username, password } => {
+                self.user.set_value(username.clone());
+                self.pass.set_value(password.clone());
+            }
+            Auth::ApiKey {
+                key,
+                value,
+                placement,
+            } => {
+                self.key.set_value(key.clone());
+                self.value.set_value(value.clone());
+                self.placement = *placement;
+            }
+            Auth::Ntlm {
+                username,
+                password,
+                domain,
+            } => {
+                self.user.set_value(username.clone());
+                self.pass.set_value(password.clone());
+                self.domain.set_value(domain.clone());
+            }
+            Auth::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                token,
+                token_secret,
+            } => {
+                self.consumer_key.set_value(consumer_key.clone());
+                self.consumer_secret.set_value(consumer_secret.clone());
+                self.token.set_value(token.clone());
+                self.token_secret.set_value(token_secret.clone());
+            }
+            Auth::OAuth2 {
+                grant,
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                username,
+                password,
+                scope,
+                redirect_uri,
+                access_token,
+                refresh_token,
+                authorization_code,
+            } => {
+                self.grant = *grant;
+                self.token_url.set_value(token_url.clone());
+                self.auth_url.set_value(auth_url.clone());
+                self.client_id.set_value(client_id.clone());
+                self.client_secret.set_value(client_secret.clone());
+                self.user.set_value(username.clone());
+                self.pass.set_value(password.clone());
+                self.scope.set_value(scope.clone());
+                self.redirect_uri.set_value(redirect_uri.clone());
+                self.access_token.set_value(access_token.clone());
+                self.refresh_token.set_value(refresh_token.clone());
+                self.authorization_code
+                    .set_value(authorization_code.clone());
+            }
+            Auth::AwsSigV4 {
+                access_key,
+                secret_key,
+                region,
+                service,
+                session_token,
+            } => {
+                self.access_key.set_value(access_key.clone());
+                self.secret_key.set_value(secret_key.clone());
+                self.region.set_value(region.clone());
+                self.service.set_value(service.clone());
+                self.session_token.set_value(session_token.clone());
+            }
+            Auth::EdgeGrid {
+                client_token,
+                client_secret,
+                access_token,
+            } => {
+                self.client_token.set_value(client_token.clone());
+                self.edge_client_secret.set_value(client_secret.clone());
+                self.edge_access_token.set_value(access_token.clone());
+            }
+        }
+    }
+
+    /// Rakit `Auth` dari form sesuai jenis terpilih. Field jenis
+    /// lain tetap tersimpan di model (tidak ikut terkirim).
+    pub(crate) fn build(&self) -> Auth {
+        let text = |model: &TextFieldModel| model.value().to_string();
+        match self.kind {
+            AuthKind::None => Auth::None,
+            AuthKind::Inherit => Auth::Inherit,
+            AuthKind::Bearer => Auth::Bearer {
+                token: text(&self.token),
+            },
+            AuthKind::Basic => Auth::Basic {
+                username: text(&self.user),
+                password: text(&self.pass),
+            },
+            AuthKind::ApiKey => Auth::ApiKey {
+                key: text(&self.key),
+                value: text(&self.value),
+                placement: self.placement,
+            },
+            AuthKind::Digest => Auth::Digest {
+                username: text(&self.user),
+                password: text(&self.pass),
+            },
+            AuthKind::Ntlm => Auth::Ntlm {
+                username: text(&self.user),
+                password: text(&self.pass),
+                domain: text(&self.domain),
+            },
+            AuthKind::OAuth1 => Auth::OAuth1 {
+                consumer_key: text(&self.consumer_key),
+                consumer_secret: text(&self.consumer_secret),
+                token: text(&self.token),
+                token_secret: text(&self.token_secret),
+            },
+            AuthKind::OAuth2 => Auth::OAuth2 {
+                grant: self.grant,
+                token_url: text(&self.token_url),
+                auth_url: text(&self.auth_url),
+                client_id: text(&self.client_id),
+                client_secret: text(&self.client_secret),
+                username: text(&self.user),
+                password: text(&self.pass),
+                scope: text(&self.scope),
+                redirect_uri: text(&self.redirect_uri),
+                access_token: text(&self.access_token),
+                refresh_token: text(&self.refresh_token),
+                authorization_code: text(&self.authorization_code),
+            },
+            AuthKind::AwsSigV4 => Auth::AwsSigV4 {
+                access_key: text(&self.access_key),
+                secret_key: text(&self.secret_key),
+                region: text(&self.region),
+                service: text(&self.service),
+                session_token: text(&self.session_token),
+            },
+            AuthKind::EdgeGrid => Auth::EdgeGrid {
+                client_token: text(&self.client_token),
+                client_secret: text(&self.edge_client_secret),
+                access_token: text(&self.edge_access_token),
+            },
+            AuthKind::Wsse => Auth::Wsse {
+                username: text(&self.user),
+                password: text(&self.pass),
+            },
+        }
+    }
+}
+
+/// Normalisasi teks `.env` sebelum ditulis: persis seperti diketik,
+/// hanya pastikan diakhiri newline (konvensi file teks/dotenv).
+pub(crate) fn normalize_dotenv_text(text: &str) -> String {
+    if text.is_empty() || text.ends_with('\n') {
+        text.to_string()
+    } else {
+        format!("{text}\n")
+    }
+}
+
+/// Masalah validasi isi `.env` (duplikat/nama tidak valid) untuk
+/// ditampilkan di editor; tidak menghalangi penyimpanan mentah.
+pub(crate) fn dotenv_problems(text: &str) -> Vec<String> {
+    domain::DotEnvDocument::parse(text).problems()
 }
 
 /// Splitter yang sedang di-drag mouse.
@@ -348,13 +703,7 @@ pub(crate) struct Shell {
     pub(crate) kv_key: TextFieldModel,
     pub(crate) kv_value: TextFieldModel,
     pub(crate) kv_index: Option<usize>,
-    pub(crate) auth_kind: AuthKind,
-    pub(crate) auth_token: TextFieldModel,
-    pub(crate) auth_user: TextFieldModel,
-    pub(crate) auth_pass: TextFieldModel,
-    pub(crate) auth_key: TextFieldModel,
-    pub(crate) auth_value: TextFieldModel,
-    pub(crate) auth_placement: ApiKeyPlacement,
+    pub(crate) auth: AuthForm,
     pub(crate) docs: TextFieldModel,
     pub(crate) docs_preview: bool,
     pub(crate) script_pre: TextFieldModel,
@@ -366,6 +715,13 @@ pub(crate) struct Shell {
     pub(crate) env_value: TextFieldModel,
     pub(crate) env_edit_key: Option<String>,
     pub(crate) env_revealed: HashSet<String>,
+    /// Editor file `.env` mentah di tab Env: terbuka/tidak, isi,
+    /// baseline terakhir dimuat/disimpan (untuk indikator kotor),
+    /// dan path yang dibuka (folder workspace aktif).
+    pub(crate) env_file_open: bool,
+    pub(crate) env_file: TextFieldModel,
+    pub(crate) env_file_saved: String,
+    pub(crate) env_file_path: Option<PathBuf>,
     pub(crate) history_filter: TextFieldModel,
     pub(crate) cookies: CookieJar,
     pub(crate) cookie_name: TextFieldModel,
@@ -451,8 +807,12 @@ impl Shell {
             .collect::<HashSet<_>>();
         let sidebar_width = f32::from(settings.sidebar_width).clamp(200.0, 480.0);
         let response_height = f32::from(settings.response_height).clamp(120.0, 640.0);
+        // Tema terskala font/zoom tersimpan, dipasang sebagai tema
+        // aktif global agar komponen ui ikut berskala.
+        let theme = Theme::hutan_malam().scaled(settings.font_size, settings.zoom_percent);
+        Theme::set_current(theme.clone());
         Self {
-            theme: Theme::hutan_malam(),
+            theme,
             store,
             storage: ws_storage,
             root_storage,
@@ -484,13 +844,7 @@ impl Shell {
             kv_key: TextFieldModel::new(),
             kv_value: TextFieldModel::new(),
             kv_index: None,
-            auth_kind: AuthKind::None,
-            auth_token: TextFieldModel::new(),
-            auth_user: TextFieldModel::new(),
-            auth_pass: TextFieldModel::new(),
-            auth_key: TextFieldModel::new(),
-            auth_value: TextFieldModel::new(),
-            auth_placement: ApiKeyPlacement::Header,
+            auth: AuthForm::new(),
             docs: TextFieldModel::new(),
             docs_preview: false,
             script_pre: TextFieldModel::new(),
@@ -502,6 +856,10 @@ impl Shell {
             env_value: TextFieldModel::new(),
             env_edit_key: None,
             env_revealed: HashSet::new(),
+            env_file_open: false,
+            env_file: TextFieldModel::new(),
+            env_file_saved: String::new(),
+            env_file_path: None,
             history_filter: TextFieldModel::new(),
             cookies,
             cookie_name: TextFieldModel::new(),
@@ -595,35 +953,7 @@ impl Shell {
                 .max_redirects
                 .map_or_default(|v| v.to_string()),
         );
-        self.auth_token.set_value(String::new());
-        self.auth_user.set_value(String::new());
-        self.auth_pass.set_value(String::new());
-        self.auth_key.set_value(String::new());
-        self.auth_value.set_value(String::new());
-        match &request.auth {
-            Auth::None => self.auth_kind = AuthKind::None,
-            Auth::Inherit => self.auth_kind = AuthKind::Inherit,
-            Auth::Bearer { token } => {
-                self.auth_kind = AuthKind::Bearer;
-                self.auth_token.set_value(token.clone());
-            }
-            Auth::Basic { username, password } => {
-                self.auth_kind = AuthKind::Basic;
-                self.auth_user.set_value(username.clone());
-                self.auth_pass.set_value(password.clone());
-            }
-            Auth::ApiKey {
-                key,
-                value,
-                placement,
-            } => {
-                self.auth_kind = AuthKind::ApiKey;
-                self.auth_key.set_value(key.clone());
-                self.auth_value.set_value(value.clone());
-                self.auth_placement = *placement;
-            }
-            _ => self.auth_kind = AuthKind::Advanced,
-        }
+        self.auth.load(&request.auth);
         self.sync_streaming_from_document();
         self.undo.clear();
         self.redo.clear();
@@ -631,8 +961,8 @@ impl Shell {
 
     /// Tulis model editor kembali ke dokumen. Varian `RequestBody`
     /// dipertahankan sesuai selector jenis (tidak lagi dipaksa JSON),
-    /// dan auth lanjutan hasil import tidak ditimpa selama selector
-    /// auth tetap di "Lanjutan".
+    /// dan auth dirakit dari form Auth (semua jenis, termasuk
+    /// lanjutan hasil import, bisa disunting).
     pub(crate) fn apply_editor_to_document(&mut self) {
         let Some(index) = self.store.documents.active_index() else {
             return;
@@ -648,25 +978,7 @@ impl Shell {
             self.body_meta.value(),
             &request.body,
         );
-        if self.auth_kind != AuthKind::Advanced {
-            request.auth = match self.auth_kind {
-                AuthKind::None => Auth::None,
-                AuthKind::Inherit => Auth::Inherit,
-                AuthKind::Bearer => Auth::Bearer {
-                    token: self.auth_token.value().to_string(),
-                },
-                AuthKind::Basic => Auth::Basic {
-                    username: self.auth_user.value().to_string(),
-                    password: self.auth_pass.value().to_string(),
-                },
-                AuthKind::ApiKey => Auth::ApiKey {
-                    key: self.auth_key.value().to_string(),
-                    value: self.auth_value.value().to_string(),
-                    placement: self.auth_placement,
-                },
-                AuthKind::Advanced => request.auth.clone(),
-            };
-        }
+        request.auth = self.auth.build();
         request.docs = self.docs.value().to_string();
         request.pre_request_script = self.script_pre.value().to_string();
         request.post_response_script = self.script_post.value().to_string();
@@ -721,6 +1033,15 @@ impl Shell {
         }
     }
 
+    /// Skala ulang tema live dari `font_size`/`zoom_percent`
+    /// settings dan pasang sebagai tema aktif global komponen ui.
+    /// Pemanggil bertanggung jawab atas `cx.notify()`.
+    pub(crate) fn refresh_theme(&mut self) {
+        self.theme =
+            Theme::hutan_malam().scaled(self.settings.font_size, self.settings.zoom_percent);
+        Theme::set_current(self.theme.clone());
+    }
+
     pub(crate) fn persist_cookies(&mut self) {
         if let Err(error) = self.root_storage.save_cookies(&self.cookies) {
             self.status = format!("Gagal simpan cookie: {error}");
@@ -736,6 +1057,12 @@ impl Shell {
                 let collections = storage.load_collections().unwrap_or_default();
                 let environments = storage.load_environments().unwrap_or_default();
                 self.storage = storage;
+                // Editor .env menunjuk folder workspace lama; tutup
+                // agar simpan tidak menulis ke workspace yang salah.
+                self.env_file_open = false;
+                self.env_file_path = None;
+                self.env_file.set_value(String::new());
+                self.env_file_saved = String::new();
                 self.store.load_workspace_data(collections, environments);
                 self.expanded = self
                     .store
@@ -858,7 +1185,12 @@ impl Shell {
             .map(|var| (var.name.clone(), var.value.clone()))
             .collect();
         self.sending = true;
+        // Response lama tidak boleh menutupi hasil kiriman ini:
+        // kosongkan sejak mulai (panel menampilkan "Mengirim…"),
+        // bukan hanya saat response baru tiba.
+        self.response = None;
         self.response_error = None;
+        self.sync_response_model();
         self.response_started_at = Some(nyawit_core::now_timestamp());
         self.status = "Mengirim…".to_string();
         cx.notify();
@@ -884,8 +1216,8 @@ impl Shell {
                 shell.response_logs = outcome.logs;
                 // Cookie jar mungkin berubah oleh Set-Cookie/script.
                 shell.cookies = shell.root_storage.load_cookies().unwrap_or_default();
-                match (outcome.response, outcome.error) {
-                    (Some(response), _) => {
+                match resolve_send_outcome(outcome.response, outcome.error) {
+                    SendResolution::Success(response) => {
                         if let Some(prepared) = outcome.prepared {
                             let entry = HistoryEntry::new(
                                 nyawit_core::now_timestamp(),
@@ -907,11 +1239,16 @@ impl Shell {
                         shell.response = Some(response);
                         shell.response_error = None;
                     }
-                    (None, Some(error)) => {
+                    SendResolution::Failure(error) => {
+                        // Pertahanan berlapis: error selalu menang atas
+                        // response lama, walau suatu saat pengosongan
+                        // di awal kirim terlewat.
+                        shell.response = None;
                         shell.response_error = Some(error.clone());
                         shell.status = format!("Gagal: {error}");
                     }
-                    (None, None) => {
+                    SendResolution::Skipped => {
+                        shell.response = None;
                         shell.response_error =
                             Some("Request dilewati script (skipRequest)".to_string());
                         shell.status = "Request dilewati script".to_string();
@@ -922,6 +1259,30 @@ impl Shell {
             });
         })
         .detach();
+    }
+}
+
+/// Hasil akhir satu pengiriman yang siap diterapkan ke panel
+/// response. Cabang gagal/dilewati sengaja tidak membawa response
+/// apa pun, sehingga response sukses sebelumnya tidak bisa
+/// tertinggal menutupi error kiriman terakhir.
+pub(crate) enum SendResolution {
+    Success(ApiResponse),
+    Failure(String),
+    Skipped,
+}
+
+/// Petakan `(response, error)` dari runner ke [`SendResolution`]:
+/// response yang tiba menang (error script sesudahnya tidak
+/// menghapusnya), tanpa response berarti gagal atau dilewati.
+pub(crate) fn resolve_send_outcome(
+    response: Option<ApiResponse>,
+    error: Option<String>,
+) -> SendResolution {
+    match (response, error) {
+        (Some(response), _) => SendResolution::Success(response),
+        (None, Some(error)) => SendResolution::Failure(error),
+        (None, None) => SendResolution::Skipped,
     }
 }
 
@@ -1295,10 +1656,15 @@ pub(crate) fn multiline_field(
     field: FocusField,
     placeholder: &'static str,
 ) -> TextField {
+    // Tanpa min_height paksa: saat panel response tinggi, ruang
+    // editor bisa di bawah 120px dan tinggi minimum akan membuat
+    // baris terbawah meluber terpotong di luar wadahnya. Field
+    // mengisi ruang fleksibel wadah (flex_1 + min_h_0) dan
+    // menggulir di dalamnya; wadah bertinggi tetap (settings,
+    // gRPC) memakai flex_col agar field mengisi penuh.
     text_field(shell, entity, id, model, field, placeholder, true)
         .multiline(true)
         .line_numbers(true)
-        .min_height(120.0)
 }
 
 impl Shell {
@@ -1313,11 +1679,32 @@ impl Shell {
             FocusField::BodyMeta => &mut self.body_meta,
             FocusField::KvKey => &mut self.kv_key,
             FocusField::KvValue => &mut self.kv_value,
-            FocusField::AuthToken => &mut self.auth_token,
-            FocusField::AuthUser => &mut self.auth_user,
-            FocusField::AuthPass => &mut self.auth_pass,
-            FocusField::AuthKey => &mut self.auth_key,
-            FocusField::AuthValue => &mut self.auth_value,
+            FocusField::AuthToken => &mut self.auth.token,
+            FocusField::AuthUser => &mut self.auth.user,
+            FocusField::AuthPass => &mut self.auth.pass,
+            FocusField::AuthKey => &mut self.auth.key,
+            FocusField::AuthValue => &mut self.auth.value,
+            FocusField::AuthDomain => &mut self.auth.domain,
+            FocusField::AuthConsumerKey => &mut self.auth.consumer_key,
+            FocusField::AuthConsumerSecret => &mut self.auth.consumer_secret,
+            FocusField::AuthTokenSecret => &mut self.auth.token_secret,
+            FocusField::AuthTokenUrl => &mut self.auth.token_url,
+            FocusField::AuthAuthUrl => &mut self.auth.auth_url,
+            FocusField::AuthClientId => &mut self.auth.client_id,
+            FocusField::AuthClientSecret => &mut self.auth.client_secret,
+            FocusField::AuthScope => &mut self.auth.scope,
+            FocusField::AuthRedirectUri => &mut self.auth.redirect_uri,
+            FocusField::AuthAccessToken => &mut self.auth.access_token,
+            FocusField::AuthRefreshToken => &mut self.auth.refresh_token,
+            FocusField::AuthAuthorizationCode => &mut self.auth.authorization_code,
+            FocusField::AuthAccessKey => &mut self.auth.access_key,
+            FocusField::AuthSecretKey => &mut self.auth.secret_key,
+            FocusField::AuthRegion => &mut self.auth.region,
+            FocusField::AuthService => &mut self.auth.service,
+            FocusField::AuthSessionToken => &mut self.auth.session_token,
+            FocusField::AuthClientToken => &mut self.auth.client_token,
+            FocusField::AuthEdgeClientSecret => &mut self.auth.edge_client_secret,
+            FocusField::AuthEdgeAccessToken => &mut self.auth.edge_access_token,
             FocusField::Docs => &mut self.docs,
             FocusField::ScriptPre => &mut self.script_pre,
             FocusField::ScriptPost => &mut self.script_post,
@@ -1325,6 +1712,7 @@ impl Shell {
             FocusField::Palette => &mut self.palette_query,
             FocusField::EnvKey => &mut self.env_key,
             FocusField::EnvValue => &mut self.env_value,
+            FocusField::EnvFile => &mut self.env_file,
             FocusField::HistoryFilter => &mut self.history_filter,
             FocusField::CookieName => &mut self.cookie_name,
             FocusField::CookieValue => &mut self.cookie_value,
@@ -1511,6 +1899,142 @@ mod tests {
             build_body(BodyKind::None, "abaikan", "", &xml),
             RequestBody::None
         );
+    }
+
+    #[test]
+    fn error_kiriman_tidak_menyisakan_response_lama() {
+        // Regresi screenshot 12: kiriman gagal sesudah response 200
+        // harus berakhir sebagai Failure murni (tanpa response yang
+        // bisa menutupi error_card), begitu pula skipRequest.
+        match resolve_send_outcome(None, Some("connection refused".to_string())) {
+            SendResolution::Failure(error) => assert_eq!(error, "connection refused"),
+            _ => panic!("tanpa response + error harus Failure"),
+        }
+        assert!(matches!(
+            resolve_send_outcome(None, None),
+            SendResolution::Skipped
+        ));
+        let response = ApiResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: "ok".to_string(),
+            duration_ms: 1,
+            size_bytes: 2,
+            timing: None,
+        };
+        match resolve_send_outcome(Some(response), Some("script error".to_string())) {
+            SendResolution::Success(response) => assert_eq!(response.status, 200),
+            _ => panic!("response yang tiba harus Success"),
+        }
+    }
+
+    #[test]
+    fn form_auth_roundtrip_semua_jenis() {
+        // Setiap varian Auth (termasuk lanjutan hasil import) harus
+        // utuh melewati load -> build form editor.
+        let cases = vec![
+            Auth::None,
+            Auth::Inherit,
+            Auth::Bearer {
+                token: "tok".to_string(),
+            },
+            Auth::Basic {
+                username: "u".to_string(),
+                password: "p".to_string(),
+            },
+            Auth::ApiKey {
+                key: "X-Key".to_string(),
+                value: "v".to_string(),
+                placement: ApiKeyPlacement::Query,
+            },
+            Auth::Digest {
+                username: "du".to_string(),
+                password: "dp".to_string(),
+            },
+            Auth::Ntlm {
+                username: "nu".to_string(),
+                password: "np".to_string(),
+                domain: "DOM".to_string(),
+            },
+            Auth::OAuth1 {
+                consumer_key: "ck".to_string(),
+                consumer_secret: "cs".to_string(),
+                token: "ot".to_string(),
+                token_secret: "ots".to_string(),
+            },
+            Auth::OAuth2 {
+                grant: OAuth2Grant::AuthorizationCode,
+                token_url: "https://idp/token".to_string(),
+                auth_url: "https://idp/authorize".to_string(),
+                client_id: "cid".to_string(),
+                client_secret: "csecret".to_string(),
+                username: "ou".to_string(),
+                password: "op".to_string(),
+                scope: "read write".to_string(),
+                redirect_uri: "https://localhost/cb".to_string(),
+                access_token: "at".to_string(),
+                refresh_token: "rt".to_string(),
+                authorization_code: "code".to_string(),
+            },
+            Auth::AwsSigV4 {
+                access_key: "AKIA".to_string(),
+                secret_key: "secret".to_string(),
+                region: "ap-southeast-3".to_string(),
+                service: "execute-api".to_string(),
+                session_token: "session".to_string(),
+            },
+            Auth::EdgeGrid {
+                client_token: "ct".to_string(),
+                client_secret: "ecs".to_string(),
+                access_token: "eat".to_string(),
+            },
+            Auth::Wsse {
+                username: "wu".to_string(),
+                password: "wp".to_string(),
+            },
+        ];
+        assert_eq!(cases.len(), AuthKind::all().len());
+        for auth in cases {
+            let mut form = AuthForm::new();
+            form.load(&auth);
+            assert_eq!(form.kind, AuthKind::of(&auth));
+            assert_eq!(form.build(), auth, "roundtrip {auth:?}");
+        }
+    }
+
+    #[test]
+    fn ganti_jenis_auth_tidak_menghapus_isian() {
+        let digest = Auth::Digest {
+            username: "du".to_string(),
+            password: "dp".to_string(),
+        };
+        let mut form = AuthForm::new();
+        form.load(&digest);
+        form.kind = AuthKind::AwsSigV4;
+        form.access_key.set_value("AKIA".to_string());
+        assert!(matches!(form.build(), Auth::AwsSigV4 { .. }));
+        // Kembali ke Digest: isian lama pulih persis.
+        form.kind = AuthKind::Digest;
+        assert_eq!(form.build(), digest);
+        // Muat dokumen lain membersihkan secret sebelumnya.
+        form.load(&Auth::None);
+        form.kind = AuthKind::Digest;
+        assert_eq!(
+            form.build(),
+            Auth::Digest {
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn dotenv_normalisasi_dan_validasi() {
+        assert_eq!(normalize_dotenv_text("A=1"), "A=1\n");
+        assert_eq!(normalize_dotenv_text("A=1\n"), "A=1\n");
+        assert_eq!(normalize_dotenv_text(""), "");
+        assert_eq!(dotenv_problems("# ok\nA=1\nB=2\n"), Vec::<String>::new());
+        assert_eq!(dotenv_problems("A=1\nA=2\n").len(), 1);
     }
 
     #[test]

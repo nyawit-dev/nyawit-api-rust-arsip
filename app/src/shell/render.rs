@@ -155,7 +155,7 @@ fn title_bar(shell: &Shell, entity: &Entity<Shell>, window: &Window) -> AnyEleme
         .child(
             div()
                 .flex_none()
-                .child(Badge::new("ver", "2.0.0-alpha.3").tone(Tone::Accent)),
+                .child(Badge::new("ver", "2.0.0-alpha.4").tone(Tone::Accent)),
         )
         .child(
             div()
@@ -1310,6 +1310,27 @@ impl Shell {
             | FocusField::AuthPass
             | FocusField::AuthKey
             | FocusField::AuthValue
+            | FocusField::AuthDomain
+            | FocusField::AuthConsumerKey
+            | FocusField::AuthConsumerSecret
+            | FocusField::AuthTokenSecret
+            | FocusField::AuthTokenUrl
+            | FocusField::AuthAuthUrl
+            | FocusField::AuthClientId
+            | FocusField::AuthClientSecret
+            | FocusField::AuthScope
+            | FocusField::AuthRedirectUri
+            | FocusField::AuthAccessToken
+            | FocusField::AuthRefreshToken
+            | FocusField::AuthAuthorizationCode
+            | FocusField::AuthAccessKey
+            | FocusField::AuthSecretKey
+            | FocusField::AuthRegion
+            | FocusField::AuthService
+            | FocusField::AuthSessionToken
+            | FocusField::AuthClientToken
+            | FocusField::AuthEdgeClientSecret
+            | FocusField::AuthEdgeAccessToken
             | FocusField::Docs
             | FocusField::ScriptPre
             | FocusField::ScriptPost
@@ -1317,8 +1338,9 @@ impl Shell {
             | FocusField::ReqTimeout
             | FocusField::ReqRedirects
             | FocusField::GrpcProtoPath => self.apply_editor_to_document(),
-            // Draft pesan WS bukan bagian dokumen request.
-            FocusField::WsDraft => {}
+            // Draft pesan WS bukan bagian dokumen request, dan
+            // editor .env baru ditulis saat tombol Simpan ditekan.
+            FocusField::WsDraft | FocusField::EnvFile => {}
             FocusField::Palette => self.palette_index = 0,
             field => self.apply_settings_input(field),
         }

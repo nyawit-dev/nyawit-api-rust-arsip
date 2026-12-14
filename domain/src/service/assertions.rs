@@ -236,6 +236,7 @@ mod tests {
                 .to_string(),
             duration_ms: 12,
             size_bytes: 64,
+            timing: None,
         }
     }
 

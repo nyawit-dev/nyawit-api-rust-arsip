@@ -867,6 +867,7 @@ mod tests {
             body: "{\"ok\":true}".to_string(),
             duration_ms: 9,
             size_bytes: 11,
+            timing: None,
         };
         storage
             .append_history(HistoryEntry::new(
@@ -903,6 +904,7 @@ mod tests {
                     body: big.clone(),
                     duration_ms: 1,
                     size_bytes: big.len(),
+                    timing: None,
                 }),
                 response_body_truncated: false,
             })

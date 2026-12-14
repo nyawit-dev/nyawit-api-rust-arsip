@@ -23,3 +23,22 @@ Visual GUI belum terverifikasi headless; satu sesi per protokol; kirim binary WS
 
 ### Next
 Tuan tes alpha.3 di Windows; ronde berikut dari tangkapan layar dan vonis visual.
+
+## Ronde UI-REVIEW alpha.2 (alpha.4)
+Peran: UI/UX membaca 21 screenshot + UI-REVIEW.md; tiga tim Development paralel (bug 1-3, auth/.env, zoom/timeline); Review/QA fmt/clippy/test/check.
+
+### Checklist screenshot -> perbaikan
+- 12-bug-stale-response: response dikosongkan saat kirim/gagal, error diprioritaskan. Bukti: tes unit + compile; visual menunggu screenshot ulang Tuan.
+- 05-body-multiline: editor flex menyusut + padding bawah. Bukti: compile; visual menunggu.
+- 06/08/09/11 chip focus + placeholder: focus_visible + placeholder adaptif lebar. Bukti: tes unit placeholder; visual menunggu.
+- 20-settings: zoom/font live. 06-auth: 12 jenis auth. 14-env: editor .env. 15-history: response penuh (alpha.3, terverifikasi) + timeline berinci.
+- Screenshot 01-04,07,10,13,16-19,21: dinyatakan OK di review, tidak diubah.
+
+### Dikerjakan
+Semua 4 isu UI-REVIEW ditutup di kode; tes baru stale-response, placeholder, round-trip auth, .env, skala tema, timing recorder + integrasi TTFB.
+
+### Kendala
+Visual Windows belum terverifikasi (headless) — vonis dari screenshot ulang Tuan. TCP/TLS timeline digabung (reqwest tidak mengekspos titik pisah koneksi aktual). Variabel .env belum dikonsumsi substitusi {{variabel}}. Tes app lokal butuh stub libxkbcommon-x11.
+
+### Next
+Tuan tes alpha.4, gambar ulang permukaan: 12 error setelah kirim gagal, 05 body panel response tinggi, chip klik vs Tab, placeholder sidebar sempit, auth lanjutan, editor .env, zoom live, timeline.

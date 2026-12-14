@@ -227,6 +227,8 @@ impl TextField {
     }
 
     /// Tinggi minimum dalam px untuk mode multi-baris fleksibel.
+    /// Tanpa ini field boleh menyusut mengikuti wadahnya (scroll
+    /// internal yang menampung kelebihan baris).
     #[must_use]
     pub fn min_height(mut self, min_height: f32) -> Self {
         self.min_height = Some(min_height);
@@ -505,7 +507,11 @@ impl TextField {
             .flex_row()
             .items_start()
             .min_h_full()
-            .py(px(theme.spacing.lg))
+            .pt(px(theme.spacing.lg))
+            // Padding bawah ekstra di dalam konten scroll: baris
+            // terbawah bisa digulir sampai utuh terlihat, tidak
+            // menempel/terpotong di tepi bawah field.
+            .pb(px(theme.spacing.xxxl))
             .when(self.line_numbers, |el| {
                 el.child(
                     div()
@@ -770,7 +776,17 @@ impl RenderOnce for TextField {
             let el = el.items_stretch().pl(px(theme.spacing.lg));
             match self.height {
                 Some(height) => el.h(px(height)),
-                None => el.flex_1().min_h(px(self.min_height.unwrap_or(120.0))),
+                // Tanpa tinggi tetap field mengisi ruang fleksibel
+                // induk dan boleh menyusut sampai 0 (min_h_0):
+                // lantai minimum implisit membuat field meluber
+                // keluar wadah sempit dan baris bawahnya terpotong
+                // setengah tanpa bisa digulir. Host yang memang
+                // butuh lantai memasangnya eksplisit via
+                // `.min_height(...)`.
+                None => el
+                    .flex_1()
+                    .min_h_0()
+                    .when_some(self.min_height, |el, min_height| el.min_h(px(min_height))),
             }
         } else {
             el.items_center()

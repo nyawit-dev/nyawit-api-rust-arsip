@@ -887,6 +887,7 @@ impl ResponseExample {
             size_bytes: self.body.len(),
             body: self.body.clone(),
             duration_ms: 0,
+            timing: None,
         }
     }
 }
@@ -1071,6 +1072,45 @@ pub fn prompt_variables_in(input: &str) -> Vec<String> {
     names
 }
 
+/// Rincian waktu satu pengiriman HTTP (tab Response > Timeline),
+/// diukur mesin transport pada koneksi yang benar-benar dipakai.
+///
+/// Fase koneksi (`dns_ms`/`connect_ms`) adalah milik percobaan
+/// terakhir (hop redirect / retry auth terakhir); `total_ms`
+/// mencakup seluruh percobaan. `connect_ms` menggabungkan TCP +
+/// handshake TLS (dan CONNECT proxy bila ada): reqwest tidak
+/// mengekspos titik pisah TCP/TLS pada koneksinya, jadi keduanya
+/// tidak dipecah agar angkanya tidak mengarang. Fase bernilai
+/// `None` berarti tidak terjadi pada percobaan terakhir — mis.
+/// koneksi dipakai ulang dari pool (redirect/auth), host berupa
+/// IP langsung (tanpa DNS), atau DNS diselesaikan proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ResponseTiming {
+    /// Resolusi DNS host tujuan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_ms: Option<u128>,
+    /// Pembentukan koneksi di luar DNS: TCP + TLS (+ proxy CONNECT).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_ms: Option<u128>,
+    /// Menunggu byte pertama: request terkirim sampai header
+    /// response diterima, di luar waktu pembentukan koneksi.
+    #[serde(default)]
+    pub ttfb_ms: u128,
+    /// Membaca body response sampai selesai.
+    #[serde(default)]
+    pub download_ms: u128,
+    /// Total seluruh pengiriman, sama dengan `duration_ms`.
+    #[serde(default)]
+    pub total_ms: u128,
+    /// Jumlah percobaan HTTP (1 + redirect/retry auth).
+    #[serde(default = "default_attempts")]
+    pub attempts: u32,
+}
+
+fn default_attempts() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ApiResponse {
     #[serde(default)]
@@ -1083,6 +1123,10 @@ pub struct ApiResponse {
     pub duration_ms: u128,
     #[serde(default)]
     pub size_bytes: usize,
+    /// Rincian fase waktu; `None` untuk response lama/contoh yang
+    /// tidak diukur mesin transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<ResponseTiming>,
 }
 
 impl ApiResponse {
@@ -1540,6 +1584,7 @@ impl HistoryEntry {
             ),
             duration_ms: self.duration_ms,
             size_bytes: 0,
+            timing: None,
         })
     }
 }
@@ -1705,8 +1750,8 @@ pub struct Settings {
     /// Ukuran font dasar UI (Preferences > Display).
     #[serde(default = "default_font_size")]
     pub font_size: u16,
-    /// Zoom UI persen 50..=200 (Ctrl+= / Ctrl+-); menskala semua
-    /// teks lewat faktor skala tema (putaran poles A).
+    /// Zoom UI persen 50..=200 (Ctrl+= / Ctrl+-); menskala tema
+    /// live (tipografi + densitas) bersama `font_size`.
     #[serde(default = "default_zoom")]
     pub zoom_percent: u16,
     /// Lebar drawer sidebar hasil drag splitter (px, persisten).
@@ -1974,6 +2019,14 @@ mod tests {
             body: "{\"ok\":true}".to_string(),
             duration_ms: 42,
             size_bytes: 11,
+            timing: Some(ResponseTiming {
+                dns_ms: Some(3),
+                connect_ms: Some(9),
+                ttfb_ms: 25,
+                download_ms: 5,
+                total_ms: 42,
+                attempts: 1,
+            }),
         };
         let entry = HistoryEntry::new(
             "2026-12-14 01:00:00".to_string(),
@@ -2017,6 +2070,7 @@ mod tests {
             body,
             duration_ms: 7,
             size_bytes: HISTORY_RESPONSE_BODY_MAX_BYTES * 2,
+            timing: None,
         };
         let entry = HistoryEntry::new(
             "t".to_string(),
