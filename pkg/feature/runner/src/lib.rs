@@ -9,8 +9,7 @@
 use std::collections::BTreeSet;
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::Collection;
 use domain::response_tools::TimelineEntry;
 use domain::tree::normalize_tags;
@@ -59,6 +58,7 @@ pub struct RunnerView {
     results: Vec<String>,
     timeline: Vec<TimelineEntry>,
     active: Field,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
@@ -88,6 +88,7 @@ impl RunnerView {
             results: Vec::new(),
             timeline: Vec::new(),
             active: Field::None,
+            cursor: TextCursor::default(),
             focus: cx.focus_handle(),
         };
         view.reset_selection();
@@ -225,23 +226,28 @@ impl RunnerView {
         }
     }
 
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Delay => &self.delay_text,
+            Field::IncludeTags => &self.include_tags_text,
+            Field::ExcludeTags => &self.exclude_tags_text,
+            Field::Folder => &self.folder_text,
+            Field::DataFile => &self.data_file_text,
+            Field::ConfigName => &self.config_name_text,
+            Field::None => "",
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" | "enter" => self.active = Field::None,
-            "backspace" => {
-                if let Some(text) = self.active_text_mut() {
-                    text.pop();
-                }
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        if let Some(target) = self.active_text_mut() {
-                            target.push_str(text);
-                        }
-                    }
-                }
-            }
+        let mut cursor = self.cursor;
+        let outcome = if let Some(text) = self.active_text_mut() {
+            apply_text_key(text, &mut cursor, event, false, cx)
+        } else {
+            return;
+        };
+        self.cursor = cursor;
+        if matches!(outcome, TextKeyOutcome::Escape | TextKeyOutcome::Submit) {
+            self.active = Field::None;
         }
         cx.notify();
     }
@@ -255,13 +261,20 @@ impl RunnerView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let is_active = self.active == field;
+        let display = if is_active {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
+        let mut spec = TextField::new(label, &display, is_active);
         spec.leading = Some(Icon::Play);
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    this.cursor = TextCursor::at_end(this.field_text(field));
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

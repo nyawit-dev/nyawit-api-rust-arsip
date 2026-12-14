@@ -185,6 +185,7 @@ impl Shell {
         runner_view.update(cx, |view, cx| view.set_collections(collections.clone(), cx));
         let mock_view = self.panels.mock.clone();
         mock_view.update(cx, |view, cx| view.set_collections(collections, cx));
+        self.sync_editor_variables(cx);
     }
     pub(crate) fn refresh_environments(&mut self, cx: &mut Context<Self>) {
         let envs = self
@@ -196,6 +197,7 @@ impl Shell {
         let active = self.settings.active_environment.clone();
         let view = self.panels.environments.clone();
         view.update(cx, |view, cx| view.set_environments(envs, active, cx));
+        self.sync_editor_variables(cx);
     }
     pub(crate) fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let entries = self

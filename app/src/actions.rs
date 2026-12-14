@@ -283,12 +283,18 @@ impl Shell {
             AppAction::CommandPalette => self.open_palette(window, cx),
             AppAction::SidebarSearch => {
                 self.nav.go(SidebarSection::Collections);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_search(window, cx));
                 cx.notify();
             }
             AppAction::Import => {
                 self.nav.go(SidebarSection::Collections);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_import(window, cx));
                 self.status_left = "tulis path file/folder import lalu Enter".into();
@@ -297,14 +303,23 @@ impl Shell {
             AppAction::CycleEnvironment => self.cycle_environment(cx),
             AppAction::Environments => {
                 self.nav.go(SidebarSection::Environments);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 cx.notify();
             }
             AppAction::Collections => {
                 self.nav.go(SidebarSection::Collections);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 cx.notify();
             }
             AppAction::Runner => {
                 self.nav.go(SidebarSection::Runner);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 cx.notify();
             }
             AppAction::MockServer => {
@@ -313,10 +328,53 @@ impl Shell {
             }
             AppAction::Cookies => {
                 self.nav.go(SidebarSection::Cookies);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
                 cx.notify();
             }
             AppAction::History => {
                 self.nav.go(SidebarSection::History);
+                if self.sidebar_collapsed() {
+                    self.overlays.open(Overlay::Panel);
+                }
+                cx.notify();
+            }
+            AppAction::ToggleSidebar => {
+                if self.nav.viewport.0 < 1100. {
+                    self.overlays.toggle(Overlay::Panel);
+                } else {
+                    self.nav.sidebar_pref = Some(!self.sidebar_collapsed());
+                }
+                cx.notify();
+            }
+            AppAction::OpenDataFolder => {
+                let target = self
+                    .container
+                    .storage
+                    .as_ref()
+                    .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().to_path_buf());
+                match nyawit_core::open_folder_in_explorer(&target) {
+                    Ok(()) => {
+                        self.status_left =
+                            format!("folder data dibuka: {}", target.display()).into();
+                    }
+                    Err(error) => self.status_left = error.into(),
+                }
+                cx.notify();
+            }
+            AppAction::OpenExportsFolder => {
+                let target = self.container.storage.as_ref().map_or_else(
+                    || std::path::PathBuf::from("exports"),
+                    |s| s.root().join("exports"),
+                );
+                match nyawit_core::open_folder_in_explorer(&target) {
+                    Ok(()) => {
+                        self.status_left =
+                            format!("folder exports dibuka: {}", target.display()).into();
+                    }
+                    Err(error) => self.status_left = error.into(),
+                }
                 cx.notify();
             }
             AppAction::Preferences => {
@@ -458,7 +516,7 @@ impl Shell {
                     }
                 }
                 _ => {
-                    if !modifiers.control && !modifiers.platform {
+                    if !((modifiers.control || modifiers.platform) && !modifiers.alt) {
                         if let Some(text) = &event.keystroke.key_char {
                             self.overlays.palette_query.push_str(text);
                             self.overlays.palette_selected = 0;

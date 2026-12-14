@@ -34,6 +34,7 @@ impl Shell {
                         self.refresh_environments(cx);
                         self.refresh_history(cx);
                         self.refresh_cookies(cx);
+                        self.sync_editor_variables(cx);
                         let mocks = ws_storage.load_mocks().unwrap_or_default();
                         let view = self.panels.mock.clone();
                         view.update(cx, |view, cx| view.set_mocks(mocks, cx));
@@ -95,6 +96,7 @@ impl Shell {
             workspace.variables = variables;
         }
         self.persist_registry();
+        self.sync_editor_variables(cx);
         self.status_left = format!("overview workspace {active} tersimpan").into();
         cx.notify();
     }

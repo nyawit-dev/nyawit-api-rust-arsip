@@ -327,6 +327,7 @@ impl Shell {
         let theme = self.theme;
         let mut style_chips = div().flex().flex_wrap().gap_2();
         for (index, id) in StyleId::ALL.into_iter().enumerate() {
+            let preview = Theme::for_style(id);
             style_chips = style_chips.child(
                 components::filter_chip(
                     &theme,
@@ -334,9 +335,52 @@ impl Shell {
                     id.label(),
                     theme.style_id == id,
                 )
+                .child(div().size(px(10.)).rounded_full().bg(preview.bg))
+                .child(div().size(px(10.)).rounded_full().bg(preview.primary))
+                .child(div().size(px(10.)).rounded_full().bg(preview.secondary))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.apply_style(id, cx)),
+                ),
+            );
+        }
+        let mut accent_chips = div().flex().flex_wrap().gap_2().child(
+            components::filter_chip(
+                &theme,
+                "accent-chip-default",
+                "Bawaan style",
+                self.settings.accent_palette.is_none(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.apply_accent_palette(None, cx)),
+            ),
+        );
+        for (index, preset) in ::ui::ACCENT_PRESETS.iter().enumerate() {
+            let active = self
+                .settings
+                .accent_palette
+                .as_deref()
+                .is_some_and(|spec| spec.eq_ignore_ascii_case(preset.slug));
+            let slug = preset.slug.to_string();
+            accent_chips = accent_chips.child(
+                components::filter_chip(
+                    &theme,
+                    ("accent-chip", index),
+                    preset.label,
+                    active,
+                )
+                .child(
+                    div()
+                        .size(px(10.))
+                        .rounded_full()
+                        .bg(gpui::rgb(preset.color)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.apply_accent_palette(Some(slug.clone()), cx);
+                    }),
                 ),
             );
         }
@@ -347,6 +391,13 @@ impl Shell {
                 "Style tema",
             ))
             .child(style_chips)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Palet warna aksen"),
+            )
+            .child(accent_chips)
             .child(
                 div()
                     .font_family(theme.tokens().label_font())

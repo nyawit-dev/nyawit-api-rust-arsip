@@ -5,6 +5,42 @@ use crate::*;
 use ::ui::ThemedView as _;
 
 impl Shell {
+    pub(crate) fn setting_text(&self, field: SettingField) -> &str {
+        match field {
+            SettingField::ProxyUrl => &self.settings_ui.proxy_url_text,
+            SettingField::ProxyBypass => &self.settings_ui.proxy_bypass_text,
+            SettingField::ProxyPac => &self.settings_ui.proxy_pac_text,
+            SettingField::DotEnv => &self.settings_ui.dotenv_text,
+            SettingField::CustomCa => &self.settings_ui.custom_ca_text,
+            SettingField::ClientCerts => &self.settings_ui.client_certs_text,
+            SettingField::GlobalVars => &self.settings_ui.global_vars_text,
+            SettingField::PromptVars => &self.settings_ui.prompt_vars_text,
+            SettingField::Keybindings => &self.settings_ui.keybindings_text,
+            SettingField::AiEndpoint => &self.ai.endpoint_text,
+            SettingField::AiModel => &self.ai.model_text,
+            SettingField::AiApiKey => &self.ai.api_key_text,
+            SettingField::AiChat => &self.ai.input,
+            SettingField::WorkspaceName => &self.workspace.name_text,
+            SettingField::WorkspaceDocs => &self.workspace.docs_text,
+            SettingField::WorkspaceVars => &self.workspace.vars_text,
+            SettingField::SpecSource => &self.specs.source_text,
+            SettingField::TerminalInput => &self.overlays.terminal_input,
+        }
+    }
+
+    pub(crate) fn setting_is_multiline(field: SettingField) -> bool {
+        matches!(
+            field,
+            SettingField::ClientCerts
+                | SettingField::GlobalVars
+                | SettingField::PromptVars
+                | SettingField::Keybindings
+                | SettingField::WorkspaceDocs
+                | SettingField::WorkspaceVars
+                | SettingField::DotEnv
+        )
+    }
+
     pub(crate) fn setting_text_mut(&mut self, field: SettingField) -> &mut String {
         match field {
             SettingField::ProxyUrl => &mut self.settings_ui.proxy_url_text,
@@ -36,51 +72,33 @@ impl Shell {
         let Some(field) = self.settings_ui.active_setting else {
             return;
         };
-        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-            && event.keystroke.key == "v"
-        {
-            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                self.setting_text_mut(field).push_str(&pasted);
+        let multiline = Self::setting_is_multiline(field);
+        let mut cursor = self.settings_ui.setting_cursor;
+        let outcome = {
+            let text = self.setting_text_mut(field);
+            ::ui::apply_text_key(text, &mut cursor, event, multiline, cx)
+        };
+        self.settings_ui.setting_cursor = cursor;
+        match outcome {
+            ::ui::TextKeyOutcome::Escape => {
+                self.settings_ui.active_setting = None;
             }
-            cx.notify();
-            return;
+            ::ui::TextKeyOutcome::Submit if !multiline => match field {
+                SettingField::TerminalInput => self.run_terminal(cx),
+                SettingField::AiChat => self.ai_send("chat", cx),
+                SettingField::WorkspaceName => self.create_workspace(cx),
+                SettingField::SpecSource => self.view_spec_source(cx),
+                _ => self.apply_settings_texts(),
+            },
+            _ => {}
         }
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.setting_text_mut(field).pop();
-            }
-            "enter" => {
-                if field == SettingField::TerminalInput {
-                    self.run_terminal(cx);
-                } else if field == SettingField::AiChat {
-                    self.ai_send("chat", cx);
-                } else if field == SettingField::WorkspaceName {
-                    self.create_workspace(cx);
-                } else if field == SettingField::SpecSource {
-                    self.view_spec_source(cx);
-                } else if matches!(
-                    field,
-                    SettingField::ClientCerts
-                        | SettingField::GlobalVars
-                        | SettingField::PromptVars
-                        | SettingField::Keybindings
-                        | SettingField::WorkspaceDocs
-                        | SettingField::WorkspaceVars
-                        | SettingField::DotEnv
-                ) {
-                    self.setting_text_mut(field).push('\n');
-                } else {
-                    self.apply_settings_texts();
-                }
-            }
-            "escape" => self.settings_ui.active_setting = None,
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.setting_text_mut(field).push_str(text);
-                    }
-                }
-            }
+        if matches!(
+            field,
+            SettingField::GlobalVars | SettingField::PromptVars | SettingField::WorkspaceVars
+        ) && outcome == ::ui::TextKeyOutcome::Changed
+        {
+            self.apply_settings_texts();
+            self.sync_editor_variables(cx);
         }
         cx.notify();
     }
@@ -135,6 +153,7 @@ impl Shell {
         self.settings.ai_endpoint = self.ai.endpoint_text.trim().to_string();
         self.settings.ai_model = self.ai.model_text.trim().to_string();
         self.settings.ai_api_key = self.ai.api_key_text.trim().to_string();
+        let mut has_warning = false;
         match parse_keybindings_text(&self.settings_ui.keybindings_text) {
             Ok(bindings) => {
                 // Simpan hanya yang beda dari bawaan.
@@ -150,26 +169,52 @@ impl Shell {
                 let conflicts =
                     keybinding_conflicts(&effective_keybindings(&self.settings.keybindings));
                 if !conflicts.is_empty() {
+                    has_warning = true;
                     self.status_left =
                         format!("peringatan konflik keybinding: {}", conflicts.join(", ")).into();
                 }
             }
             Err(error) => {
+                has_warning = true;
                 self.status_left = format!("keybinding tidak valid: {error}").into();
             }
         }
         self.persist_settings();
-        self.status_left = "settings tersimpan".into();
+        if !has_warning {
+            self.status_left = "settings tersimpan".into();
+        }
     }
     /// Ganti style tema live: shell + semua fitur (termasuk tab)
     /// menerima tema baru, pilihan tersimpan ke settings.yaml.
     pub(crate) fn apply_style(&mut self, id: StyleId, cx: &mut Context<Self>) {
         self.settings.theme_style = theme_style_of(id);
-        self.theme =
-            Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
+        self.theme = Theme::for_style(id)
+            .with_accent(self.settings.accent_palette.as_deref())
+            .with_scale(self.settings.font_size, self.settings.zoom_percent);
         self.propagate_theme(cx);
         self.persist_settings();
         self.status_left = format!("style tema: {}", id.label()).into();
+        cx.notify();
+    }
+    /// Ganti aksen color palette aplikasi (None = bawaan style).
+    pub(crate) fn apply_accent_palette(
+        &mut self,
+        accent: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.accent_palette = accent;
+        let id = style_id_of(self.settings.theme_style);
+        self.theme = Theme::for_style(id)
+            .with_accent(self.settings.accent_palette.as_deref())
+            .with_scale(self.settings.font_size, self.settings.zoom_percent);
+        self.propagate_theme(cx);
+        self.persist_settings();
+        let label = self
+            .settings
+            .accent_palette
+            .as_deref()
+            .unwrap_or("Bawaan style");
+        self.status_left = format!("palet aksen: {label}").into();
         cx.notify();
     }
     /// Satu pintu propagasi tema ke semua panel + tab.
@@ -229,13 +274,14 @@ impl Shell {
     /// setara rfd tanpa dependensi tambahan). Hasil pertama
     /// diteruskan ke `apply`.
     pub(crate) fn pick_path(
+        files: bool,
         directories: bool,
         prompt: &'static str,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, String, &mut Context<Self>) + 'static,
     ) {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
+            files,
             directories,
             multiple: false,
             prompt: Some(prompt.into()),
@@ -263,12 +309,31 @@ impl Shell {
         .detach();
     }
     pub(crate) fn pick_import_file(cx: &mut Context<Self>) {
-        Self::pick_path(true, "Import collection", cx, |this, path, cx| {
+        Self::pick_path(true, false, "Pilih file import collection", cx, |this, path, cx| {
             this.import_collection(&path, cx);
         });
     }
+    pub(crate) fn pick_import_folder(cx: &mut Context<Self>) {
+        Self::pick_path(
+            false,
+            true,
+            "Pilih folder collection (Bruno/OpenCollection)",
+            cx,
+            |this, path, cx| {
+                this.import_collection(&path, cx);
+            },
+        );
+    }
+    pub(crate) fn pick_git_dir(cx: &mut Context<Self>) {
+        Self::pick_path(false, true, "Pilih folder repo Git", cx, |this, path, cx| {
+            let git = this.panels.git.clone();
+            git.update(cx, |view, cx| view.set_dir(path.clone(), cx));
+            this.status_left = format!("folder git: {path}").into();
+            cx.notify();
+        });
+    }
     pub(crate) fn pick_body_file(index: usize, cx: &mut Context<Self>) {
-        Self::pick_path(false, "Pilih file upload", cx, move |this, path, cx| {
+        Self::pick_path(true, false, "Pilih file upload", cx, move |this, path, cx| {
             if let Some(tab) = this.workbench.tabs.items.get(index) {
                 let editor = tab.editor.clone();
                 editor.update(cx, |view, cx| view.set_body_file_path(path, cx));
@@ -277,7 +342,7 @@ impl Shell {
         });
     }
     pub(crate) fn pick_proto_file(index: usize, cx: &mut Context<Self>) {
-        Self::pick_path(false, "Pilih file .proto", cx, move |this, path, cx| {
+        Self::pick_path(true, false, "Pilih file .proto", cx, move |this, path, cx| {
             if let Some(tab) = this.workbench.tabs.items.get(index) {
                 let grpc = tab.grpc.clone();
                 grpc.update(cx, |view, cx| view.set_proto_path(path, cx));
@@ -287,7 +352,7 @@ impl Shell {
     }
     /// Pilih file CA kustom / sertifikat klien dari Preferences.
     pub(crate) fn pick_cert_file(ca: bool, cx: &mut Context<Self>) {
-        Self::pick_path(false, "Pilih file sertifikat", cx, move |this, path, cx| {
+        Self::pick_path(true, false, "Pilih file sertifikat", cx, move |this, path, cx| {
             if ca {
                 this.settings_ui.custom_ca_text = path;
             } else if this.settings_ui.client_certs_text.trim().is_empty() {
@@ -328,8 +393,9 @@ impl Shell {
     /// Terapkan ulang skala teks tema (zoom/font) ke semua fitur.
     pub(crate) fn refresh_theme_scale(&mut self, cx: &mut Context<Self>) {
         let id = self.theme.style_id;
-        self.theme =
-            Theme::for_style(id).with_scale(self.settings.font_size, self.settings.zoom_percent);
+        self.theme = Theme::for_style(id)
+            .with_accent(self.settings.accent_palette.as_deref())
+            .with_scale(self.settings.font_size, self.settings.zoom_percent);
         self.propagate_theme(cx);
         cx.notify();
     }

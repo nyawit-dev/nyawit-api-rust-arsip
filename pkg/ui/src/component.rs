@@ -246,6 +246,7 @@ pub struct Field<'a> {
     value: &'a str,
     active: bool,
     leading: Option<Icon>,
+    multiline: bool,
     disabled: bool,
 }
 
@@ -257,6 +258,7 @@ impl<'a> Field<'a> {
             value,
             active,
             leading: None,
+            multiline: false,
             disabled: false,
         }
     }
@@ -264,6 +266,12 @@ impl<'a> Field<'a> {
     #[must_use]
     pub fn leading(mut self, icon: Icon) -> Self {
         self.leading = Some(icon);
+        self
+    }
+
+    #[must_use]
+    pub fn multiline(mut self, multiline: bool) -> Self {
+        self.multiline = multiline;
         self
     }
 
@@ -280,6 +288,7 @@ impl Component for Field<'_> {
     fn render(&self, theme: &Theme) -> Self::Output {
         let mut spec = TextField::new(self.label, self.value, self.active);
         spec.leading = self.leading;
+        spec.multiline = self.multiline;
         let element = components::outlined_text_field(theme, self.id.clone(), &spec);
         if self.disabled {
             element.opacity(0.45).tab_index(-1)

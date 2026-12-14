@@ -52,6 +52,13 @@ impl CollectionsView {
         window.focus(&self.focus, cx);
         cx.notify();
     }
+    pub fn clear_import_path(&mut self, cx: &mut Context<Self>) {
+        self.import_path.clear();
+        if self.active == ActiveField::Import {
+            self.cursor = TextCursor::default();
+        }
+        cx.notify();
+    }
     pub(crate) fn emit_changed(
         &self,
         index: usize,

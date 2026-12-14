@@ -177,6 +177,7 @@ impl CollectionsView {
                     this.active = field;
                     let text = this
                         .active_text_mut()
+                        .as_deref()
                         .map_or_else(String::new, Clone::clone);
                     this.cursor = TextCursor::at_end(&text);
                     window.focus(&this.focus, cx);

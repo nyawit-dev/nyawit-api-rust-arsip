@@ -13,8 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::highlight::{highlight_json, TokenKind};
 use domain::models::{ApiResponse, ResponseExample};
 use domain::response_tools::{
@@ -88,6 +87,7 @@ pub struct ResponseView {
     streaming: bool,
     search: String,
     search_active: bool,
+    search_cursor: TextCursor,
     horizontal: bool,
     bookmarked: bool,
     error: Option<String>,
@@ -117,6 +117,7 @@ impl ResponseView {
             streaming: false,
             search: String::new(),
             search_active: false,
+            search_cursor: TextCursor::default(),
             horizontal: false,
             bookmarked: false,
             error: None,
@@ -291,18 +292,11 @@ impl ResponseView {
         if !self.search_active {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.search.pop();
-            }
-            "escape" | "enter" => self.search_active = false,
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.search.push_str(text);
-                    }
-                }
-            }
+        let mut cursor = self.search_cursor;
+        let outcome = apply_text_key(&mut self.search, &mut cursor, event, false, cx);
+        self.search_cursor = cursor;
+        if matches!(outcome, TextKeyOutcome::Escape | TextKeyOutcome::Submit) {
+            self.search_active = false;
         }
         cx.notify();
     }
@@ -676,9 +670,15 @@ impl Render for ResponseView {
                 ),
             );
         }
+        let search_display = if self.search_active {
+            self.search_cursor.render_marked(&self.search)
+        } else {
+            self.search.clone()
+        };
         column = column.child(toolbar).child(
             components::outlined_text_field(&theme, "response-search", &{
-                let mut spec = TextField::new("Cari di body", &self.search, self.search_active);
+                let mut spec =
+                    TextField::new("Cari di body", &search_display, self.search_active);
                 spec.leading = Some(Icon::Search);
                 spec.compact = true;
                 spec
@@ -687,6 +687,7 @@ impl Render for ResponseView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.search_active = true;
+                    this.search_cursor = TextCursor::at_end(&this.search);
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

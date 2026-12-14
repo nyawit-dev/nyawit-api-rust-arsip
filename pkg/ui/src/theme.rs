@@ -404,7 +404,7 @@ pub mod typography {
 
 #[cfg(test)]
 mod tests {
-    use super::{mix, typography, Theme};
+    use super::{mix, resolve_accent, rgb, typography, Theme};
 
     #[test]
     fn mix_endpoints_and_midpoint() {

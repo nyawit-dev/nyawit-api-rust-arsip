@@ -32,6 +32,7 @@ impl Shell {
         // Style tema dari settings.yaml (default Material 3);
         // tema ini disalurkan ke semua fitur sebagai state shell.
         let theme = Theme::for_style(style_id_of(settings.theme_style))
+            .with_accent(settings.accent_palette.as_deref())
             .with_scale(settings.font_size, settings.zoom_percent);
 
         let session = container
@@ -93,6 +94,7 @@ impl Shell {
             }
             CollectionsEvent::ImportCollection(path) => this.import_collection(path, cx),
             CollectionsEvent::PickImportFile => Shell::pick_import_file(cx),
+            CollectionsEvent::PickImportFolder => Shell::pick_import_folder(cx),
             CollectionsEvent::ExportCollection(name) => this.export_collection(name, cx),
             CollectionsEvent::Changed {
                 collection,
@@ -142,6 +144,24 @@ impl Shell {
         });
         let sub_git = cx.subscribe(&git, |this, _, event, cx| match event {
             GitEvent::Run { dir, command } => this.run_git(dir, command.clone(), cx),
+            GitEvent::PickDir => Shell::pick_git_dir(cx),
+            GitEvent::OpenDir(dir) => {
+                let target = if dir.trim().is_empty() {
+                    this.container
+                        .storage
+                        .as_ref()
+                        .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().to_path_buf())
+                } else {
+                    std::path::PathBuf::from(dir.trim())
+                };
+                match nyawit_core::open_folder_in_explorer(&target) {
+                    Ok(()) => {
+                        this.status_left = format!("folder dibuka: {}", target.display()).into();
+                    }
+                    Err(error) => this.status_left = error.into(),
+                }
+                cx.notify();
+            }
         });
         let sub_runner = cx.subscribe(&runner, |this, _, event, cx| match event {
             RunnerEvent::Start(config) => this.start_runner(config, cx),
@@ -321,6 +341,7 @@ impl Shell {
                 custom_ca_text: settings.custom_ca_path.clone(),
                 client_certs_text,
                 active_setting: None,
+                setting_cursor: ::ui::TextCursor::default(),
             },
             overlays: OverlayUiState {
                 host: OverlayHost::new(),
@@ -412,6 +433,7 @@ impl Shell {
         }
         shell.sync_workspace_texts();
         shell.apply_dotenv(cx);
+        shell.sync_editor_variables(cx);
         Shell::start_watcher_loop(cx);
         if !shell.settings.onboarding_done {
             shell.notify_user("Selamat datang di Nyawit API — Ctrl+K untuk command palette");

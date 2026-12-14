@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::{EnvScope, Environment};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
@@ -28,6 +27,7 @@ pub struct EnvironmentsView {
     active: Option<String>,
     edit_text: String,
     editing: bool,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
@@ -44,6 +44,7 @@ impl EnvironmentsView {
             active,
             edit_text: String::new(),
             editing: false,
+            cursor: TextCursor::default(),
             focus: cx.focus_handle(),
         }
     }
@@ -79,6 +80,7 @@ impl EnvironmentsView {
             }
             None => "nama: baru\nscope: workspace\nbaseUrl=https://".to_string(),
         };
+        self.cursor = TextCursor::at_end(&self.edit_text);
     }
 
     fn parse_edit(&self) -> Option<Environment> {
@@ -121,19 +123,11 @@ impl EnvironmentsView {
         if !self.editing {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.edit_text.pop();
-            }
-            "enter" => self.edit_text.push('\n'),
-            "escape" => self.editing = false,
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.edit_text.push_str(text);
-                    }
-                }
-            }
+        let mut cursor = self.cursor;
+        let outcome = apply_text_key(&mut self.edit_text, &mut cursor, event, true, cx);
+        self.cursor = cursor;
+        if outcome == TextKeyOutcome::Escape {
+            self.editing = false;
         }
         cx.notify();
     }
@@ -240,13 +234,15 @@ impl Render for EnvironmentsView {
 impl EnvironmentsView {
     fn render_edit_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        let display = self.cursor.render_marked(&self.edit_text);
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(components::filled_text_field(&theme, "env-edit", &{
-                let mut spec = TextField::new("Edit environment", &self.edit_text, true);
+            .child(components::outlined_text_field(&theme, "env-edit", &{
+                let mut spec = TextField::new("Edit environment", &display, true);
                 spec.leading = Some(Icon::Globe);
+                spec.multiline = true;
                 spec.supporting = Some(
                     "nama: x, scope: workspace|global, lalu kunci=nilai (!kunci = secret); Esc batal",
                 );

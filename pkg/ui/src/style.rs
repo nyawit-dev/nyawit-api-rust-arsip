@@ -1334,7 +1334,7 @@ fn render_text_field(
     };
     if multiline {
         let mut lines_col = div()
-            .id((id.clone(), 901usize))
+            .id((id.clone(), "lines"))
             .flex_1()
             .min_w(px(0.))
             .max_h(px(236.))

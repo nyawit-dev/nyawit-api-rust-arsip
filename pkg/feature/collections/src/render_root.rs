@@ -9,6 +9,7 @@ impl Render for CollectionsView {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let shown_search = self.display_value(ActiveField::Search, &self.search);
         let mut sidebar = div()
             .flex()
             .flex_col()
@@ -52,10 +53,9 @@ impl Render for CollectionsView {
             )
             .child(
                 components::outlined_text_field(&theme, "sidebar-search", &{
-                    let shown = self.display_value(ActiveField::Search, &self.search);
                     let mut spec = TextField::new(
                         "Cari request/tag/folder",
-                        &shown,
+                        &shown_search,
                         self.active == ActiveField::Search,
                     );
                     spec.leading = Some(Icon::Search);
@@ -268,6 +268,7 @@ impl Render for CollectionsView {
                     this.import_open = !this.import_open;
                     if this.import_open {
                         this.active = ActiveField::Import;
+                        this.cursor = TextCursor::at_end(&this.import_path);
                         window.focus(&this.focus, cx);
                     }
                     cx.notify();

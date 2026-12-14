@@ -6,8 +6,7 @@
 //! penampil konflik 3-arah (daftar konflik + diff saja).
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::git::{GitBranch, GitStatus};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString,
@@ -38,6 +37,10 @@ pub enum GitCommand {
 pub enum GitEvent {
     /// Jalankan perintah di folder repo `dir`.
     Run { dir: String, command: GitCommand },
+    /// Minta shell membuka dialog pemilih folder repo native.
+    PickDir,
+    /// Minta shell membuka folder repo di file explorer.
+    OpenDir(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,6 +62,7 @@ pub struct GitView {
     branches: Vec<GitBranch>,
     output: Vec<String>,
     active: Field,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
@@ -78,8 +82,17 @@ impl GitView {
                 "Token push/pull: env NYAWIT_GIT_TOKEN (tidak masuk log).".to_string(),
             ],
             active: Field::None,
+            cursor: TextCursor::default(),
             focus: cx.focus_handle(),
         }
+    }
+
+    pub fn set_dir(&mut self, dir: String, cx: &mut Context<Self>) {
+        self.dir_text = dir;
+        if self.active == Field::Dir {
+            self.cursor = TextCursor::at_end(&self.dir_text);
+        }
+        cx.notify();
     }
 
     /// Hasil dari shell sesudah menjalankan perintah git.
@@ -120,23 +133,26 @@ impl GitView {
         }
     }
 
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Dir => &self.dir_text,
+            Field::Commit => &self.commit_text,
+            Field::Branch => &self.branch_text,
+            Field::CloneUrl => &self.clone_url_text,
+            Field::None => "",
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" | "enter" => self.active = Field::None,
-            "backspace" => {
-                if let Some(text) = self.active_text_mut() {
-                    text.pop();
-                }
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        if let Some(target) = self.active_text_mut() {
-                            target.push_str(text);
-                        }
-                    }
-                }
-            }
+        let mut cursor = self.cursor;
+        let outcome = if let Some(text) = self.active_text_mut() {
+            apply_text_key(text, &mut cursor, event, false, cx)
+        } else {
+            return;
+        };
+        self.cursor = cursor;
+        if matches!(outcome, TextKeyOutcome::Escape | TextKeyOutcome::Submit) {
+            self.active = Field::None;
         }
         cx.notify();
     }
@@ -150,13 +166,20 @@ impl GitView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let is_active = self.active == field;
+        let display = if is_active {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
+        let mut spec = TextField::new(label, &display, is_active);
         spec.leading = Some(Icon::Code);
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    this.cursor = TextCursor::at_end(this.field_text(field));
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),
@@ -202,6 +225,40 @@ impl Render for GitView {
                 &self.dir_text.clone(),
                 Field::Dir,
             ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        components::button(
+                            &theme,
+                            "git-pick-dir",
+                            ButtonVariant::Outlined,
+                            Some(Icon::FolderOpen),
+                            "Pilih folder...",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.emit(GitEvent::PickDir)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "git-open-dir",
+                            ButtonVariant::Text,
+                            Some(Icon::FolderOpen),
+                            "Buka folder",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.emit(GitEvent::OpenDir(this.dir_text.trim().to_string()));
+                            }),
+                        ),
+                    ),
+            )
             .child(
                 div()
                     .flex()

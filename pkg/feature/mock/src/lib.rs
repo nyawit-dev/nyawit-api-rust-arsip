@@ -12,8 +12,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::mock::{MockLogEntry, MockMatcher, MockResponseSpec, MockRoute, MockServerConfig};
 use domain::models::{Collection, Header, KeyValue, Method};
 use gpui::{
@@ -74,6 +73,7 @@ pub struct MockView {
     status: String,
     method_menu_open: bool,
     method_menu_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
@@ -109,6 +109,7 @@ impl MockView {
             status: String::new(),
             method_menu_open: false,
             method_menu_anchor: Rc::new(Cell::new(None)),
+            cursor: TextCursor::default(),
             focus: cx.focus_handle(),
         };
         view.load_selected();
@@ -377,41 +378,56 @@ impl MockView {
         }
     }
 
+    fn is_multiline(field: Field) -> bool {
+        matches!(
+            field,
+            Field::RouteHeaders | Field::RouteQuery | Field::ResponseHeaders | Field::ResponseBody
+        )
+    }
+
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Name => &self.name_text,
+            Field::Port => &self.port_text,
+            Field::OpenApiPath => &self.openapi_path_text,
+            Field::RouteName => &self.route_name_text,
+            Field::RoutePath => &self.route_path_text,
+            Field::RouteStatus => &self.route_status_text,
+            Field::RouteDelay => &self.route_delay_text,
+            Field::RouteHeaders => &self.route_headers_text,
+            Field::RouteQuery => &self.route_query_text,
+            Field::RouteBodyContains => &self.route_body_contains_text,
+            Field::ResponseHeaders => &self.response_headers_text,
+            Field::ResponseBody => &self.response_body_text,
+            Field::None => "",
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => {
+        if self.active == Field::None {
+            if event.keystroke.key == "escape" {
+                self.method_menu_open = false;
+                cx.notify();
+            }
+            return;
+        }
+        let multiline = Self::is_multiline(self.active);
+        let mut cursor = self.cursor;
+        let outcome = if let Some(text) = self.active_text_mut() {
+            apply_text_key(text, &mut cursor, event, multiline, cx)
+        } else {
+            return;
+        };
+        self.cursor = cursor;
+        match outcome {
+            TextKeyOutcome::Escape => {
                 self.active = Field::None;
                 self.method_menu_open = false;
             }
-            "backspace" => {
-                if let Some(text) = self.active_text_mut() {
-                    text.pop();
-                }
+            TextKeyOutcome::Submit if !multiline => {
+                self.active = Field::None;
             }
-            "enter" => {
-                if matches!(
-                    self.active,
-                    Field::RouteHeaders
-                        | Field::RouteQuery
-                        | Field::ResponseHeaders
-                        | Field::ResponseBody
-                ) {
-                    if let Some(text) = self.active_text_mut() {
-                        text.push('\n');
-                    }
-                } else {
-                    self.active = Field::None;
-                }
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        if let Some(target) = self.active_text_mut() {
-                            target.push_str(text);
-                        }
-                    }
-                }
-            }
+            _ => {}
         }
         cx.notify();
     }
@@ -558,13 +574,21 @@ impl MockView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let is_active = self.active == field;
+        let display = if is_active {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
+        let mut spec = TextField::new(label, &display, is_active);
         spec.leading = Some(Icon::Plug);
+        spec.multiline = Self::is_multiline(field);
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    this.cursor = TextCursor::at_end(this.field_text(field));
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

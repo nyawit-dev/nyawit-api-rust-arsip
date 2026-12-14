@@ -204,6 +204,8 @@ impl Shell {
             }
         });
         let id = self.workbench.fresh_id();
+        let vars = self.collect_editor_variables();
+        editor.update(cx, |view, cx| view.set_available_vars(vars, cx));
         self.workbench.tabs.items.push(Tab {
             id,
             origin: None,
@@ -306,8 +308,78 @@ impl Shell {
         self.load_into_active_tab(request, cx);
         let active = self.workbench.tabs.active;
         self.workbench.tabs.items[active].origin = origin;
+        self.sync_editor_variables(cx);
         self.navigate(SidebarSection::Collections, cx);
         self.persist_session(cx);
+    }
+
+    pub(crate) fn collect_editor_variables(&self) -> Vec<(String, String)> {
+        let mut map = BTreeMap::new();
+        for var in self
+            .settings
+            .global_variables
+            .iter()
+            .chain(self.settings.prompt_variables.iter())
+        {
+            if var.enabled {
+                map.insert(
+                    var.name.clone(),
+                    if var.secret {
+                        "••••".to_string()
+                    } else {
+                        var.value.clone()
+                    },
+                );
+            }
+        }
+        for var in self.workspace_variables() {
+            if var.enabled {
+                map.insert(
+                    var.name,
+                    if var.secret {
+                        "••••".to_string()
+                    } else {
+                        var.value
+                    },
+                );
+            }
+        }
+        if let Some(collection) = &self.workspace.collection_context {
+            for var in &collection.variables {
+                if var.enabled {
+                    map.insert(
+                        var.name.clone(),
+                        if var.secret {
+                            "••••".to_string()
+                        } else {
+                            var.value.clone()
+                        },
+                    );
+                }
+            }
+        }
+        let env = self.active_environment();
+        for (name, value) in &env.variables {
+            let is_secret = env.secrets.iter().any(|s| s == name);
+            map.insert(
+                name.clone(),
+                if is_secret {
+                    "••••".to_string()
+                } else {
+                    value.clone()
+                },
+            );
+        }
+        map.into_iter().collect()
+    }
+
+    pub(crate) fn sync_editor_variables(&self, cx: &mut Context<Self>) {
+        let vars = self.collect_editor_variables();
+        for tab in &self.workbench.tabs.items {
+            let vars = vars.clone();
+            tab.editor
+                .update(cx, |view, cx| view.set_available_vars(vars, cx));
+        }
     }
 
     pub(crate) fn load_into_active_tab(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
@@ -423,7 +495,7 @@ impl Shell {
         };
         cx.notify();
     }
-    /// Simpan semua tab ke collection Tersimpan + sesi.
+    /// Simpan semua tab ke collection asal masing-masing (atau Tersimpan) + sesi.
     pub(crate) fn save_all_tabs(&mut self, cx: &mut Context<Self>) {
         let requests: Vec<ApiRequest> = self
             .workbench
@@ -433,8 +505,8 @@ impl Shell {
             .map(|tab| tab.editor.read(cx).build_request())
             .collect();
         let count = requests.len();
-        for request in &requests {
-            self.save_request(request, cx);
+        for (index, request) in requests.iter().enumerate() {
+            self.save_tab_request(index, request, cx);
         }
         self.persist_session(cx);
         self.status_left = format!("{count} tab tersimpan (save all)").into();

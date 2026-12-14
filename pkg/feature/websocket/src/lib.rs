@@ -6,8 +6,7 @@
 //! key/OAuth2) dan dibawa lewat `load_request`.
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::{ApiRequest, Auth, Header};
 use domain::websocket::{WsConfig, WsLog, WsLogEntry, WsState};
 use gpui::{
@@ -39,20 +38,24 @@ pub struct WebSocketView {
     log: WsLog,
     state: WsState,
     active: Field,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
 impl WebSocketView {
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let url = "ws://localhost:9000/echo".to_string();
+        let cursor = TextCursor::at_end(&url);
         Self {
             theme,
-            url: "ws://localhost:9000/echo".to_string(),
+            url,
             headers_text: String::new(),
             message_text: String::new(),
             auth: Auth::None,
             log: WsLog::default(),
             state: WsState::Disconnected,
             active: Field::Url,
+            cursor,
             focus: cx.focus_handle(),
         }
     }
@@ -107,42 +110,46 @@ impl WebSocketView {
         }
     }
 
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Url => &self.url,
+            Field::Headers => &self.headers_text,
+            Field::Message => &self.message_text,
+        }
+    }
+
     fn send_message(&mut self, cx: &mut Context<Self>) {
         if self.message_text.is_empty() {
             return;
         }
         let message = std::mem::take(&mut self.message_text);
+        if self.active == Field::Message {
+            self.cursor = TextCursor::default();
+        }
         cx.emit(WebSocketEvent::Send(message));
         cx.notify();
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.active_text_mut().pop();
-            }
-            "enter" => {
-                if self.active == Field::Message {
-                    self.send_message(cx);
-                } else if self.active == Field::Headers {
-                    self.headers_text.push('\n');
-                } else {
-                    cx.emit(WebSocketEvent::Connect(Box::new(self.config())));
-                }
-            }
-            "tab" => {
-                self.active = match self.active {
-                    Field::Url => Field::Headers,
-                    Field::Headers => Field::Message,
-                    Field::Message => Field::Url,
-                };
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.active_text_mut().push_str(text);
-                    }
-                }
+        if event.keystroke.key == "tab" {
+            self.active = match self.active {
+                Field::Url => Field::Headers,
+                Field::Headers => Field::Message,
+                Field::Message => Field::Url,
+            };
+            self.cursor = TextCursor::at_end(self.field_text(self.active));
+            cx.notify();
+            return;
+        }
+        let multiline = self.active == Field::Headers;
+        let mut cursor = self.cursor;
+        let outcome = apply_text_key(self.active_text_mut(), &mut cursor, event, multiline, cx);
+        self.cursor = cursor;
+        if outcome == TextKeyOutcome::Submit && !multiline {
+            if self.active == Field::Message {
+                self.send_message(cx);
+            } else {
+                cx.emit(WebSocketEvent::Connect(Box::new(self.config())));
             }
         }
         cx.notify();
@@ -157,17 +164,25 @@ impl WebSocketView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let is_active = self.active == field;
+        let display = if is_active {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
+        let mut spec = TextField::new(label, &display, is_active);
         spec.leading = Some(match id {
             "ws-url" => Icon::Plug,
             "ws-headers" => Icon::Key,
             _ => Icon::Send,
         });
+        spec.multiline = field == Field::Headers;
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    this.cursor = TextCursor::at_end(this.field_text(field));
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

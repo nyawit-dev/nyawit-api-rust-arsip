@@ -301,6 +301,7 @@ pub(crate) struct SettingsUiState {
     pub(crate) custom_ca_text: String,
     pub(crate) client_certs_text: String,
     pub(crate) active_setting: Option<SettingField>,
+    pub(crate) setting_cursor: ::ui::TextCursor,
 }
 
 /// Satu overlay pada tumpukan (tahap 4): urutan stack =

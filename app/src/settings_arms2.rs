@@ -64,7 +64,7 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_this, _, _, cx| {
-                        Shell::pick_path(false, "Pilih file PAC", cx, |this, path, cx| {
+                        Shell::pick_path(true, false, "Pilih file PAC", cx, |this, path, cx| {
                             this.settings_ui.proxy_pac_text = path;
                             this.settings.proxy_mode = domain::models::ProxyMode::Pac;
                             this.apply_settings_texts();
@@ -325,31 +325,69 @@ impl Shell {
                     ))),
             )
             .child(
-                components::button(
-                    &theme,
-                    "cache-clear",
-                    ButtonVariant::Outlined,
-                    Some(Icon::Trash),
-                    "Bersihkan cache + exports",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        let result = this
-                            .container
-                            .storage
-                            .as_ref()
-                            .map(nyawit_core::Storage::clear_cache);
-                        this.status_left = match result {
-                            Some(Ok(bytes)) => {
-                                format!("cache dibersihkan ({bytes} byte bebas)").into()
-                            }
-                            Some(Err(error)) => format!("bersihkan cache gagal: {error}").into(),
-                            None => "storage tidak tersedia".into(),
-                        };
-                        cx.notify();
-                    }),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        components::button(
+                            &theme,
+                            "cache-open-data",
+                            ButtonVariant::Outlined,
+                            Some(Icon::FolderOpen),
+                            "Buka folder data",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.execute_action(AppAction::OpenDataFolder, window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "cache-open-exports",
+                            ButtonVariant::Outlined,
+                            Some(Icon::FolderOpen),
+                            "Buka folder exports",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.execute_action(AppAction::OpenExportsFolder, window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "cache-clear",
+                            ButtonVariant::Outlined,
+                            Some(Icon::Trash),
+                            "Bersihkan cache + exports",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                let result = this
+                                    .container
+                                    .storage
+                                    .as_ref()
+                                    .map(nyawit_core::Storage::clear_cache);
+                                this.status_left = match result {
+                                    Some(Ok(bytes)) => {
+                                        format!("cache dibersihkan ({bytes} byte bebas)").into()
+                                    }
+                                    Some(Err(error)) => {
+                                        format!("bersihkan cache gagal: {error}").into()
+                                    }
+                                    None => "storage tidak tersedia".into(),
+                                };
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             );
         panel
     }

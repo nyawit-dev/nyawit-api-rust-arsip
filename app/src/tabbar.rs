@@ -118,6 +118,32 @@ impl Shell {
             .child(
                 components::button(
                     &theme,
+                    "style-selector",
+                    if self.overlays.is_open(Overlay::StyleMenu) {
+                        ButtonVariant::Tonal
+                    } else {
+                        ButtonVariant::Outlined
+                    },
+                    Some(Icon::Palette),
+                    if self.compact() {
+                        "Tema"
+                    } else {
+                        "Palet"
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.overlays.toggle(Overlay::StyleMenu);
+                        this.overlays.close(Overlay::EnvMenu);
+                        this.overlays.close(Overlay::Overflow);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
                     "palette-open",
                     ButtonVariant::Outlined,
                     Some(Icon::Search),
@@ -209,23 +235,27 @@ impl Shell {
             | SettingField::WorkspaceVars => Icon::Layers,
             SettingField::TerminalInput => Icon::Terminal,
         };
+        let is_active = self.settings_ui.active_setting == Some(field);
+        let display = if is_active {
+            self.settings_ui.setting_cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
         div().w_full().min_w_0().child(
-            ::ui::Field::new(
-                id,
-                label,
-                value,
-                self.settings_ui.active_setting == Some(field),
-            )
-            .leading(leading)
-            .render(&theme)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    this.settings_ui.active_setting = Some(field);
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }),
-            ),
+            ::ui::Field::new(id, label, &display, is_active)
+                .leading(leading)
+                .multiline(Self::setting_is_multiline(field))
+                .render(&theme)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.settings_ui.active_setting = Some(field);
+                        this.settings_ui.setting_cursor =
+                            ::ui::TextCursor::at_end(this.setting_text(field));
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
         )
     }
 }

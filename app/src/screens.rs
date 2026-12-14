@@ -251,17 +251,53 @@ impl Shell {
                 SettingField::WorkspaceVars,
             ))
             .child(
-                components::button(
-                    &theme,
-                    "workspace-save-overview",
-                    ButtonVariant::Filled,
-                    Some(Icon::Save),
-                    "Simpan overview + variabel",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.save_workspace_overview(cx)),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        components::button(
+                            &theme,
+                            "workspace-save-overview",
+                            ButtonVariant::Filled,
+                            Some(Icon::Save),
+                            "Simpan overview + variabel",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| this.save_workspace_overview(cx)),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "workspace-open-data",
+                            ButtonVariant::Outlined,
+                            Some(Icon::FolderOpen),
+                            "Buka folder data",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.execute_action(AppAction::OpenDataFolder, window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            "workspace-open-exports",
+                            ButtonVariant::Outlined,
+                            Some(Icon::FolderOpen),
+                            "Buka folder exports",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.execute_action(AppAction::OpenExportsFolder, window, cx);
+                            }),
+                        ),
+                    ),
             )
             .child(components::section_title(
                 &theme,

@@ -6,8 +6,7 @@
 //! state + event. Auth dari tab Auth editor.
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::{ApiRequest, Auth, GrpcConfig, Header, RequestBody};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
@@ -57,14 +56,17 @@ pub struct GrpcView {
     status: String,
     result: String,
     active: Field,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
 impl GrpcView {
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let url = "http://localhost:50051".to_string();
+        let cursor = TextCursor::at_end(&url);
         Self {
             theme,
-            url: "http://localhost:50051".to_string(),
+            url,
             proto_path: String::new(),
             use_reflection: false,
             method: String::new(),
@@ -75,6 +77,7 @@ impl GrpcView {
             status: "isi URL + file .proto (atau reflection), lalu Daftar method".to_string(),
             result: String::new(),
             active: Field::Url,
+            cursor,
             focus: cx.focus_handle(),
         }
     }
@@ -170,34 +173,35 @@ impl GrpcView {
         }
     }
 
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Url => &self.url,
+            Field::ProtoPath => &self.proto_path,
+            Field::Method => &self.method,
+            Field::Metadata => &self.metadata_text,
+            Field::Data => &self.data_text,
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.active_text_mut().pop();
-            }
-            "enter" => {
-                if matches!(self.active, Field::Metadata | Field::Data) {
-                    self.active_text_mut().push('\n');
-                } else {
-                    cx.emit(GrpcEvent::Call(Box::new(self.config())));
-                }
-            }
-            "tab" => {
-                self.active = match self.active {
-                    Field::Url => Field::ProtoPath,
-                    Field::ProtoPath => Field::Method,
-                    Field::Method => Field::Metadata,
-                    Field::Metadata => Field::Data,
-                    Field::Data => Field::Url,
-                };
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.active_text_mut().push_str(text);
-                    }
-                }
-            }
+        if event.keystroke.key == "tab" {
+            self.active = match self.active {
+                Field::Url => Field::ProtoPath,
+                Field::ProtoPath => Field::Method,
+                Field::Method => Field::Metadata,
+                Field::Metadata => Field::Data,
+                Field::Data => Field::Url,
+            };
+            self.cursor = TextCursor::at_end(self.field_text(self.active));
+            cx.notify();
+            return;
+        }
+        let multiline = matches!(self.active, Field::Metadata | Field::Data);
+        let mut cursor = self.cursor;
+        let outcome = apply_text_key(self.active_text_mut(), &mut cursor, event, multiline, cx);
+        self.cursor = cursor;
+        if outcome == TextKeyOutcome::Submit && !multiline {
+            cx.emit(GrpcEvent::Call(Box::new(self.config())));
         }
         cx.notify();
     }
@@ -211,7 +215,13 @@ impl GrpcView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let is_active = self.active == field;
+        let display = if is_active {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        };
+        let mut spec = TextField::new(label, &display, is_active);
         spec.leading = Some(match id {
             "grpc-url" => Icon::Globe,
             "grpc-proto" => Icon::FolderOpen,
@@ -219,11 +229,13 @@ impl GrpcView {
             "grpc-metadata" => Icon::Key,
             _ => Icon::Terminal,
         });
+        spec.multiline = matches!(field, Field::Metadata | Field::Data);
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    this.cursor = TextCursor::at_end(this.field_text(field));
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

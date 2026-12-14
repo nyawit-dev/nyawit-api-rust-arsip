@@ -108,32 +108,102 @@ impl Shell {
                         this.overlays.close(Overlay::EnvMenu);
                         this.nav.go(SidebarSection::Environments);
                         if this.sidebar_collapsed() {
-                            this.nav.sidebar_pref = Some(false);
+                            if this.nav.viewport.0 < 1100. {
+                                this.overlays.open(Overlay::Panel);
+                            } else {
+                                this.nav.sidebar_pref = Some(false);
+                            }
                         }
                         cx.notify();
                     }),
                 ),
             )
     }
-    /// Menu dropdown pemilih style tema (overlay).
+    /// Menu dropdown pemilih style tema + palet warna aksen (overlay).
     pub(crate) fn render_style_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let mut list = div().id("style-menu-list").flex().flex_col().gap_1();
         for (index, id) in StyleId::ALL.into_iter().enumerate() {
             let active = theme.style_id == id;
+            let preview = Theme::for_style(id);
+            let swatches = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().size(px(10.)).rounded_full().bg(preview.bg))
+                .child(
+                    div()
+                        .size(px(10.))
+                        .rounded_full()
+                        .bg(preview.surface_container),
+                )
+                .child(div().size(px(10.)).rounded_full().bg(preview.primary))
+                .child(div().size(px(10.)).rounded_full().bg(preview.secondary));
             list = list.child(
-                components::navigation_drawer_item(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            components::navigation_drawer_item(
+                                &theme,
+                                format!("style-menu-{index}"),
+                                if active { Icon::Check } else { Icon::Palette },
+                                format!(
+                                    "{}  ·  {}",
+                                    id.label(),
+                                    short_label(id.description(), 34)
+                                ),
+                                active,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.apply_style(id, cx);
+                                }),
+                            ),
+                        ),
+                    )
+                    .child(swatches),
+            );
+        }
+        let mut accents = div().flex().flex_wrap().gap_1().child(
+            components::filter_chip(
+                &theme,
+                "accent-menu-default",
+                "Bawaan",
+                self.settings.accent_palette.is_none(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.apply_accent_palette(None, cx)),
+            ),
+        );
+        for (index, preset) in ::ui::ACCENT_PRESETS.iter().enumerate() {
+            let active = self
+                .settings
+                .accent_palette
+                .as_deref()
+                .is_some_and(|spec| spec.eq_ignore_ascii_case(preset.slug));
+            let slug = preset.slug.to_string();
+            accents = accents.child(
+                components::filter_chip(
                     &theme,
-                    format!("style-menu-{index}"),
-                    if active { Icon::Check } else { Icon::Palette },
-                    format!("{}  ·  {}", id.label(), short_label(id.description(), 44)),
+                    format!("accent-menu-{index}"),
+                    preset.label,
                     active,
+                )
+                .child(
+                    div()
+                        .size(px(10.))
+                        .rounded_full()
+                        .bg(gpui::rgb(preset.color)),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.overlays.close(Overlay::StyleMenu);
-                        this.apply_style(id, cx);
+                        this.apply_accent_palette(Some(slug.clone()), cx);
                     }),
                 ),
             );
@@ -142,14 +212,22 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(360f32.min(self.nav.viewport.0 - 32.).max(260.)))
+            .w(px(390f32.min(self.nav.viewport.0 - 32.).max(260.)))
             .min_w_0()
             .child(components::section_title(
                 &theme,
                 Icon::Palette,
-                "Style tema",
+                "Style & Palet warna",
             ))
             .child(list)
+            .child(components::menu_separator(&theme))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Palet aksen"),
+            )
+            .child(accents)
     }
     pub(crate) fn render_palette(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
@@ -468,6 +546,27 @@ impl Shell {
                 |this, _, cx| {
                     this.overlays.toggle(Overlay::Notifications);
                     cx.notify();
+                },
+            ))
+            .child(components::menu_separator(&theme))
+            .child(self.overflow_item(
+                cx,
+                "overflow-open-data",
+                Icon::FolderOpen,
+                "Buka folder data",
+                false,
+                |this, window, cx| {
+                    this.execute_action(AppAction::OpenDataFolder, window, cx);
+                },
+            ))
+            .child(self.overflow_item(
+                cx,
+                "overflow-open-exports",
+                Icon::FolderOpen,
+                "Buka folder exports",
+                false,
+                |this, window, cx| {
+                    this.execute_action(AppAction::OpenExportsFolder, window, cx);
                 },
             ))
             .child(components::menu_separator(&theme))

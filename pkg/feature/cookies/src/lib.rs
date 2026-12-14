@@ -3,8 +3,7 @@
 //! lewat event; cookie dari response disimpan core otomatis.
 
 use ::ui::components::{self, ButtonVariant, TextField};
-use ::ui::Icon;
-use ::ui::Theme;
+use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::cookies::{Cookie, CookieJar};
 use gpui::{
     div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
@@ -22,6 +21,7 @@ pub struct CookiesView {
     jar: CookieJar,
     add_text: String,
     add_active: bool,
+    cursor: TextCursor,
     focus: FocusHandle,
 }
 
@@ -32,6 +32,7 @@ impl CookiesView {
             jar,
             add_text: String::new(),
             add_active: false,
+            cursor: TextCursor::default(),
             focus: cx.focus_handle(),
         }
     }
@@ -65,19 +66,13 @@ impl CookiesView {
         if !self.add_active {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "backspace" => {
-                self.add_text.pop();
-            }
-            "enter" => self.submit_add(cx),
-            "escape" => self.add_active = false,
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        self.add_text.push_str(text);
-                    }
-                }
-            }
+        let mut cursor = self.cursor;
+        let outcome = apply_text_key(&mut self.add_text, &mut cursor, event, false, cx);
+        self.cursor = cursor;
+        match outcome {
+            TextKeyOutcome::Submit => self.submit_add(cx),
+            TextKeyOutcome::Escape => self.add_active = false,
+            _ => {}
         }
         cx.notify();
     }
@@ -178,12 +173,19 @@ impl Render for CookiesView {
                     ),
             );
         }
+        let add_display = if self.add_active {
+            self.cursor.render_marked(&self.add_text)
+        } else {
+            self.add_text.clone()
+        };
         column
             .child(components::scroll_area("cookies-scroll", 420., list))
             .child(
-                components::filled_text_field(&theme, "cookie-add", &{
-                    let mut spec = TextField::new("Tambah cookie", &self.add_text, self.add_active);
+                components::outlined_text_field(&theme, "cookie-add", &{
+                    let mut spec =
+                        TextField::new("Tambah cookie", &add_display, self.add_active);
                     spec.leading = Some(Icon::Cookie);
+                    spec.compact = true;
                     spec.supporting = Some("domain nama=nilai [/path] lalu Enter");
                     spec
                 })
@@ -191,6 +193,7 @@ impl Render for CookiesView {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         this.add_active = true;
+                        this.cursor = TextCursor::at_end(&this.add_text);
                         window.focus(&this.focus, cx);
                         cx.notify();
                     }),

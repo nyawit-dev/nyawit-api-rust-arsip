@@ -204,9 +204,18 @@ impl Shell {
         .detach();
     }
     pub(crate) fn save_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
+        self.save_tab_request(self.workbench.tabs.active, request, cx);
+    }
+
+    pub(crate) fn save_tab_request(
+        &mut self,
+        tab_index: usize,
+        request: &ApiRequest,
+        cx: &mut Context<Self>,
+    ) {
         // Gabungkan konfigurasi panel WebSocket/gRPC ke request.
         let mut merged = request.clone();
-        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
+        if let Some(tab) = self.workbench.tabs.items.get(tab_index) {
             match tab.kind {
                 RequestKind::WebSocket => {
                     let config = tab.websocket.read(cx).config();
@@ -229,24 +238,46 @@ impl Shell {
             cx.notify();
             return;
         };
+        let origin = self
+            .workbench
+            .tabs
+            .items
+            .get(tab_index)
+            .and_then(|tab| tab.origin.clone());
+        let target_collection = origin
+            .as_ref()
+            .map(|o| o.collection.as_str())
+            .filter(|name| !name.is_empty() && *name != "(riwayat)")
+            .unwrap_or("Tersimpan")
+            .to_string();
         let mut collections = uc.execute_list().unwrap_or_default();
         let target = collections
             .iter_mut()
-            .find(|c| c.name == "Tersimpan")
+            .find(|c| c.name == target_collection)
             .map_or_else(
                 || Collection {
-                    name: "Tersimpan".to_string(),
+                    name: target_collection.clone(),
                     auth: self.workspace.collection_auth.clone(),
                     requests: vec![request.clone()],
                     ..Collection::default()
                 },
                 |c| {
-                    if let Some(existing) = c
-                        .requests
-                        .iter_mut()
-                        .find(|r| r.name == request.name && r.url == request.url)
-                    {
-                        *existing = request.clone();
+                    let matched_idx = origin
+                        .as_ref()
+                        .filter(|o| o.collection == target_collection)
+                        .and_then(|o| c.requests.iter().position(|r| r.name == o.request))
+                        .or_else(|| {
+                            c.requests
+                                .iter()
+                                .position(|r| r.name == request.name && r.url == request.url)
+                        })
+                        .or_else(|| {
+                            (target_collection != "Tersimpan")
+                                .then(|| c.requests.iter().position(|r| r.name == request.name))
+                                .flatten()
+                        });
+                    if let Some(idx) = matched_idx {
+                        c.requests[idx] = request.clone();
                     } else {
                         c.requests.push(request.clone());
                     }
@@ -254,12 +285,26 @@ impl Shell {
                 },
             );
         Shell::report_save(&mut self.status_left, uc.execute_save(&target), "simpan");
-        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
+        if self
+            .workspace
+            .collection_context
+            .as_ref()
+            .is_some_and(|c| c.name == target.name)
+        {
+            self.workspace.collection_context = Some(target.clone());
+        }
+        if let Some(tab) = self.workbench.tabs.items.get_mut(tab_index) {
+            tab.origin = Some(DocumentOrigin {
+                workspace: self.workspace.registry.active.clone(),
+                collection: target.name.clone(),
+                request: request.name.clone(),
+            });
             let editor = tab.editor.clone();
             editor.update(cx, feature_editor::EditorView::mark_saved);
         }
         self.refresh_collections(cx);
-        self.status_left = "request tersimpan ke collection Tersimpan".into();
+        self.persist_session(cx);
+        self.status_left = format!("request tersimpan ke collection {}", target.name).into();
         cx.notify();
     }
     /// Import auto-detect (Postman/Bruno folder/OpenAPI/Insomnia/
@@ -295,6 +340,8 @@ impl Shell {
                 let env_count = imported.environments.len();
                 self.refresh_collections(cx);
                 self.refresh_environments(cx);
+                let panel = self.panels.collections.clone();
+                panel.update(cx, |view, cx| view.clear_import_path(cx));
                 self.status_left = format!(
                     "import {} {}: {count} request, {env_count} environment",
                     imported.format.label(),
@@ -407,7 +454,7 @@ impl Shell {
     }
     /// Muat `.env` folder data sebagai variabel global (tidak
     /// menimpa settings tersimpan; secret dimask di log).
-    pub(crate) fn apply_dotenv(&mut self, _cx: &mut Context<Self>) {
+    pub(crate) fn apply_dotenv(&mut self, cx: &mut Context<Self>) {
         let Some(storage) = &self.container.storage else {
             return;
         };
@@ -432,6 +479,7 @@ impl Shell {
                 });
             }
         }
+        self.sync_editor_variables(cx);
         self.status_left = format!(".env dimuat: {} variabel", vars.len()).into();
     }
     /// Poll watcher notify tiap detik: collection berubah di disk
