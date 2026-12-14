@@ -1,7 +1,8 @@
 //! feature-editor: editor request lengkap.
 //!
 //! Pemilih jenis request (HTTP/GraphQL/WebSocket/gRPC), tab
-//! Params / Headers / Auth / Body / Script (pre/post `bru.*`) /
+//! Params / Headers / Auth / Body / Vars (variabel pre-request
+//! ala Bruno) / Script (pre/post `bru.*`) /
 //! Tests / Assertions no-code / GraphQL (docs explorer +
 //! visual builder dari introspection), pilihan jenis body
 //! (JSON, raw, form, multipart, GraphQL, XML, SOAP), indikator
@@ -30,7 +31,8 @@ pub(crate) use domain::response_tools::{
 pub(crate) use domain::tree::normalize_tags;
 pub(crate) use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, Bounds, Context,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Stateful, Window,
 };
 
 mod ui;
@@ -55,6 +57,7 @@ pub(crate) enum Field {
     Url,
     Params,
     Headers,
+    Vars,
     Auth,
     Body,
     PreScript,
@@ -69,18 +72,69 @@ pub(crate) enum Field {
     RawContentType,
 }
 
+impl Field {
+    /// Indeks stabil untuk array bounds area teks per field.
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Field::Url => 0,
+            Field::Params => 1,
+            Field::Headers => 2,
+            Field::Vars => 3,
+            Field::Auth => 4,
+            Field::Body => 5,
+            Field::PreScript => 6,
+            Field::PostScript => 7,
+            Field::TestsScript => 8,
+            Field::Assertions => 9,
+            Field::GraphQlSearch => 10,
+            Field::Docs => 11,
+            Field::Tags => 12,
+            Field::SettingsText => 13,
+            Field::RowEdit => 14,
+            Field::RawContentType => 15,
+        }
+    }
+}
+
+/// Seret mouse seleksi yang sedang berjalan di satu field;
+/// `word` terisi bila dimulai dari klik ganda (seleksi per kata).
+#[derive(Clone)]
+pub(crate) struct DragState {
+    pub(crate) field: Field,
+    pub(crate) word: Option<std::ops::Range<usize>>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum RequestTab {
     Params,
     Headers,
     Auth,
     Body,
+    Vars,
     Script,
     Tests,
     Assertions,
     GraphQl,
     Docs,
     Settings,
+}
+
+/// Jenis tab key/value (tabel + bulk edit teks yang sama).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KvKind {
+    Params,
+    Headers,
+    Vars,
+}
+
+impl KvKind {
+    pub(crate) fn id_suffix(self) -> &'static str {
+        match self {
+            KvKind::Params => "params",
+            KvKind::Headers => "headers",
+            KvKind::Vars => "vars",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -275,6 +329,10 @@ pub struct EditorView {
     pub(crate) url: String,
     pub(crate) params_text: String,
     pub(crate) headers_text: String,
+    /// Variabel pre-request request ini (tab Vars, `nama=nilai`
+    /// per baris, `#` nonaktif); dipersist sebagai blok
+    /// `bru.setVar` ter-marker di pre-request script snapshot.
+    pub(crate) vars_text: String,
     pub(crate) auth_kind: AuthKind,
     pub(crate) auth_text: String,
     pub(crate) body_kind: BodyKind,
@@ -290,7 +348,7 @@ pub struct EditorView {
     pub(crate) raw_content_type: String,
     pub(crate) table_mode: bool,
     pub(crate) row_edit_text: String,
-    pub(crate) row_edit_target: Option<(bool, usize)>,
+    pub(crate) row_edit_target: Option<(KvKind, usize)>,
     pub(crate) folder: Option<String>,
     pub(crate) gql_schema: Option<GqlSchema>,
     pub(crate) gql_status: String,
@@ -301,6 +359,10 @@ pub struct EditorView {
     pub(crate) available_vars: Vec<(String, String)>,
     pub(crate) active: Field,
     pub(crate) cursor: TextCursor,
+    /// Bounds area teks tiap field (diisi renderer pkg/ui tiap
+    /// frame) untuk hit-testing klik/seret seleksi.
+    pub(crate) field_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 16],
+    pub(crate) drag: Option<DragState>,
     pub(crate) dirty: bool,
     pub(crate) focus: FocusHandle,
 }
@@ -310,8 +372,9 @@ mod graphql_render;
 mod keyboard;
 mod kv;
 mod menus;
+mod mouse;
 mod render_root;
 mod tabs_render;
 mod view;
-pub(crate) use codec::settings_to_text;
+pub(crate) use codec::{settings_to_text, split_pre_request_script};
 pub(crate) use graphql_render::feature_collections_docs_block;

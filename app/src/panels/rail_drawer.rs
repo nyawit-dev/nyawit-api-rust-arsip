@@ -116,22 +116,26 @@ impl Shell {
     /// Isi drawer untuk satu `PanelRoute` saja. Panel "Semua"
     /// ber-tab (Koleksi/Env/Cookie/Riwayat), tidak menumpuk.
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn render_drawer_body(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(crate) fn render_drawer_body(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         // Ala Bruno: drawer selalu ber-tab Koleksi/Env/Cookie/
         // Riwayat, tidak mengikuti mode rail (rail sudah hilang).
         let panel = PanelRoute::All;
         let effective = self.nav.all_tab;
+        // Ronde 4 (bug scroll menu): kontainer scroll hanya
+        // membungkus kolom isi ber-tinggi alami. Anak flex_1 di
+        // dalam scroll menyusut mengikuti viewport sehingga isi
+        // terpotong dan roda mouse tidak pernah menggeser apa
+        // pun; karena itu semua anak di bawah flex_none dan
+        // panel feature dibungkus tinggi alaminya.
         let mut body = div()
-            .id("sidebar-drawer-scroll")
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .w_full()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_3()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .pb_2();
         if panel == PanelRoute::All {
             let mut tabs = div().flex().flex_wrap().gap_1().flex_none();
             for (id, label, candidate) in [
@@ -189,15 +193,16 @@ impl Shell {
             body = body.child(switcher).child(components::divider(&theme));
             body = body.child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .flex_none()
                     .w_full()
+                    .min_w_0()
                     .child(self.panels.collections.clone()),
             );
             if !self.session.recent_collections.is_empty() {
                 body = body.child(
                     div()
                         .flex_none()
+                        .truncate()
                         .text_sm()
                         .text_color(theme.text_muted)
                         .child(SharedString::from(format!(
@@ -249,27 +254,27 @@ impl Shell {
         if effective == PanelRoute::Runner {
             body = body.child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .flex_none()
                     .w_full()
+                    .min_w_0()
                     .child(self.panels.runner.clone()),
             );
         }
         if effective == PanelRoute::Cookies {
             body = body.child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .flex_none()
                     .w_full()
+                    .min_w_0()
                     .child(self.panels.cookies.clone()),
             );
         }
         if effective == PanelRoute::History {
             body = body.child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .flex_none()
                     .w_full()
+                    .min_w_0()
                     .child(self.panels.history.clone()),
             );
         }
@@ -278,6 +283,7 @@ impl Shell {
 
     /// Drawer utuh (header + body). `overlay_mode` = panel
     /// sementara saat ciut (D2), tombol tutup menutup overlay.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn render_drawer(&self, overlay_mode: bool, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let can_dock = overlay_mode && self.nav.viewport.0 >= 1100.;
@@ -364,8 +370,8 @@ impl Shell {
             div()
                 .w(px(self.drawer_width()))
                 .flex_none()
-                .h_full()
                 .min_h_0()
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -373,7 +379,21 @@ impl Shell {
                 .bg(theme.surface_container_low)
                 .child(header)
                 .child(components::divider(&theme))
-                .child(self.render_drawer_body(cx)),
+                // Area menu: satu-satunya bagian drawer yang
+                // scroll. Header tetap di atas; tidak ada teks
+                // melayang di bawah yang menutupi menu — status
+                // bar memesan ruang layout sendiri di akar.
+                .child(
+                    div()
+                        .id("sidebar-drawer-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .pr_1()
+                        .child(self.render_drawer_body(cx)),
+                ),
             theme.tokens().border_width.max(1.),
             theme.outline_variant,
         )
@@ -385,12 +405,13 @@ impl Shell {
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         if self.sidebar_collapsed() {
             // Ala Bruno: collapse ke 0; tombol buka ada di tab bar.
-            return div().flex_none().w(px(0.)).h_full();
+            return div().flex_none().w(px(0.)).min_h_0();
         }
         div()
             .flex()
             .flex_none()
-            .h_full()
+            .min_h_0()
+            .overflow_hidden()
             .child(self.render_drawer(false, cx))
             .child(
                 components::splitter(&self.theme, "sidebar-splitter", true).on_mouse_down(

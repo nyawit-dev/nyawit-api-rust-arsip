@@ -4,17 +4,13 @@
 use crate::*;
 
 impl EditorView {
-    /// Tab Params/Headers: mode tabel (baris + toggle/hapus/klik
-    /// edit) atau bulk-edit teks; keduanya menyunting teks yang
-    /// sama (`#` = nonaktif).
+    /// Tab Params/Headers/Vars: mode tabel (baris + toggle/hapus/
+    /// klik edit) atau bulk-edit teks; keduanya menyunting teks
+    /// yang sama (`#` = nonaktif).
     #[allow(clippy::too_many_lines)]
-    pub(crate) fn render_kv_tab(&self, cx: &mut Context<Self>, params: bool) -> gpui::Div {
+    pub(crate) fn render_kv_tab(&self, cx: &mut Context<Self>, kind: KvKind) -> gpui::Div {
         let theme = self.theme;
-        let text = if params {
-            self.params_text.clone()
-        } else {
-            self.headers_text.clone()
-        };
+        let text = self.kv_text(kind).to_string();
         let mut column = div().flex().flex_col().gap_2().w_full().min_w_0().child(
             div()
                 .flex()
@@ -51,18 +47,14 @@ impl EditorView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            let target = if params {
-                                &mut this.params_text
-                            } else {
-                                &mut this.headers_text
-                            };
+                            let target = this.kv_text_mut(kind);
                             if !target.is_empty() && !target.ends_with('\n') {
                                 target.push('\n');
                             }
-                            target.push_str(if params {
-                                "kunci=nilai"
-                            } else {
-                                "X-Header: nilai"
+                            target.push_str(match kind {
+                                KvKind::Params => "kunci=nilai",
+                                KvKind::Headers => "X-Header: nilai",
+                                KvKind::Vars => "nama=nilai",
                             });
                             this.dirty = true;
                             cx.notify();
@@ -73,21 +65,23 @@ impl EditorView {
         if !self.table_mode {
             return column.child(self.text_area(
                 cx,
-                if params {
-                    "params-field"
-                } else {
-                    "headers-field"
+                match kind {
+                    KvKind::Params => "params-field",
+                    KvKind::Headers => "headers-field",
+                    KvKind::Vars => "vars-field",
                 },
-                if params {
-                    "Bulk edit params (kunci=nilai per baris, # nonaktif)"
-                } else {
-                    "Bulk edit headers (Nama: nilai per baris, # nonaktif)"
+                match kind {
+                    KvKind::Params => "Bulk edit params (kunci=nilai per baris, # nonaktif)",
+                    KvKind::Headers => "Bulk edit headers (Nama: nilai per baris, # nonaktif)",
+                    KvKind::Vars => {
+                        "Bulk edit vars (nama=nilai per baris, # nonaktif) — dipakai {{nama}}"
+                    }
                 },
                 &text,
-                if params {
-                    Field::Params
-                } else {
-                    Field::Headers
+                match kind {
+                    KvKind::Params => Field::Params,
+                    KvKind::Headers => Field::Headers,
+                    KvKind::Vars => Field::Vars,
                 },
             ));
         }
@@ -96,12 +90,17 @@ impl EditorView {
             column = column.child(components::empty_state(
                 &theme,
                 Icon::Layers,
-                if params {
-                    "Belum ada param"
-                } else {
-                    "Belum ada header"
+                match kind {
+                    KvKind::Params => "Belum ada param",
+                    KvKind::Headers => "Belum ada header",
+                    KvKind::Vars => "Belum ada variabel request",
                 },
-                "Tambah baris di atas atau pakai bulk edit.",
+                match kind {
+                    KvKind::Vars => {
+                        "Variabel pre-request ala Bruno: nama=nilai, lalu pakai {{nama}} di URL/header/body."
+                    }
+                    _ => "Tambah baris di atas atau pakai bulk edit.",
+                },
             ));
         } else {
             // Kepala kolom tabel: toggle | isi baris | hapus.
@@ -118,15 +117,16 @@ impl EditorView {
                             .min_w_0()
                             .text_sm()
                             .text_color(theme.text_muted)
-                            .child(if params {
-                                "kunci=nilai (klik baris untuk edit)"
-                            } else {
-                                "Nama: nilai (klik baris untuk edit)"
+                            .child(match kind {
+                                KvKind::Params => "kunci=nilai (klik baris untuk edit)",
+                                KvKind::Headers => "Nama: nilai (klik baris untuk edit)",
+                                KvKind::Vars => "nama=nilai (klik baris untuk edit)",
                             }),
                     )
                     .child(div().w(px(40.)).flex_shrink_0()),
             );
         }
+        let known_vars = self.known_var_names();
         for (index, line) in lines.iter().enumerate() {
             let enabled = !line.trim_start().starts_with('#');
             let line_clone = line.clone();
@@ -142,14 +142,18 @@ impl EditorView {
                     .rounded(px(theme.tokens().radius_chip))
                     .hover(|style| style.bg(theme.surface_container_low))
                     .child(
-                        components::checkbox(&theme, format!("kv-check-{params}-{index}"), enabled)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.toggle_kv_line(params, index);
-                                    cx.notify();
-                                }),
-                            ),
+                        components::checkbox(
+                            &theme,
+                            format!("kv-check-{}-{index}", kind.id_suffix()),
+                            enabled,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_kv_line(kind, index);
+                                cx.notify();
+                            }),
+                        ),
                     )
                     .child(
                         div()
@@ -164,7 +168,7 @@ impl EditorView {
                             } else {
                                 theme.text_muted
                             })
-                            .child(gpui::SharedString::from(line.clone()))
+                            .child(::ui::highlighted_text(&theme, line.clone(), &known_vars))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
@@ -173,8 +177,9 @@ impl EditorView {
                                         .trim_start_matches('#')
                                         .trim()
                                         .to_string();
-                                    this.row_edit_target = Some((params, index));
+                                    this.row_edit_target = Some((kind, index));
                                     this.active = Field::RowEdit;
+                                    this.cursor = TextCursor::at_end(&this.row_edit_text);
                                     window.focus(&this.focus, cx);
                                     cx.notify();
                                 }),
@@ -183,29 +188,32 @@ impl EditorView {
                     .child(
                         components::icon_button_tooltip(
                             &theme,
-                            format!("kv-delete-{params}-{index}"),
+                            format!("kv-delete-{}-{index}", kind.id_suffix()),
                             Icon::Trash,
                             "Hapus baris",
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.delete_kv_line(params, index);
+                                this.delete_kv_line(kind, index);
                                 cx.notify();
                             }),
                         ),
                     ),
             );
         }
-        if self.row_edit_target.is_some_and(|(kind, _)| kind == params) {
+        if self
+            .row_edit_target
+            .is_some_and(|(target, _)| target == kind)
+        {
             column = column
                 .child(self.text_area(
                     cx,
                     "kv-row-edit",
-                    if params {
-                        "Edit baris (kunci=nilai)"
-                    } else {
-                        "Edit baris (Nama: nilai)"
+                    match kind {
+                        KvKind::Params => "Edit baris (kunci=nilai)",
+                        KvKind::Headers => "Edit baris (Nama: nilai)",
+                        KvKind::Vars => "Edit baris (nama=nilai)",
                     },
                     &self.row_edit_text.clone(),
                     Field::RowEdit,
@@ -229,45 +237,49 @@ impl EditorView {
         }
         column
     }
-    pub(crate) fn kv_lines_mut(&mut self, params: bool) -> Vec<String> {
-        let text = if params {
-            &self.params_text
-        } else {
-            &self.headers_text
-        };
-        text.lines().map(str::to_string).collect()
-    }
-    pub(crate) fn set_kv_lines(&mut self, params: bool, lines: &[String]) {
-        let joined = lines.join("\n");
-        if params {
-            self.params_text = joined;
-        } else {
-            self.headers_text = joined;
+    pub(crate) fn kv_text(&self, kind: KvKind) -> &str {
+        match kind {
+            KvKind::Params => &self.params_text,
+            KvKind::Headers => &self.headers_text,
+            KvKind::Vars => &self.vars_text,
         }
+    }
+    pub(crate) fn kv_text_mut(&mut self, kind: KvKind) -> &mut String {
+        match kind {
+            KvKind::Params => &mut self.params_text,
+            KvKind::Headers => &mut self.headers_text,
+            KvKind::Vars => &mut self.vars_text,
+        }
+    }
+    pub(crate) fn kv_lines_mut(&mut self, kind: KvKind) -> Vec<String> {
+        self.kv_text(kind).lines().map(str::to_string).collect()
+    }
+    pub(crate) fn set_kv_lines(&mut self, kind: KvKind, lines: &[String]) {
+        *self.kv_text_mut(kind) = lines.join("\n");
         self.dirty = true;
     }
-    pub(crate) fn toggle_kv_line(&mut self, params: bool, index: usize) {
-        let mut lines = self.kv_lines_mut(params);
+    pub(crate) fn toggle_kv_line(&mut self, kind: KvKind, index: usize) {
+        let mut lines = self.kv_lines_mut(kind);
         if let Some(line) = lines.get_mut(index) {
             if let Some(rest) = line.trim_start().strip_prefix('#') {
                 *line = rest.trim().to_string();
             } else {
                 *line = format!("# {line}");
             }
-            self.set_kv_lines(params, &lines);
+            self.set_kv_lines(kind, &lines);
         }
     }
-    pub(crate) fn delete_kv_line(&mut self, params: bool, index: usize) {
-        let mut lines = self.kv_lines_mut(params);
+    pub(crate) fn delete_kv_line(&mut self, kind: KvKind, index: usize) {
+        let mut lines = self.kv_lines_mut(kind);
         if index < lines.len() {
             lines.remove(index);
             self.row_edit_target = None;
-            self.set_kv_lines(params, &lines);
+            self.set_kv_lines(kind, &lines);
         }
     }
     pub(crate) fn apply_row_edit(&mut self) {
-        if let Some((params, index)) = self.row_edit_target {
-            let mut lines = self.kv_lines_mut(params);
+        if let Some((kind, index)) = self.row_edit_target {
+            let mut lines = self.kv_lines_mut(kind);
             if let Some(line) = lines.get_mut(index) {
                 let disabled = line.trim_start().starts_with('#');
                 *line = if disabled {
@@ -275,7 +287,7 @@ impl EditorView {
                 } else {
                     self.row_edit_text.trim().to_string()
                 };
-                self.set_kv_lines(params, &lines);
+                self.set_kv_lines(kind, &lines);
             }
             self.row_edit_target = None;
         }

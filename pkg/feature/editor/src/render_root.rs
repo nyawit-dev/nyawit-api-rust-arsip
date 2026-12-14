@@ -8,7 +8,7 @@ impl EventEmitter<EditorEvent> for EditorView {}
 impl Render for EditorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let url = self.display_value(Field::Url, &self.url.clone());
+        let url = self.url.clone();
         let active = self.active;
         let kind = self.kind;
         let method_picker = self.render_method_picker(cx);
@@ -30,62 +30,57 @@ impl Render for EditorView {
             .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            // URL bar satu baris ringkas ~40px: jenis, method,
-            // field URL, Kirim. Hint shortcut = tooltip Kirim +
-            // placeholder, bukan teks yang memakan ruang vertikal.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.on_mouse_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.on_mouse_up(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.on_mouse_up(cx)),
+            )
+            // URL bar tergrup satu baris ~34px ala Bruno: jenis +
+            // method + URL + Kirim dalam satu border bersama.
+            // Hint shortcut = tooltip Kirim + placeholder.
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .w_full()
-                    .min_w_0()
-                    .flex_none()
-                    .h(px(40.))
+                ui::url_bar_group(&theme, active == Field::Url)
                     .child(self.render_kind_picker(cx))
                     .child(method_picker)
                     .child(
-                        div().flex_1().min_w(px(160.)).child(
-                            components::outlined_text_field(&theme, "url-field", &{
-                                let mut spec = TextField::new(
-                                    "https://api.contoh.com/endpoint atau {{baseUrl}}/path",
-                                    &url,
-                                    active == Field::Url,
-                                );
-                                spec.leading = Some(Icon::Globe);
-                                spec.compact = true;
-                                spec
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.active = Field::Url;
-                                    this.cursor = TextCursor::at_end(&this.url.clone());
-                                    window.focus(&this.focus, cx);
-                                    cx.notify();
-                                }),
-                            ),
+                        ui::url_input(
+                            &theme,
+                            "url-field",
+                            &url,
+                            "https://api.contoh.com/endpoint atau {{baseUrl}}/path",
+                            active == Field::Url,
+                            &self.known_var_names(),
+                            if active == Field::Url {
+                                Some(self.cursor)
+                            } else {
+                                None
+                            },
+                            &self.field_bounds[Field::Url.index()],
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.on_field_mouse_down(Field::Url, event, window, cx);
+                            }),
                         ),
                     )
                     .child(
-                        div().flex_shrink_0().child(
-                            components::with_tooltip(
-                                components::button(
-                                    &theme,
-                                    "send-button",
-                                    ButtonVariant::Filled,
-                                    Some(send_icon),
-                                    send_label,
-                                ),
-                                &theme,
-                                "Ctrl+Enter kirim · Ctrl+S simpan · Ctrl+T tab baru · Ctrl+W tutup",
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.emit(EditorEvent::Send(Box::new(this.build_request())));
-                                }),
-                            ),
+                        components::with_tooltip(
+                            ui::url_send_segment(&theme, "send-button", send_icon, send_label),
+                            &theme,
+                            "Ctrl+Enter kirim · Ctrl+S simpan · Ctrl+T tab baru · Ctrl+W tutup",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.emit(EditorEvent::Send(Box::new(this.build_request())));
+                            }),
                         ),
                     ),
             );
@@ -118,6 +113,7 @@ impl EditorView {
             Field::Url => &self.url,
             Field::Params => &self.params_text,
             Field::Headers => &self.headers_text,
+            Field::Vars => &self.vars_text,
             Field::Auth => &self.auth_text,
             Field::Body => &self.body_text,
             Field::PreScript => &self.pre_script_text,
@@ -159,7 +155,12 @@ impl EditorView {
             .flex_none();
 
         if let Some((open_idx, query)) = typing_var {
-            let mut candidates: Vec<(String, String)> = self.available_vars.clone();
+            let mut candidates: Vec<(String, String)> = self.request_vars();
+            for var in &self.available_vars {
+                if !candidates.iter().any(|(name, _)| name == &var.0) {
+                    candidates.push(var.clone());
+                }
+            }
             for dyn_var in ["$randomUUID", "$timestamp", "$isoTimestamp", "$randomInt"] {
                 if !candidates.iter().any(|(name, _)| name == dyn_var) {
                     candidates.push((dyn_var.to_string(), "dinamis".to_string()));
@@ -184,7 +185,7 @@ impl EditorView {
                     div()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("(belum ada variabel cocok — tambah di Env / Global)"),
+                        .child("(belum ada variabel cocok — tambah di tab Vars / Env / Global)"),
                 );
             }
             for (index, (name, preview)) in matches.into_iter().enumerate() {
@@ -248,6 +249,32 @@ impl EditorView {
         Some(bar)
     }
 
+    /// Nama variabel yang dikenal untuk highlight
+    /// `{{variabel}}`: tab Vars + env/global dari shell.
+    pub fn known_var_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .request_vars()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        for (name, _) in &self.available_vars {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// Variabel aktif tab Vars (presedensi di atas env/global
+    /// untuk preview & autocomplete, sama seperti saat Kirim).
+    fn request_vars(&self) -> Vec<(String, String)> {
+        parse_key_value_lines(&self.vars_text)
+            .into_iter()
+            .filter(|row| row.enabled && !row.key.is_empty())
+            .map(|row| (row.key, row.value))
+            .collect()
+    }
+
     fn preview_url_vars(&self) -> (String, Vec<String>) {
         let mut out = String::with_capacity(self.url.len());
         let mut missing = Vec::new();
@@ -257,8 +284,14 @@ impl EditorView {
             let after = &rest[start + 2..];
             if let Some(end) = after.find("}}") {
                 let name = after[..end].trim();
-                if let Some((_, val)) = self.available_vars.iter().find(|(k, _)| k == name) {
-                    out.push_str(val);
+                if let Some(val) = self
+                    .request_vars()
+                    .iter()
+                    .chain(self.available_vars.iter())
+                    .find(|(k, _)| k == name)
+                    .map(|(_, val)| val.clone())
+                {
+                    out.push_str(&val);
                 } else {
                     out.push_str("{{");
                     out.push_str(name);

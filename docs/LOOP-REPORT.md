@@ -643,3 +643,49 @@ Development menutup gap yang aman; QA verifikasi ulang.
 - Ronde 4 dari tangkapan layar v1.3.0 Tuan: tutup gap token
   (palet/font/radius) dan URL bar/toolbar response; ulangi
   perbandingan sampai gap kosong/batas platform.
+
+## Putaran perbandingan Bruno — Ronde 4 (bug Tuan + gap tersisa)
+Peran: UI/UX membandingkan sidebar/editor/response vs fork
+Bruno; Development mengimplementasikan; Review memeriksa
+rantai flex/scroll + pola komponen; QA verifikasi build/tes.
+### Yang dikerjakan
+- Bug menu navigasi tidak bisa scroll: akar masalah anak
+  `flex_1` di dalam kontainer scroll drawer menyusut
+  mengikuti viewport, isi panel terpotong, roda mouse tidak
+  menggeser apa pun. Diperbaiki: area menu satu kontainer
+  `overflow_y_scroll` (flex_1 + min_h_0) membungkus kolom
+  isi ber-tinggi alami; header tetap di atas. Berlaku untuk
+  tab Koleksi/Env/Cookie/Riwayat + sheet Settings.
+- Bug teks bawah menutupi menu: status bar kini `flex_none`
+  setinggi 28px memesan ruang layout sendiri; baris isi
+  `overflow_hidden` di atasnya; sidebar/drawer tidak lagi
+  `h_full` yang bisa meluber ke bawah status bar. Panel
+  overlay ciut mulai dari tepi kiri (inset rail lama 44px
+  dibuang).
+- Seleksi teks ala Bruno: klik = kursor, seret = seleksi,
+  klik ganda = kata, Shift+panah/Home/End, Ctrl+A/C/X/V di
+  URL, Params/Headers/Vars, Body, Docs; response read-only
+  seleksi + Ctrl+A/C. Highlight seleksi + caret sungguhan
+  (StyledText runs) menggantikan penanda kurung; tes model
+  seleksi baru.
+- Highlight `{{variabel}}` di URL, Params/Headers/Vars,
+  Body JSON/raw/form/GraphQL, response: hijau ter-resolve
+  (Vars/env/global/dynamic/prompt), merah belum terdefinisi;
+  tokenizer + 4 tes.
+- Gap Ronde 3 ditutup: URL bar satu grup bordered ~34px,
+  toolbar response satu baris 34px tanpa wrap, sub-tab Vars
+  (persist sebagai blok `bru.setVar` ter-marker di
+  pre-request script, semantik vars:pre-request Bruno) +
+  badge count Params/Headers/Vars + dot Script/Tests/Assert,
+  token Material3 abu netral + font dasar 13 + radius 4-6
+  (lima style lain tidak berubah).
+### Kendala
+- Visual + rasa seret seleksi tidak bisa diverifikasi di VM
+  headless; hit-testing mouse memakai pendekatan lebar char
+  mono. Penilaian akhir dari tangkapan layar/tes Tuan.
+- Vars belum field domain khusus (blok script ter-marker
+  penggantinya); title bar 36px terpisah belum dikerjakan.
+### Berikutnya
+- Ronde 5 dari tes v1.3.1 Tuan: scroll menu, seleksi teks,
+  warna variabel, densitas; ulangi sampai gap kosong/batas
+  platform.

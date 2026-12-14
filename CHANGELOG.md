@@ -2,6 +2,37 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.3.1] - 2026-12-14
+
+Ronde 4: bug menu navigasi + seleksi teks + highlight
+variabel + gap UI/UX tersisa.
+
+### Fixed
+- Menu navigasi (drawer Koleksi/Env/Cookie/Riwayat) bisa
+  di-scroll: kontainer scroll membungkus kolom isi ber-tinggi
+  alami (anak `flex_1` di dalam scroll sebelumnya menyusut
+  mengikuti viewport sehingga isi terpotong dan roda mouse
+  tidak menggeser apa pun). Header drawer tetap; teks status
+  bawah memesan ruang layout sendiri (28px) dan tidak lagi
+  menutupi menu.
+- Teks bisa diseleksi/diblok seperti Bruno: klik menempatkan
+  kursor, seret memperluas seleksi, klik ganda memilih kata,
+  Shift+panah/Home/End, Ctrl+A, Ctrl+C/X/V di URL, Params/
+  Headers/Vars, Body, Docs; response body read-only bisa
+  diseleksi + Ctrl+A/C. Highlight seleksi + caret sungguhan
+  menggantikan penanda kurung.
+- `{{variabel}}` ter-highlight di URL, Params/Headers/Vars,
+  Body (JSON/raw/form/GraphQL), dan response: hijau bila
+  ter-resolve (Vars/env/global/dynamic), merah bila belum
+  terdefinisi.
+
+### Changed
+- URL bar satu grup bordered ~34px (jenis + method + URL +
+  Kirim), toolbar response satu baris 34px, sub-tab Vars
+  baru + badge count/dot indikator, token Material3 abu
+  netral + font dasar 13 + radius 4-6 ala Bruno (lima style
+  lain tidak berubah).
+
 ## [1.3.0] - 2026-12-14
 
 Penyederhanaan UI ala Bruno + pengelompokan kode `app/src`.

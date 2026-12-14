@@ -198,9 +198,14 @@ impl EditorView {
         field: Field,
     ) -> gpui::Div {
         let theme = self.theme;
-        let shown = self.display_value(field, value);
-        let mut spec = TextField::new(label, &shown, self.active == field);
+        let known_vars = self.known_var_names();
+        let mut spec = TextField::new(label, value, self.active == field);
         spec.multiline = Self::is_multiline(field);
+        spec.known_vars = Some(&known_vars);
+        spec.text_bounds = Some(self.field_bounds[field.index()].clone());
+        if self.active == field {
+            spec.set_cursor(&self.cursor);
+        }
         spec.leading = Some(match id {
             "auth-field" => Icon::Key,
             "headers-field" => Icon::Terminal,
@@ -214,12 +219,8 @@ impl EditorView {
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    this.active = field;
-                    let text = this.active_text_mut().clone();
-                    this.cursor = TextCursor::at_end(&text);
-                    window.focus(&this.focus, cx);
-                    cx.notify();
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.on_field_mouse_down(field, event, window, cx);
                 }),
             ),
         )

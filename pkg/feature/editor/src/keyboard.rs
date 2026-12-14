@@ -9,6 +9,7 @@ impl EditorView {
             Field::Url => &mut self.url,
             Field::Params => &mut self.params_text,
             Field::Headers => &mut self.headers_text,
+            Field::Vars => &mut self.vars_text,
             Field::Auth => &mut self.auth_text,
             Field::Body => &mut self.body_text,
             Field::PreScript => &mut self.pre_script_text,
@@ -64,6 +65,7 @@ impl EditorView {
                 Field::Url,
                 Field::Params,
                 Field::Headers,
+                Field::Vars,
                 Field::Auth,
                 Field::Body,
                 Field::RawContentType,
@@ -89,6 +91,7 @@ impl EditorView {
             self.tab = match self.active {
                 Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
                 Field::Headers => RequestTab::Headers,
+                Field::Vars => RequestTab::Vars,
                 Field::Auth => RequestTab::Auth,
                 Field::Body | Field::RawContentType => RequestTab::Body,
                 Field::PreScript | Field::PostScript => RequestTab::Script,

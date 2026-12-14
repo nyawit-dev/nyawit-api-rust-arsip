@@ -21,7 +21,8 @@ impl EditorView {
         }
         request.auth = self.build_auth();
         request.body = self.build_body();
-        request.pre_request_script.clone_from(&self.pre_script_text);
+        request.pre_request_script =
+            compose_pre_request_script(&self.vars_text, &self.pre_script_text);
         request
             .post_response_script
             .clone_from(&self.post_script_text);
@@ -107,6 +108,115 @@ impl EditorView {
     }
 }
 
+/// Marker blok variabel tab Vars di pre-request script.
+/// Domain belum punya field variabel per-request, jadi Vars
+/// dipersist di snapshot request sebagai blok `bru.setVar`
+/// ter-marker di awal pre-request script: saat Kirim blok ini
+/// berjalan sebelum substitusi `{{variabel}}` (semantik
+/// `vars:pre-request` Bruno, presedensi runtime tertinggi),
+/// dan saat request dimuat blok diekstrak kembali ke tab Vars
+/// sehingga tab Script tidak menampilkannya.
+pub(crate) const VARS_BLOCK_START: &str =
+    "// nyawit:vars-pre-request (tab Vars, jangan edit manual)";
+pub(crate) const VARS_BLOCK_END: &str = "// nyawit:vars-end";
+
+/// Gabung teks tab Vars + script pengguna menjadi satu
+/// pre-request script snapshot. Baris nonaktif (`# nama=nilai`)
+/// ikut tersimpan sebagai komentar `//~` agar tidak hilang
+/// saat simpan/muat.
+pub(crate) fn compose_pre_request_script(vars_text: &str, script: &str) -> String {
+    let rows = parse_key_value_lines(vars_text);
+    let rows: Vec<_> = rows.iter().filter(|row| !row.key.is_empty()).collect();
+    if rows.is_empty() {
+        return script.to_string();
+    }
+    let mut out = String::from(VARS_BLOCK_START);
+    for row in rows {
+        let call = format!(
+            "bru.setVar({}, {});",
+            serde_json::to_string(&row.key).unwrap_or_else(|_| "\"\"".to_string()),
+            serde_json::to_string(&row.value).unwrap_or_else(|_| "\"\"".to_string()),
+        );
+        out.push('\n');
+        if row.enabled {
+            out.push_str(&call);
+        } else {
+            out.push_str("//~ ");
+            out.push_str(&call);
+        }
+    }
+    out.push('\n');
+    out.push_str(VARS_BLOCK_END);
+    if !script.trim().is_empty() {
+        out.push('\n');
+        out.push_str(script);
+    }
+    out
+}
+
+/// Pisah pre-request script snapshot menjadi (teks tab Vars,
+/// script pengguna). Tanpa blok marker, script utuh dan Vars
+/// kosong; `bru.setVar` manual pengguna tidak disentuh.
+pub(crate) fn split_pre_request_script(script: &str) -> (String, String) {
+    let mut lines = script.lines();
+    if lines.next().map(str::trim) != Some(VARS_BLOCK_START) {
+        return (String::new(), script.to_string());
+    }
+    let mut vars = Vec::new();
+    let mut rest = Vec::new();
+    let mut in_block = true;
+    for line in lines {
+        if in_block && line.trim() == VARS_BLOCK_END {
+            in_block = false;
+            continue;
+        }
+        if in_block {
+            if let Some((name, value, enabled)) = parse_vars_block_line(line) {
+                vars.push(if enabled {
+                    format!("{name}={value}")
+                } else {
+                    format!("# {name}={value}")
+                });
+            }
+        } else {
+            rest.push(line);
+        }
+    }
+    if in_block {
+        return (String::new(), script.to_string());
+    }
+    (vars.join("\n"), rest.join("\n"))
+}
+
+fn parse_vars_block_line(line: &str) -> Option<(String, String, bool)> {
+    let trimmed = line.trim();
+    let (enabled, call) = match trimmed.strip_prefix("//~") {
+        Some(rest) => (false, rest.trim()),
+        None => (true, trimmed),
+    };
+    let args = call.strip_prefix("bru.setVar(")?.strip_suffix(");")?.trim();
+    let (name_json, value_json) = split_json_args(args)?;
+    let name: String = serde_json::from_str(name_json.trim()).ok()?;
+    let value: String = serde_json::from_str(value_json.trim()).ok()?;
+    Some((name, value, enabled))
+}
+
+/// Pisah dua argumen JSON string pada koma di luar string.
+fn split_json_args(args: &str) -> Option<(&str, &str)> {
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in args.char_indices() {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            ',' if !in_string => return Some((&args[..index], &args[index + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
 pub(crate) fn settings_to_text(settings: &RequestSettings) -> String {
     format!(
         "timeout={}\nmax_redirects={}\nfollow_redirects={}\nfollow_auth_redirect={}\nurl_encoding={}",
@@ -143,4 +253,35 @@ pub(crate) fn settings_from_text(text: &str) -> RequestSettings {
         }
     }
     settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compose_pre_request_script, split_pre_request_script};
+
+    #[test]
+    fn vars_roundtrip_lewat_pre_request_script() {
+        let script = compose_pre_request_script(
+            "baseUrl=https://api.contoh.id\n# token=mati\npesan=halo, \"dunia\"",
+            "bru.setVar('manual', 'tetap');",
+        );
+        assert!(script.contains("bru.setVar(\"baseUrl\", \"https://api.contoh.id\");"));
+        assert!(script.contains("//~ bru.setVar(\"token\", \"mati\");"));
+        let (vars, rest) = split_pre_request_script(&script);
+        assert_eq!(
+            vars,
+            "baseUrl=https://api.contoh.id\n# token=mati\npesan=halo, \"dunia\""
+        );
+        assert_eq!(rest, "bru.setVar('manual', 'tetap');");
+        assert_eq!(compose_pre_request_script(&vars, &rest), script);
+    }
+
+    #[test]
+    fn vars_kosong_dan_script_manual_tidak_disentuh() {
+        assert_eq!(compose_pre_request_script("", "x();"), "x();");
+        assert_eq!(compose_pre_request_script("# =tanpa-nama", "x();"), "x();");
+        let (vars, rest) = split_pre_request_script("bru.setVar('a', 'b');");
+        assert_eq!(vars, "");
+        assert_eq!(rest, "bru.setVar('a', 'b');");
+    }
 }

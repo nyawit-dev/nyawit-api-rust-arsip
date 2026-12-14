@@ -17,6 +17,7 @@ impl EditorView {
             url: "https://httpbin.org/get".to_string(),
             params_text: String::new(),
             headers_text: String::new(),
+            vars_text: String::new(),
             auth_kind: AuthKind::None,
             auth_text: String::new(),
             body_kind: BodyKind::None,
@@ -43,6 +44,8 @@ impl EditorView {
             available_vars: Vec::new(),
             active: Field::Url,
             cursor: TextCursor::at_end("https://httpbin.org/get"),
+            field_bounds: std::array::from_fn(|_| Rc::new(Cell::new(None))),
+            drag: None,
             dirty: false,
             focus: cx.focus_handle(),
         }
@@ -114,12 +117,26 @@ impl EditorView {
         cx.emit(EditorEvent::Changed);
         cx.notify();
     }
-    /// Nilai tampil field: field aktif menunjukkan kursor/seleksi.
-    pub(crate) fn display_value(&self, field: Field, value: &str) -> String {
-        if self.active == field {
-            self.cursor.render_marked(value)
-        } else {
-            value.to_string()
+    /// Teks mentah satu field (tanpa penanda kursor; seleksi +
+    /// bar kursor digambar renderer dari spec `TextField`).
+    pub(crate) fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::Url => &self.url,
+            Field::Params => &self.params_text,
+            Field::Headers => &self.headers_text,
+            Field::Vars => &self.vars_text,
+            Field::Auth => &self.auth_text,
+            Field::Body => &self.body_text,
+            Field::PreScript => &self.pre_script_text,
+            Field::PostScript => &self.post_script_text,
+            Field::TestsScript => &self.tests_script_text,
+            Field::Assertions => &self.assertions_text,
+            Field::GraphQlSearch => &self.gql_search,
+            Field::Docs => &self.docs_text,
+            Field::Tags => &self.tags_text,
+            Field::SettingsText => &self.settings_text,
+            Field::RowEdit => &self.row_edit_text,
+            Field::RawContentType => &self.raw_content_type,
         }
     }
     /// Daftar variabel aktif (nama, `preview_nilai`) dari shell untuk
@@ -211,7 +228,9 @@ impl EditorView {
             _ => "text/plain".to_string(),
         };
         self.body_text = request.body.editor_text();
-        self.pre_script_text.clone_from(&request.pre_request_script);
+        let (vars_text, pre_script) = split_pre_request_script(&request.pre_request_script);
+        self.vars_text = vars_text;
+        self.pre_script_text = pre_script;
         self.post_script_text
             .clone_from(&request.post_response_script);
         self.tests_script_text.clone_from(&request.tests_script);

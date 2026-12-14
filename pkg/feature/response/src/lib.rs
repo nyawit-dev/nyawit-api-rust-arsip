@@ -6,13 +6,14 @@
 //! Tests/Preview(visualize)/Examples/Timeline, kartu error, log
 //! streaming SSE, dan catatan batas render.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
-use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::components::{self, ButtonVariant};
 use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::highlight::{highlight_json, TokenKind};
 use domain::models::{ApiResponse, ResponseExample};
@@ -22,8 +23,8 @@ use domain::response_tools::{
 };
 use domain::scripting::TestResult;
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, SharedString, Window,
+    canvas, div, prelude::*, px, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, Window,
 };
 
 mod ui;
@@ -71,6 +72,14 @@ impl BodyMode {
     }
 }
 
+/// Seret mouse seleksi yang berjalan: body read-only (dengan
+/// kata awal bila klik ganda) atau field pencarian.
+#[derive(Clone)]
+enum ResponseDrag {
+    Body(Option<Range<usize>>),
+    Search,
+}
+
 type BodyLines = Vec<Vec<(String, TokenKind)>>;
 type BodyCache = RefCell<Option<(u64, Rc<String>, Rc<BodyLines>)>>;
 
@@ -88,12 +97,24 @@ pub struct ResponseView {
     search: String,
     search_active: bool,
     search_cursor: TextCursor,
+    /// Seleksi read-only body response (klik/seret/klik ganda,
+    /// Ctrl+A/C, Shift+panah) ala Bruno.
+    body_cursor: TextCursor,
+    drag: Option<ResponseDrag>,
+    /// Bounds area teks body + pencarian (dicatat canvas tiap
+    /// frame) untuk hit-testing mouse.
+    body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    search_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     horizontal: bool,
     bookmarked: bool,
     error: Option<String>,
     loading: bool,
     examples: Vec<ResponseExample>,
     timeline: Vec<TimelineEntry>,
+    /// Nama variabel dikenal (tab Vars/env/global dari shell)
+    /// untuk highlight `{{variabel}}` di body/headers response;
+    /// kosong = semua token dianggap belum terdefinisi.
+    known_vars: Vec<String>,
     /// Cache pretty/highlight body: (hash body+mode, teks, baris).
     body_cache: BodyCache,
     focus: FocusHandle,
@@ -118,12 +139,17 @@ impl ResponseView {
             search: String::new(),
             search_active: false,
             search_cursor: TextCursor::default(),
+            body_cursor: TextCursor::default(),
+            drag: None,
+            body_bounds: Rc::new(Cell::new(None)),
+            search_bounds: Rc::new(Cell::new(None)),
             horizontal: false,
             bookmarked: false,
             error: None,
             loading: false,
             examples: Vec::new(),
             timeline: Vec::new(),
+            known_vars: Vec::new(),
             body_cache: RefCell::new(None),
             focus: cx.focus_handle(),
         }
@@ -140,6 +166,8 @@ impl ResponseView {
 
     pub fn set_response(&mut self, response: &ApiResponse, cx: &mut Context<Self>) {
         self.response = Some(response.clone());
+        self.body_cursor = TextCursor::default();
+        self.drag = None;
         self.error = None;
         self.loading = false;
         self.bookmarked = false;
@@ -154,6 +182,8 @@ impl ResponseView {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.response = None;
+        self.body_cursor = TextCursor::default();
+        self.drag = None;
         self.tests.clear();
         self.script_logs.clear();
         self.visualize_html = None;
@@ -171,6 +201,13 @@ impl ResponseView {
         self.tests = tests;
         self.script_logs = script_logs;
         self.visualize_html = visualize_html;
+        cx.notify();
+    }
+
+    /// Nama variabel dikenal untuk highlight `{{variabel}}`
+    /// response (shell meneruskan Vars/env/global editor aktif).
+    pub fn set_known_vars(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.known_vars = names;
         cx.notify();
     }
 
@@ -289,16 +326,159 @@ impl ResponseView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_active {
+        if self.search_active {
+            let mut cursor = self.search_cursor;
+            let outcome = apply_text_key(&mut self.search, &mut cursor, event, false, cx);
+            self.search_cursor = cursor;
+            if matches!(outcome, TextKeyOutcome::Escape | TextKeyOutcome::Submit) {
+                self.search_active = false;
+            }
+            cx.notify();
             return;
         }
-        let mut cursor = self.search_cursor;
-        let outcome = apply_text_key(&mut self.search, &mut cursor, event, false, cx);
-        self.search_cursor = cursor;
-        if matches!(outcome, TextKeyOutcome::Escape | TextKeyOutcome::Submit) {
-            self.search_active = false;
+        // Body read-only: Ctrl+A/C + Shift+panah/Home/End.
+        if self.tab == ResponseTab::Body {
+            let text = self.body_text();
+            let mut cursor = self.body_cursor;
+            if ::ui::apply_selection_key(&text, &mut cursor, event, cx) {
+                self.body_cursor = cursor;
+                cx.notify();
+            }
         }
+    }
+
+    /// Metrik teks body: (lebar char, tinggi baris) mono
+    /// `BODY_MEDIUM`, selaras `token_span` + kolom baris body.
+    fn body_metrics(&self) -> (f32, f32) {
+        let style = ::ui::theme::typography::BODY_MEDIUM;
+        (
+            ::ui::mono_char_width(f32::from(style.size) * self.theme.scale),
+            f32::from(style.line_height) * self.theme.scale,
+        )
+    }
+
+    fn body_offset_for(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = self.body_bounds.get()?;
+        let (char_width, line_height) = self.body_metrics();
+        Some(::ui::offset_at_point(
+            &self.body_text(),
+            f32::from(position.x - bounds.origin.x),
+            f32::from(position.y - bounds.origin.y),
+            char_width,
+            line_height,
+            true,
+        ))
+    }
+
+    /// Klik di body: fokus panel + kursor/seleksi dari titik
+    /// (klik ganda kata, tiga kali baris, Shift+klik perluas).
+    fn on_body_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_active = false;
+        let text = self.body_text();
+        let mut cursor = self.body_cursor;
+        let mut word = None;
+        match self.body_offset_for(event.position) {
+            Some(offset) if event.click_count >= 3 => {
+                cursor.select_line_at(&text, offset);
+            }
+            Some(offset) if event.click_count == 2 => {
+                word = Some(cursor.select_word_at(&text, offset));
+            }
+            Some(offset) => cursor.begin_drag(&text, offset, event.modifiers.shift),
+            None => cursor = TextCursor::default(),
+        }
+        self.body_cursor = cursor;
+        self.drag = Some(ResponseDrag::Body(word));
+        window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Klik di field pencarian toolbar: kursor dari titik klik.
+    fn on_search_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.search_active;
+        self.search_active = true;
+        let style = ::ui::theme::typography::BODY_SMALL;
+        let offset = self.search_bounds.get().map(|bounds| {
+            ::ui::offset_at_point(
+                &self.search,
+                f32::from(event.position.x - bounds.origin.x),
+                0.,
+                ::ui::mono_char_width(f32::from(style.size) * self.theme.scale),
+                f32::from(style.line_height) * self.theme.scale,
+                false,
+            )
+        });
+        let mut cursor = self.search_cursor;
+        match offset {
+            Some(offset) if event.click_count >= 2 => {
+                cursor.select_word_at(&self.search, offset);
+            }
+            Some(offset) => {
+                cursor.begin_drag(&self.search, offset, event.modifiers.shift && was_active);
+            }
+            None => cursor = TextCursor::at_end(&self.search),
+        }
+        self.search_cursor = cursor;
+        self.drag = Some(ResponseDrag::Search);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Seret mouse di akar panel: perluas seleksi body/pencarian.
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        match self.drag.clone() {
+            Some(ResponseDrag::Body(word)) => {
+                let Some(offset) = self.body_offset_for(event.position) else {
+                    return;
+                };
+                let text = self.body_text();
+                let mut cursor = self.body_cursor;
+                match &word {
+                    Some(word) => cursor.extend_word_selection(&text, word, offset),
+                    None => cursor.drag_to(&text, offset),
+                }
+                self.body_cursor = cursor;
+                cx.notify();
+            }
+            Some(ResponseDrag::Search) => {
+                let Some(bounds) = self.search_bounds.get() else {
+                    return;
+                };
+                let style = ::ui::theme::typography::BODY_SMALL;
+                let offset = ::ui::offset_at_point(
+                    &self.search,
+                    f32::from(event.position.x - bounds.origin.x),
+                    0.,
+                    ::ui::mono_char_width(f32::from(style.size) * self.theme.scale),
+                    f32::from(style.line_height) * self.theme.scale,
+                    false,
+                );
+                let mut cursor = self.search_cursor;
+                cursor.drag_to(&self.search, offset);
+                self.search_cursor = cursor;
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    fn on_mouse_up(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
     }
 }
 
@@ -333,7 +513,8 @@ impl ResponseView {
         log_panel
     }
 
-    fn body_panel(&self, theme: &Theme) -> gpui::Div {
+    #[allow(clippy::too_many_lines)] // panel body + seleksi + pencarian
+    fn body_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let Some(response) = &self.response else {
             return components::empty_state(
                 theme,
@@ -350,18 +531,67 @@ impl ResponseView {
             theme,
             "response-headers-viewer",
             SharedString::from(headers.trim_end().to_string()),
+            &self.known_vars,
         );
         let lines = self.body_lines();
         let total_lines = lines.len();
-        let mut body_lines_column = div().flex().flex_col().min_w_0();
+        // Seleksi read-only: offset global tiap token dihitung
+        // dari akumulasi panjang token + `\n` antar baris, lalu
+        // irisan seleksi diteruskan ke token_span sebagai
+        // highlight latar (pretty/raw/preview/hex/base64 sama).
+        let selection = self.body_cursor.selection().map(|(start, end)| start..end);
+        let bounds_cell = self.body_bounds.clone();
+        let mut body_lines_column = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .font_family(::ui::theme::font::MONO)
+            .text_size(theme.text(::ui::theme::typography::BODY_MEDIUM))
+            .line_height(theme.line(::ui::theme::typography::BODY_MEDIUM))
+            .cursor_text()
+            .child(
+                canvas(
+                    move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let mut offset = 0usize;
         for line in lines.iter().take(RENDER_LINE_CAP) {
             let mut row = div().flex().flex_row().flex_shrink_0().whitespace_nowrap();
             if line.is_empty() {
-                row = row.child(SharedString::from(" "));
+                // Baris kosong tampil satu spasi; highlight bila
+                // seleksi mencakup baris/`\n`-nya.
+                let empty_selected = selection
+                    .as_ref()
+                    .is_some_and(|sel| sel.start <= offset && offset < sel.end);
+                row = row.child(ui::token_span(
+                    theme,
+                    " ".to_string(),
+                    TokenKind::Plain,
+                    &self.known_vars,
+                    empty_selected.then_some(0..1),
+                ));
             }
             for (text, kind) in line {
-                row = row.child(ui::token_span(theme, text.clone(), *kind));
+                let token_range = offset..offset + text.len();
+                let token_selection = selection.as_ref().and_then(|sel| {
+                    let start = sel.start.max(token_range.start);
+                    let end = sel.end.min(token_range.end);
+                    (start < end).then_some(start - token_range.start..end - token_range.start)
+                });
+                row = row.child(ui::token_span(
+                    theme,
+                    text.clone(),
+                    *kind,
+                    &self.known_vars,
+                    token_selection,
+                ));
+                offset = token_range.end;
             }
+            offset += 1; // `\n` pemisah baris
             body_lines_column = body_lines_column.child(row);
         }
         if total_lines > RENDER_LINE_CAP {
@@ -396,7 +626,11 @@ impl ResponseView {
                         .text_sm()
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.success)
-                        .child(SharedString::from(format!("{line_number}: {line}"))),
+                        .child(::ui::highlighted_text(
+                            theme,
+                            format!("{line_number}: {line}"),
+                            &self.known_vars,
+                        )),
                 );
             }
             body_lines_column = body_lines_column.child(search_panel);
@@ -406,7 +640,14 @@ impl ResponseView {
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
-            .child(body_lines_column);
+            .cursor_text()
+            .child(body_lines_column)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.on_body_mouse_down(event, window, cx);
+                }),
+            );
         if self.horizontal {
             // Sampingan bila muat; menumpuk (wrap) di panel
             // sempit alih-alih saling menekan.
@@ -439,7 +680,56 @@ impl Render for ResponseView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let mode = self.mode;
-        let mut toolbar = div().flex().flex_wrap().gap_2();
+        // Toolbar satu baris ~34px ala Bruno: status/waktu/
+        // ukuran (truncate) + mode body + pencarian menyusut +
+        // aksi ikon ringkas; tidak pernah wrap ke baris kedua.
+        let (status_text, status_color) = match &self.response {
+            Some(response) => {
+                let size = if response.size_bytes >= 1024 {
+                    format!(
+                        "{}.{} KB",
+                        response.size_bytes / 1024,
+                        (response.size_bytes % 1024) * 10 / 1024
+                    )
+                } else {
+                    format!("{} B", response.size_bytes)
+                };
+                (
+                    format!(
+                        "{} \u{b7} {} ms \u{b7} {}",
+                        response.status, response.duration_ms, size
+                    ),
+                    if response.is_success() {
+                        theme.success
+                    } else {
+                        theme.error
+                    },
+                )
+            }
+            None => ("Response".to_string(), theme.on_surface_variant),
+        };
+        let mut toolbar = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .h(px(34.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .truncate()
+                    .whitespace_nowrap()
+                    .text_size(theme.text(::ui::theme::typography::BODY_MEDIUM))
+                    .line_height(theme.line(::ui::theme::typography::BODY_MEDIUM))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(status_color)
+                    .child(SharedString::from(status_text)),
+            )
+            .child(div().flex_1().min_w_0());
         for candidate in [
             BodyMode::Pretty,
             BodyMode::Raw,
@@ -448,7 +738,7 @@ impl Render for ResponseView {
             BodyMode::Base64,
         ] {
             toolbar = toolbar.child(
-                components::filter_chip(
+                ui::mode_tab(
                     &theme,
                     format!("body-mode-{}", candidate.label()),
                     candidate.label(),
@@ -459,6 +749,7 @@ impl Render for ResponseView {
                     cx.listener(move |this, _, _, cx| {
                         this.mode = candidate;
                         this.tab = ResponseTab::Body;
+                        this.body_cursor = TextCursor::default();
                         cx.notify();
                     }),
                 ),
@@ -466,23 +757,45 @@ impl Render for ResponseView {
         }
         toolbar = toolbar
             .child(
-                components::icon_button_tooltip(&theme, "response-copy", Icon::Copy, "Copy")
+                ui::search_input(
+                    &theme,
+                    "response-search",
+                    &self.search.clone(),
+                    self.search_active,
+                    self.search_active.then_some(self.search_cursor),
+                    &self.search_bounds,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        this.on_search_mouse_down(event, window, cx);
+                    }),
+                ),
+            )
+            .child(
+                ui::toolbar_icon(&theme, "response-copy", Icon::Copy, "Copy body", false)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                (*this.body_text()).clone(),
-                            ));
+                            // Ada seleksi = salin seleksi, selain
+                            // itu salin seluruh body.
+                            let text = this.body_text();
+                            let copied = this
+                                .body_cursor
+                                .selected_text(&text)
+                                .map_or_else(|| (*text).clone(), str::to_string);
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied));
                             cx.notify();
                         }),
                     ),
             )
             .child(
-                components::icon_button_tooltip(
+                ui::toolbar_icon(
                     &theme,
                     "response-download",
                     Icon::Download,
-                    "Download",
+                    "Download body",
+                    false,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -493,16 +806,16 @@ impl Render for ResponseView {
                 ),
             )
             .child(
-                components::button(
+                ui::toolbar_icon(
                     &theme,
                     "response-bookmark",
-                    ButtonVariant::Text,
-                    Some(Icon::Bookmark),
+                    Icon::Bookmark,
                     if self.bookmarked {
                         "Bookmarked"
                     } else {
                         "Bookmark"
                     },
+                    self.bookmarked,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -516,12 +829,12 @@ impl Render for ResponseView {
                 ),
             )
             .child(
-                components::button(
+                ui::toolbar_icon(
                     &theme,
                     "response-save-example",
-                    ButtonVariant::Text,
-                    Some(Icon::Save),
+                    Icon::Save,
                     "Simpan example",
+                    false,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -536,16 +849,16 @@ impl Render for ResponseView {
                 ),
             )
             .child(
-                components::button(
+                ui::toolbar_icon(
                     &theme,
                     "response-layout",
-                    ButtonVariant::Text,
-                    Some(Icon::Layers),
+                    Icon::Layers,
                     if self.horizontal {
                         "Layout vertikal"
                     } else {
                         "Layout horizontal"
                     },
+                    self.horizontal,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -556,20 +869,20 @@ impl Render for ResponseView {
                 ),
             )
             .child(
-                components::button(
+                ui::toolbar_icon(
                     &theme,
                     "sse-toggle",
-                    ButtonVariant::Tonal,
-                    Some(if self.streaming {
+                    if self.streaming {
                         Icon::Stop
                     } else {
                         Icon::Play
-                    }),
+                    },
                     if self.streaming {
                         "SSE: Berhenti"
                     } else {
                         "SSE: Mulai stream"
                     },
+                    self.streaming,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -581,60 +894,20 @@ impl Render for ResponseView {
                         }
                     }),
                 ),
-            )
-            .child(
-                components::button(
-                    &theme,
-                    "sse-clear",
-                    ButtonVariant::Text,
-                    Some(Icon::Trash),
-                    "Bersihkan log",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.stream_log.clear();
-                        cx.notify();
-                    }),
-                ),
             );
-
-        let mut header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.on_surface_variant)
-                    .child("Response"),
-            );
-        if let Some(response) = &self.response {
-            let size = if response.size_bytes >= 1024 {
-                format!(
-                    "{}.{} KB",
-                    response.size_bytes / 1024,
-                    (response.size_bytes % 1024) * 10 / 1024
-                )
-            } else {
-                format!("{} B", response.size_bytes)
-            };
-            header = header.child(
-                div()
-                    .text_sm()
-                    .text_color(if response.is_success() {
-                        theme.success
-                    } else {
-                        theme.error
-                    })
-                    .child(SharedString::from(format!(
-                        "{} · {} ms · {}",
-                        response.status, response.duration_ms, size
-                    ))),
+        if self.streaming || !self.stream_log.is_empty() {
+            toolbar = toolbar.child(
+                ui::toolbar_icon(&theme, "sse-clear", Icon::Trash, "Bersihkan log SSE", false)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.stream_log.clear();
+                            cx.notify();
+                        }),
+                    ),
             );
         }
+
         let mut column = div()
             .flex()
             .flex_col()
@@ -646,7 +919,18 @@ impl Render for ResponseView {
             .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(header);
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.on_mouse_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.on_mouse_up(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.on_mouse_up(cx)),
+            )
+            .child(toolbar);
         if self.loading {
             column = column.child(components::loading_state(&theme, "Mengirim request..."));
         }
@@ -664,28 +948,6 @@ impl Render for ResponseView {
                 ),
             );
         }
-        let search_display = if self.search_active {
-            self.search_cursor.render_marked(&self.search)
-        } else {
-            self.search.clone()
-        };
-        column = column.child(toolbar).child(
-            components::outlined_text_field(&theme, "response-search", &{
-                let mut spec = TextField::new("Cari di body", &search_display, self.search_active);
-                spec.leading = Some(Icon::Search);
-                spec.compact = true;
-                spec
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.search_active = true;
-                    this.search_cursor = TextCursor::at_end(&this.search);
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }),
-            ),
-        );
 
         let passed = self.tests.iter().filter(|test| test.passed).count();
         let tab = self.tab;
@@ -746,6 +1008,7 @@ impl Render for ResponseView {
                         SharedString::from(
                             "(belum ada test — isi tab Tests/Assertions lalu Kirim)",
                         ),
+                        &self.known_vars,
                     ));
                 }
                 for test in &self.tests {
@@ -793,6 +1056,7 @@ impl Render for ResponseView {
                     Some(html) => html_to_text(html),
                     None => "(belum ada bru.visualize(html))".to_string(),
                 }),
+                &self.known_vars,
             )),
             ResponseTab::Examples => {
                 let mut panel = components::panel(&theme)
@@ -810,6 +1074,7 @@ impl Render for ResponseView {
                         SharedString::from(
                             "(belum ada example — Kirim lalu Simpan example/Bookmark)",
                         ),
+                        &self.known_vars,
                     ));
                 }
                 for (index, example) in self.examples.iter().enumerate() {
@@ -830,6 +1095,7 @@ impl Render for ResponseView {
                             cx.listener(move |this, _, _, cx| {
                                 this.response = Some(example.to_response());
                                 this.tab = ResponseTab::Body;
+                                this.body_cursor = TextCursor::default();
                                 cx.notify();
                             }),
                         ),
@@ -851,6 +1117,7 @@ impl Render for ResponseView {
                         &theme,
                         "response-timeline-empty",
                         SharedString::from("(timeline kosong — Kirim request)"),
+                        &self.known_vars,
                     ));
                 }
                 for entry in &self.timeline {
@@ -877,7 +1144,7 @@ impl Render for ResponseView {
                     .flex()
                     .flex_col()
                     .overflow_y_scroll()
-                    .child(self.body_panel(&theme)),
+                    .child(self.body_panel(&theme, cx)),
             ),
         };
         if self.streaming || !self.stream_log.is_empty() {

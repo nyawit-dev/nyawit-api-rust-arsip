@@ -2,7 +2,7 @@
 //! seperti launcher-tv di atas GPUI.
 //!
 //! Berisi kontrak `ThemeStyle` + registry 6 style (Material3
-//! obsidian/cyan, Glass, Brutalist, Soft, Terminal,
+//! abu netral ala Bruno + aksen cyan halus, Glass, Brutalist, Soft, Terminal,
 //! `MinimalLight`) yang masing-masing punya bahasa komponen
 //! sendiri (bentuk/border/shadow/tab/nav/field/backdrop/
 //! tipografi, bukan hanya warna), token warna per style, sistem
@@ -19,6 +19,7 @@ pub mod icons;
 pub mod style;
 pub mod textedit;
 pub mod theme;
+pub mod variables;
 
 pub use components::{
     ellipsis, fade_slide_in, menu_item, menu_item_danger, menu_panel, menu_separator,
@@ -27,8 +28,15 @@ pub use components::{
 };
 pub use icons::Icon;
 pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeStyle};
-pub use textedit::{apply_text_key, TextCursor, TextKeyOutcome};
+pub use textedit::{
+    apply_selection_key, apply_text_key, line_col, line_selection_segments, mono_char_width,
+    offset_at_point, word_range_at, TextCursor, TextKeyOutcome, MONO_ADVANCE_EM,
+};
 pub use theme::{resolve_accent, AccentPreset, Theme, ACCENT_PRESETS};
+pub use variables::{
+    highlight_segments, highlighted_text, highlighted_text_selected, selection_background,
+    variable_spans, HighlightSegment, VariableSpan,
+};
 
 pub use component::{
     Button, Chip, Component, EmptyState, Field, NavRailItem, SectionTitle, ThemedView,

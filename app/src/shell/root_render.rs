@@ -88,6 +88,12 @@ impl Render for Shell {
                 );
             }
         } else if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
+            // Highlight {{variabel}} di response: nama dikenal
+            // dari editor aktif (Vars + env/global) hijau, sisa
+            // token merah.
+            let known_vars = tab.editor.read(cx).known_var_names();
+            tab.response
+                .update(cx, |view, cx| view.set_known_vars(known_vars, cx));
             content = content
                 .child(
                     div()
@@ -176,7 +182,7 @@ impl Render for Shell {
                         "panel-overlay",
                         false,
                         OverlayAlign::Start,
-                        44.,
+                        0.,
                         0.,
                         div()
                             .h(px((self.nav.viewport.1 - 28.).max(240.)))
@@ -214,7 +220,9 @@ impl Render for Shell {
                         .id("settings-scroll")
                         .w(px(680f32.min(self.nav.viewport.0 - 32.).max(300.)))
                         .max_h(px((self.nav.viewport.1 - 84.).max(240.)))
+                        .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .pr_1()
                         .child(self.render_settings(cx));
                     (
@@ -331,12 +339,16 @@ impl Render for Shell {
                 }),
             )
             .child(
+                // Baris isi memesan sisa tinggi di atas status
+                // bar (flex_none 28px): menu tidak pernah
+                // tertutup teks bawah.
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
                     .w_full()
+                    .overflow_hidden()
                     .child(self.render_sidebar(cx))
                     .child(main_column),
             )

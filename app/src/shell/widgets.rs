@@ -28,9 +28,10 @@ pub fn status_bar(
             .gap_3()
             .w_full()
             .min_w_0()
+            .flex_none()
+            .h(px(28.))
             .overflow_hidden()
             .px_4()
-            .py_1()
             .bg(theme.surface_container_low),
         theme.tokens().border_width.max(1.),
         theme.outline_variant,

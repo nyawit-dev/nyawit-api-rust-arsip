@@ -10,19 +10,26 @@
 //! Material 3. Registry [`style_of`] adalah `match` exhaustive:
 //! menambah style baru memaksa semua komponennya didefinisikan.
 //!
-//! Style: Material3 (obsidian/cyan), Glass (translusen, radius
+//! Style: Material3 (abu netral ala Bruno, aksen cyan halus,
+//! radius kecil 4-6, font dasar 13), Glass (translusen, radius
 //! besar), Brutalist (sudut keras, border tebal, shadow offset,
 //! uppercase), Soft (neumorphic pill), Terminal (mono, kotak,
 //! scanline, hijau/amber), `MinimalLight` (terang, hairline).
 
+use std::cell::Cell;
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
-    div, prelude::*, px, rgb, BoxShadow, Div, ElementId, FontWeight, Rgba, SharedString, Stateful,
-    Styled,
+    canvas, div, prelude::*, px, rgb, Bounds, BoxShadow, Div, ElementId, FontWeight, Pixels, Rgba,
+    SharedString, Stateful, Styled,
 };
 
 use crate::components::{ButtonVariant, CardVariant, IconButtonVariant, TextField};
 use crate::icons::{icon, icon_size, Icon};
+use crate::textedit::{line_col, line_selection_segments, mono_char_width};
 use crate::theme::{font, mix, state_layer, typography, Theme, TypeStyle};
+use crate::variables::highlighted_text_selected;
 
 /// Identitas style; slug sama dengan `domain::ThemeStyle` di
 /// settings.yaml (pemetaan exhaustive ada di shell app, pkg/ui
@@ -71,7 +78,9 @@ impl StyleId {
 
     pub fn description(self) -> &'static str {
         match self {
-            StyleId::Material3 => "Obsidian/cyan, pill, indikator tab, elevasi M3",
+            StyleId::Material3 => {
+                "Abu netral ala Bruno, aksen cyan halus, radius 4-6, indikator tab"
+            }
             StyleId::Glass => "Lapisan translusen di atas aurora, radius besar, border lembut",
             StyleId::Brutalist => "Sudut keras, border 3px, shadow offset, label uppercase",
             StyleId::Soft => "Neumorphic: pill, shadow lembut luar dan dalam",
@@ -428,13 +437,13 @@ fn alpha(color: Rgba, factor: f32) -> Rgba {
 
 fn material3_tokens() -> StyleTokens {
     StyleTokens {
-        palette: Theme::obsidian(),
-        radius_button: 999.,
-        radius_card: 12.,
-        radius_chip: 8.,
+        palette: Theme::neutral_gray(),
+        radius_button: 6.,
+        radius_card: 6.,
+        radius_chip: 4.,
         radius_field: 4.,
-        radius_nav: 999.,
-        radius_fab: 16.,
+        radius_nav: 6.,
+        radius_fab: 6.,
         border_width: 1.,
         shadow: ShadowKind::Elevation,
         tab: TabKind::Indicator,
@@ -1205,7 +1214,28 @@ fn render_card(tokens: &StyleTokens, theme: &Theme, variant: CardVariant) -> Div
     }
 }
 
-#[allow(clippy::too_many_lines)]
+/// Canvas tak terlihat yang mencatat bounds area teks tiap
+/// frame (pola yang sama dengan anchor menu editor) untuk
+/// hit-testing mouse pemanggil.
+fn bounds_canvas(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, (), _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+/// Bar kursor teks: garis vertikal primary setinggi baris di
+/// posisi kolom char (aproksimasi metrik mono, lihat textedit).
+fn caret_bar(theme: &Theme, left: f32, height: f32) -> Div {
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(0.))
+        .w(px(2.))
+        .h(px(height))
+        .bg(theme.primary)
+}
+
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
 fn render_text_field(
     tokens: &StyleTokens,
     theme: &Theme,
@@ -1332,40 +1362,118 @@ fn render_text_field(
     } else {
         spec.value.to_string()
     };
+    // Seleksi/kursor hanya untuk nilai asli (bukan placeholder);
+    // nilai kosong tampil sebagai satu spasi agar baris tetap ada.
+    let selection = if placeholder {
+        None
+    } else {
+        spec.selection.clone()
+    };
+    let caret = if placeholder && spec.caret != Some(0) {
+        None
+    } else {
+        spec.caret
+    };
+    let type_style = if multiline {
+        typography::BODY_MEDIUM
+    } else {
+        typography::BODY_LARGE
+    };
+    let char_width = if spec.mono || tokens.mono_labels {
+        mono_char_width(f32::from(type_style.size) * theme.scale)
+    } else {
+        f32::from(type_style.size) * theme.scale * 0.5
+    };
+    let line_height = f32::from(type_style.line_height) * theme.scale;
     if multiline {
-        let mut lines_col = div()
+        let segments: std::collections::HashMap<usize, Range<usize>> = selection
+            .as_ref()
+            .map_or_else(Vec::new, |range| line_selection_segments(spec.value, range))
+            .into_iter()
+            .collect();
+        let caret_pos = caret.map(|pos| line_col(spec.value, pos));
+        let lines_col = div()
             .id((id.clone(), "lines"))
             .flex_1()
             .min_w(px(0.))
             .max_h(px(236.))
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_0();
-        for line in value.split('\n') {
-            let shown_line = if line.is_empty() { " " } else { line };
-            lines_col = lines_col.child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .text_color(theme.on_surface)
-                    .child(SharedString::from(shown_line.to_string())),
-            );
+            .cursor_text();
+        // Kolom isi di dalam kontainer scroll: canvas bounds di
+        // sini ikut bergeser scroll sehingga asal area teks
+        // tetap benar saat isi ter-scroll.
+        let mut lines_inner = div().relative().w_full().flex().flex_col().gap_0();
+        if let Some(cell) = &spec.text_bounds {
+            lines_inner = lines_inner.child(bounds_canvas(cell.clone()));
         }
-        field = field.child(lines_col);
-    } else {
-        field = field.child(
-            div()
-                .flex_1()
+        for (index, line) in value.split('\n').enumerate() {
+            let shown_line = if line.is_empty() { " " } else { line };
+            let segment = segments
+                .get(&index)
+                .map(|range| range.start.min(shown_line.len())..range.end.min(shown_line.len()));
+            let mut line_div = div()
+                .relative()
+                .w_full()
                 .min_w(px(0.))
-                .truncate()
-                .text_color(if placeholder {
-                    theme.on_surface_variant
-                } else {
-                    theme.on_surface
-                })
-                .child(SharedString::from(value)),
-        );
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(theme.on_surface)
+                .child(highlighted_text_selected(
+                    theme,
+                    shown_line.to_string(),
+                    spec.known_vars,
+                    segment,
+                ));
+            if let Some((caret_line, caret_col)) = caret_pos {
+                if caret_line == index {
+                    line_div = line_div.child(caret_bar(
+                        theme,
+                        caret_col as f32 * char_width,
+                        line_height,
+                    ));
+                }
+            }
+            lines_inner = lines_inner.child(line_div);
+        }
+        field = field.child(lines_col.child(lines_inner));
+    } else {
+        let caret_col = caret.map(|pos| {
+            let pos = pos.min(spec.value.len());
+            spec.value[..pos].chars().count()
+        });
+        // Jepit bar kursor ke lebar area teks frame sebelumnya
+        // agar kursor di akhir teks terpotong tetap terlihat.
+        let caret_left = caret_col.map(|col| {
+            let left = col as f32 * char_width;
+            match spec.text_bounds.as_ref().and_then(|cell| cell.get()) {
+                Some(bounds) => left.min((f32::from(bounds.size.width) - 2.).max(0.)),
+                None => left,
+            }
+        });
+        let mut value_div = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .cursor_text()
+            .text_color(if placeholder {
+                theme.on_surface_variant
+            } else {
+                theme.on_surface
+            });
+        if let Some(cell) = &spec.text_bounds {
+            value_div = value_div.child(bounds_canvas(cell.clone()));
+        }
+        value_div = value_div.child(highlighted_text_selected(
+            theme,
+            value,
+            if placeholder { None } else { spec.known_vars },
+            selection,
+        ));
+        if let Some(left) = caret_left {
+            value_div = value_div.child(caret_bar(theme, left, line_height));
+        }
+        field = field.child(value_div);
     }
     if spec.error {
         field = field.child(icon(Icon::Close, icon_size::MEDIUM, theme.error));
@@ -1855,8 +1963,22 @@ mod tests {
     #[test]
     fn ciri_khas_tiap_style() {
         let m3 = style_of(StyleId::Material3).tokens();
-        assert_eq!(m3.palette.primary, rgb(0x00_f0_ff));
+        assert_eq!(m3.palette.primary, rgb(0x35_b6_c9));
+        assert_eq!(m3.palette.bg, rgb(0x20_20_20));
         assert_eq!(m3.tab, TabKind::Indicator);
+        for radius in [
+            m3.radius_button,
+            m3.radius_card,
+            m3.radius_chip,
+            m3.radius_field,
+            m3.radius_nav,
+            m3.radius_fab,
+        ] {
+            assert!(
+                (4. ..=6.).contains(&radius),
+                "radius M3 ala Bruno 4-6: {radius}"
+            );
+        }
 
         let glass = style_of(StyleId::Glass).tokens();
         assert!(glass.translucent);

@@ -4,53 +4,124 @@
 use crate::*;
 
 impl EditorView {
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let tab = self.tab;
+        let count_kv = |text: &str| {
+            parse_key_value_lines(text)
+                .iter()
+                .filter(|row| row.enabled && !row.key.is_empty())
+                .count()
+        };
+        let count_headers = self
+            .headers_text
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with('#')
+            })
+            .count();
+        let dot = |filled: bool| {
+            if filled {
+                ui::TabIndicator::Dot
+            } else {
+                ui::TabIndicator::None
+            }
+        };
         let mut row = div()
             .id("editor-tabs")
             .flex()
             .gap_2()
             .pb_1()
             .overflow_x_scroll();
-        for (id, label, candidate, field) in [
-            ("tab-params", "Params", RequestTab::Params, Field::Params),
-            ("tab-body", "Body", RequestTab::Body, Field::Body),
+        for (id, label, candidate, field, indicator) in [
+            (
+                "tab-params",
+                "Params",
+                RequestTab::Params,
+                Field::Params,
+                ui::TabIndicator::Count(count_kv(&self.params_text)),
+            ),
+            (
+                "tab-body",
+                "Body",
+                RequestTab::Body,
+                Field::Body,
+                ui::TabIndicator::None,
+            ),
             (
                 "tab-headers",
                 "Headers",
                 RequestTab::Headers,
                 Field::Headers,
+                ui::TabIndicator::Count(count_headers),
             ),
-            ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
-            ("tab-script", "Script", RequestTab::Script, Field::PreScript),
+            (
+                "tab-auth",
+                "Auth",
+                RequestTab::Auth,
+                Field::Auth,
+                ui::TabIndicator::None,
+            ),
+            (
+                "tab-vars",
+                "Vars",
+                RequestTab::Vars,
+                Field::Vars,
+                ui::TabIndicator::Count(count_kv(&self.vars_text)),
+            ),
+            (
+                "tab-script",
+                "Script",
+                RequestTab::Script,
+                Field::PreScript,
+                dot(!self.pre_script_text.trim().is_empty()
+                    || !self.post_script_text.trim().is_empty()),
+            ),
             (
                 "tab-assertions",
                 "Assert",
                 RequestTab::Assertions,
                 Field::Assertions,
+                dot(!self.assertions_text.trim().is_empty()),
             ),
-            ("tab-tests", "Tests", RequestTab::Tests, Field::TestsScript),
-            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
+            (
+                "tab-tests",
+                "Tests",
+                RequestTab::Tests,
+                Field::TestsScript,
+                dot(!self.tests_script_text.trim().is_empty()),
+            ),
+            (
+                "tab-docs",
+                "Docs",
+                RequestTab::Docs,
+                Field::Docs,
+                ui::TabIndicator::None,
+            ),
             (
                 "tab-graphql",
                 "GraphQL Docs",
                 RequestTab::GraphQl,
                 Field::GraphQlSearch,
+                ui::TabIndicator::None,
             ),
             (
                 "tab-settings",
                 "Settings",
                 RequestTab::Settings,
                 Field::SettingsText,
+                ui::TabIndicator::None,
             ),
         ] {
             row = row.child(
-                ui::editor_tab(&theme, id, label, tab == candidate).on_mouse_down(
+                ui::sub_tab(&theme, id, label, tab == candidate, indicator).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.tab = candidate;
                         this.active = field;
+                        this.cursor = TextCursor::at_end(this.field_text(field));
                         cx.notify();
                     }),
                 ),
@@ -62,8 +133,9 @@ impl EditorView {
     pub(crate) fn render_tab_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         match self.tab {
-            RequestTab::Params => self.render_kv_tab(cx, true),
-            RequestTab::Headers => self.render_kv_tab(cx, false),
+            RequestTab::Params => self.render_kv_tab(cx, KvKind::Params),
+            RequestTab::Headers => self.render_kv_tab(cx, KvKind::Headers),
+            RequestTab::Vars => self.render_kv_tab(cx, KvKind::Vars),
             RequestTab::Auth => div()
                 .flex()
                 .flex_col()

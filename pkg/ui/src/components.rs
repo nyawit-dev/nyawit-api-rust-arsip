@@ -11,6 +11,9 @@
 //! pemanggil memasang handler (`on_mouse_down(cx.listener(...))`)
 //! sendiri, jadi komponen tidak tahu logika aplikasi.
 
+use std::cell::Cell;
+use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -144,6 +147,20 @@ pub struct TextField<'a> {
     /// Area teks multibaris (Body/Script/Headers/Vars): tidak
     /// memotong baris dengan ellipsis dan menyediakan scroll vertikal.
     pub multiline: bool,
+    /// Nama variabel yang dikenal (tab Vars/env/global): bila
+    /// `Some`, `{{variabel}}` di nilai field ter-highlight
+    /// hijau (ter-resolve) / merah (belum terdefinisi).
+    pub known_vars: Option<&'a [String]>,
+    /// Rentang seleksi byte di `value` (field aktif): digambar
+    /// sebagai highlight latar aksen, per baris untuk multibaris.
+    pub selection: Option<Range<usize>>,
+    /// Posisi kursor byte di `value` (field aktif): digambar
+    /// sebagai bar kursor di atas teks (bukan penanda `▏`).
+    pub caret: Option<usize>,
+    /// Sel bounds area teks: renderer mencatat bounds persis
+    /// area nilai tiap frame agar pemanggil bisa memetakan
+    /// titik mouse ke offset char (klik/seret seleksi).
+    pub text_bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 impl<'a> TextField<'a> {
@@ -158,7 +175,17 @@ impl<'a> TextField<'a> {
             error: false,
             compact: false,
             multiline: false,
+            known_vars: None,
+            selection: None,
+            caret: None,
+            text_bounds: None,
         }
+    }
+
+    /// Pasang seleksi + kursor dari model edit teks (field aktif).
+    pub fn set_cursor(&mut self, cursor: &crate::textedit::TextCursor) {
+        self.selection = cursor.selection().map(|(start, end)| start..end);
+        self.caret = Some(cursor.caret);
     }
 }
 

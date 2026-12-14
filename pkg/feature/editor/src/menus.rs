@@ -104,20 +104,20 @@ impl EditorView {
         }
         div()
             .flex_shrink_0()
-            .child(
-                self.menu_trigger(
-                    cx,
-                    EditorMenu::Method,
-                    components::button(
-                        &theme,
-                        "method-button",
-                        ButtonVariant::Tonal,
-                        Some(Icon::ChevronDown),
-                        method.to_string(),
-                    )
-                    .px_3(),
+            .h_full()
+            .child(self.menu_trigger(
+                cx,
+                EditorMenu::Method,
+                ui::url_segment(
+                    &theme,
+                    "method-button",
+                    &method.to_string(),
+                    theme.method_color(&method.to_string()),
+                    theme.surface_container_low,
+                    false,
+                    true,
                 ),
-            )
+            ))
             .children(self.menu_overlay(cx, EditorMenu::Method, menu))
     }
     /// Trigger + overlay satu menu pilihan generik: label
@@ -166,27 +166,59 @@ impl EditorView {
             )
             .children(self.menu_overlay(cx, menu, surface))
     }
+    /// Pemilih jenis ringkas sebagai segmen pertama grup URL
+    /// bar (label pendek: HTTP/GraphQL/WS/gRPC).
     pub(crate) fn render_kind_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
-        self.render_select_picker(
-            cx,
-            EditorMenu::Kind,
-            "request-kind",
-            self.kind.label().to_string(),
-            RequestKind::all()
-                .iter()
-                .map(|kind| (kind.label().to_string(), *kind == self.kind))
-                .collect(),
-            |this, index, cx| {
-                this.kind = RequestKind::all()[index];
-                if this.kind == RequestKind::GraphQl && this.body_kind == BodyKind::None {
-                    this.body_kind = BodyKind::GraphQl;
-                    this.method = Method::Post;
-                }
-                this.dirty = true;
-                cx.emit(EditorEvent::KindChanged(this.kind));
-                cx.emit(EditorEvent::Changed);
-            },
-        )
+        let theme = self.theme;
+        let mut menu = ui::menu_surface(&theme, "request-kind-menu");
+        for candidate in RequestKind::all() {
+            menu = menu.child(
+                ui::menu_item(
+                    &theme,
+                    ("request-kind", candidate as usize),
+                    candidate.label(),
+                    candidate == self.kind,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.kind = candidate;
+                        if this.kind == RequestKind::GraphQl && this.body_kind == BodyKind::None {
+                            this.body_kind = BodyKind::GraphQl;
+                            this.method = Method::Post;
+                        }
+                        this.open_menu = None;
+                        this.dirty = true;
+                        cx.emit(EditorEvent::KindChanged(this.kind));
+                        cx.emit(EditorEvent::Changed);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        let short = match self.kind {
+            RequestKind::Http => "HTTP",
+            RequestKind::GraphQl => "GraphQL",
+            RequestKind::WebSocket => "WS",
+            RequestKind::Grpc => "gRPC",
+        };
+        div()
+            .flex_shrink_0()
+            .h_full()
+            .child(self.menu_trigger(
+                cx,
+                EditorMenu::Kind,
+                ui::url_segment(
+                    &theme,
+                    "request-kind",
+                    short,
+                    theme.on_surface_variant,
+                    theme.surface_container,
+                    true,
+                    false,
+                ),
+            ))
+            .children(self.menu_overlay(cx, EditorMenu::Kind, menu))
     }
     pub(crate) fn render_auth_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         self.render_select_picker(

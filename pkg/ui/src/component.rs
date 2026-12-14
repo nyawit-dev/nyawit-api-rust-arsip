@@ -248,6 +248,7 @@ pub struct Field<'a> {
     leading: Option<Icon>,
     multiline: bool,
     disabled: bool,
+    cursor: Option<crate::TextCursor>,
 }
 
 impl<'a> Field<'a> {
@@ -260,6 +261,7 @@ impl<'a> Field<'a> {
             leading: None,
             multiline: false,
             disabled: false,
+            cursor: None,
         }
     }
 
@@ -272,6 +274,13 @@ impl<'a> Field<'a> {
     #[must_use]
     pub fn multiline(mut self, multiline: bool) -> Self {
         self.multiline = multiline;
+        self
+    }
+
+    /// Seleksi + bar kursor field aktif (highlight sungguhan).
+    #[must_use]
+    pub fn cursor(mut self, cursor: crate::TextCursor) -> Self {
+        self.cursor = Some(cursor);
         self
     }
 
@@ -289,6 +298,9 @@ impl Component for Field<'_> {
         let mut spec = TextField::new(self.label, self.value, self.active);
         spec.leading = self.leading;
         spec.multiline = self.multiline;
+        if let Some(cursor) = &self.cursor {
+            spec.set_cursor(cursor);
+        }
         let element = components::outlined_text_field(theme, self.id.clone(), &spec);
         if self.disabled {
             element.opacity(0.45).tab_index(-1)

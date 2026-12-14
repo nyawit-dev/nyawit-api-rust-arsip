@@ -1,7 +1,7 @@
-//! Token warna per style + skala M3. Style Material3 memakai
-//! identitas Nyawit dipertahankan:
-//! obsidian slate sebagai surface gelap, electric cyan sebagai
-//! primary. Nama role mengikuti M3 (primary/on-primary/container,
+//! Token warna per style + skala M3. Style Material3 (default)
+//! memakai palet abu netral ala Bruno dengan aksen cyan halus
+//! (identitas obsidian/cyan Nyawit dipertahankan, tidak lagi
+//! electric). Nama role mengikuti M3 (primary/on-primary/container,
 //! surface-container bertingkat, outline, error) supaya komponen
 //! tidak lagi memakai warna mentah. Field lama (`bg`, `mantle`,
 //! `accent`, ...) dipertahankan sebagai alias agar fitur lama tetap
@@ -68,6 +68,11 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Palet obsidian/cyan lama: basis turunan lima style lain
+    /// (Glass/Brutalist/Soft/Terminal/MinimalLight menimpa field
+    /// di atasnya), jadi nilainya dipertahankan apa adanya agar
+    /// style tersebut tidak berubah. Default Material3 memakai
+    /// [`Theme::neutral_gray`].
     pub fn obsidian() -> Self {
         Self {
             style_id: StyleId::Material3,
@@ -119,17 +124,81 @@ impl Theme {
         }
     }
 
+    /// Palet default Material3: abu netral ala Bruno (surface
+    /// `#202020`-`#383838` tanpa hue), aksen cyan halus sebagai
+    /// primary, teks dasar 13px (skala 13/14 terhadap font
+    /// settings bawaan 14). Radius kecil diatur token style.
+    pub fn neutral_gray() -> Self {
+        Self {
+            style_id: StyleId::Material3,
+            scale: 13.0 / 14.0,
+            bg: rgb(0x20_20_20),
+            mantle: rgb(0x26_26_26),
+            surface: rgb(0x2e_2e_2e),
+            border: rgb(0x3d_3d_3d),
+            divider: rgb(0x4a_4a_4a),
+            text: rgb(0xe8_e8_e8),
+            text_muted: rgb(0x9e_9e_9e),
+            accent: rgb(0x35_b6_c9),
+            accent_dim: rgb(0x25_87_9a),
+            success: rgb(0x3f_b2_7f),
+            warning: rgb(0xd9_a1_3b),
+            danger: rgb(0xe0_5d_6f),
+            primary: rgb(0x35_b6_c9),
+            on_primary: rgb(0x0a_2e_35),
+            primary_container: rgb(0x1d_3a_40),
+            on_primary_container: rgb(0xa8_dd_e6),
+            secondary: rgb(0xa8_b8_ba),
+            on_secondary: rgb(0x23_2b_2c),
+            secondary_container: rgb(0x33_3a_3b),
+            on_secondary_container: rgb(0xd7_e2_e3),
+            tertiary: rgb(0xb8_a8_c8),
+            on_tertiary: rgb(0x2e_26_38),
+            tertiary_container: rgb(0x3a_32_47),
+            on_tertiary_container: rgb(0xe2_d9_ee),
+            surface_dim: rgb(0x20_20_20),
+            surface_bright: rgb(0x38_38_38),
+            surface_container_lowest: rgb(0x18_18_18),
+            surface_container_low: rgb(0x26_26_26),
+            surface_container: rgb(0x2a_2a_2a),
+            surface_container_high: rgb(0x30_30_30),
+            surface_container_highest: rgb(0x38_38_38),
+            surface_variant: rgb(0x3d_3d_3d),
+            on_surface: rgb(0xe8_e8_e8),
+            on_surface_variant: rgb(0xbd_bd_bd),
+            outline: rgb(0x8a_8a_8a),
+            outline_variant: rgb(0x3d_3d_3d),
+            error: rgb(0xe5_73_7f),
+            on_error: rgb(0x3d_0f_14),
+            error_container: rgb(0x5c_22_29),
+            on_error_container: rgb(0xf5_d7_db),
+            inverse_surface: rgb(0xe8_e8_e8),
+            inverse_on_surface: rgb(0x2a_2a_2a),
+            inverse_primary: rgb(0x1f_7d_8f),
+            scrim: rgb(0x00_00_00),
+        }
+    }
+
     /// Tema lengkap (palet + bahasa komponen) untuk satu style.
     pub fn for_style(style_id: StyleId) -> Self {
         style_of(style_id).tokens().palette
     }
 
     /// Tema dengan skala teks dari Preferences: zoom persen +
-    /// ukuran font dasar (14 = 1.0).
+    /// ukuran font dasar (14 = 1.0). Khusus Material3 teks dasar
+    /// 13px ala Bruno: pada font settings bawaan 14, body/label
+    /// 14px terskala 13/14 menjadi 13px; lima style lain tetap
+    /// 14px pada settings yang sama.
     #[must_use]
     pub fn with_scale(mut self, font_size: u16, zoom_percent: u16) -> Self {
-        self.scale =
-            (f32::from(zoom_percent) / 100.0 * f32::from(font_size.max(8)) / 14.0).clamp(0.5, 2.5);
+        let style_factor = if self.style_id == StyleId::Material3 {
+            13.0 / 14.0
+        } else {
+            1.0
+        };
+        self.scale = (f32::from(zoom_percent) / 100.0 * f32::from(font_size.max(8)) / 14.0
+            * style_factor)
+            .clamp(0.5, 2.5);
         self
     }
 
@@ -230,7 +299,7 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::obsidian()
+        Self::neutral_gray()
     }
 }
 
@@ -404,7 +473,7 @@ pub mod typography {
 
 #[cfg(test)]
 mod tests {
-    use super::{mix, resolve_accent, rgb, typography, Theme};
+    use super::{mix, px, resolve_accent, rgb, typography, StyleId, Theme};
 
     #[test]
     fn mix_endpoints_and_midpoint() {
@@ -417,23 +486,42 @@ mod tests {
     }
 
     #[test]
-    fn m3_roles_keep_obsidian_cyan_identity() {
-        let theme = Theme::obsidian();
+    fn m3_default_abu_netral_aksen_cyan_halus() {
+        let theme = Theme::neutral_gray();
+        assert_eq!(Theme::default().bg, theme.bg);
         assert_eq!(theme.primary, theme.accent);
         assert_eq!(theme.surface_dim, theme.bg);
         assert_ne!(theme.on_primary, theme.primary);
         assert_ne!(theme.surface_container_low, theme.surface_container_high);
         assert_ne!(theme.outline, theme.outline_variant);
         assert_ne!(theme.error, theme.on_error);
+        for gray in [
+            theme.bg,
+            theme.mantle,
+            theme.surface,
+            theme.border,
+            theme.surface_container,
+            theme.surface_container_highest,
+            theme.text,
+            theme.text_muted,
+        ] {
+            assert_eq!(gray.r, gray.g, "surface harus abu netral");
+            assert_eq!(gray.g, gray.b, "surface harus abu netral");
+        }
+        assert!(theme.primary.b > theme.primary.g && theme.primary.g > theme.primary.r);
+        assert!(theme.primary.g < 0.85, "cyan halus, bukan electric");
     }
 
     #[test]
     fn skala_teks_dari_zoom_dan_font() {
-        let theme = Theme::obsidian().with_scale(14, 100);
-        assert_eq!(theme.scale, 1.0);
-        let big = Theme::obsidian().with_scale(16, 150);
+        let theme = Theme::neutral_gray().with_scale(14, 100);
+        assert_eq!(theme.text(typography::BODY_MEDIUM), px(13.));
+        assert_eq!(theme.text(typography::LABEL_LARGE), px(13.));
+        let glass = Theme::for_style(StyleId::Glass).with_scale(14, 100);
+        assert_eq!(glass.scale, 1.0, "style lain tetap font dasar 14");
+        let big = Theme::neutral_gray().with_scale(16, 150);
         assert!(big.text(typography::BODY_MEDIUM) > theme.text(typography::BODY_MEDIUM));
-        assert!(Theme::obsidian().with_scale(14, 1000).scale <= 2.5);
+        assert!(Theme::neutral_gray().with_scale(14, 1000).scale <= 2.5);
     }
 
     #[test]
