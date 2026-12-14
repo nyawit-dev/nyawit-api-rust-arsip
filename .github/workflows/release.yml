@@ -63,7 +63,7 @@ jobs:
             macOS)   bash packaging/macos/make-dmg.sh "$version" ;;
             Windows)
               choco install innosetup -y --no-progress
-              ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; "$ISCC" "/DAppVersion=$version" "packaging/windows/nyawit-api.iss"
+              ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; MSYS2_ARG_CONV_EXCL="*" "$ISCC" "/DAppVersion=$version" "packaging/windows/nyawit-api.iss"
               ;;
           esac
           cd dist
