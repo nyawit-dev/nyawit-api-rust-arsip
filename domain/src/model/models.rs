@@ -813,6 +813,13 @@ pub struct RequestSettings {
     /// Percent-encode URL (spasi, non-ASCII) sebelum kirim.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub url_encoding: bool,
+    /// Mode Server-Sent Events: request HTTP (kind `Http`) dibuka
+    /// sebagai stream `text/event-stream`, bukan kirim-sekali.
+    /// SSE sengaja mode, bukan `RequestKind` baru: ia HTTP GET
+    /// biasa dengan header `Accept: text/event-stream`, jadi
+    /// format koleksi/import lama tidak perlu varian kind baru.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sse: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // tanda tangan serde skip_serializing_if
@@ -839,6 +846,7 @@ impl Default for RequestSettings {
             follow_redirects: None,
             follow_auth_redirect: false,
             url_encoding: true,
+            sse: false,
         }
     }
 }
@@ -1063,12 +1071,17 @@ pub fn prompt_variables_in(input: &str) -> Vec<String> {
     names
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ApiResponse {
+    #[serde(default)]
     pub status: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<Header>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub body: String,
+    #[serde(default)]
     pub duration_ms: u128,
+    #[serde(default)]
     pub size_bytes: usize,
 }
 
@@ -1437,22 +1450,97 @@ impl Environment {
     }
 }
 
+/// Batas body response yang disimpan per entri riwayat (byte).
+/// Body lebih besar dipotong di batas karakter terdekat dan diberi
+/// penanda [`HISTORY_BODY_TRUNCATION_MARKER`]; `size_bytes` response
+/// tetap ukuran aslinya. 64 KiB cukup untuk kebanyakan JSON dan
+/// menjaga `history.yaml` (maks 200 entri, ditulis ulang tiap
+/// append) tidak membengkak tanpa batas.
+pub const HISTORY_RESPONSE_BODY_MAX_BYTES: usize = 64 * 1024;
+
+/// Penanda yang ditempel di akhir body response riwayat yang
+/// dipotong karena melewati [`HISTORY_RESPONSE_BODY_MAX_BYTES`].
+pub const HISTORY_BODY_TRUNCATION_MARKER: &str =
+    "\n… [body dipotong untuk riwayat; kirim ulang untuk response penuh]";
+
+/// Satu entri riwayat pengiriman: request yang dikirim + response
+/// penuhnya (status/headers/body/timing), agar klik riwayat bisa
+/// memulihkan keduanya ke workbench tanpa kirim ulang.
+///
+/// `status`/`duration_ms` dipertahankan sebagai ringkasan daftar
+/// (dan kompatibilitas file lama); `response` adalah salinan penuh
+/// yang body-nya sudah dibatasi [`HISTORY_RESPONSE_BODY_MAX_BYTES`].
+/// File riwayat lama tanpa `response` tetap terbaca
+/// (`response: None`) dan dipulihkan sebagai ringkasan saja.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub at: String,
     pub request: ApiRequest,
     pub status: u16,
     pub duration_ms: u128,
+    /// Response penuh tercatat; `None` hanya untuk entri lama
+    /// (sebelum response disimpan) atau entri buatan manual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<ApiResponse>,
+    /// Body di `response` dipotong oleh batas riwayat.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub response_body_truncated: bool,
 }
 
 impl HistoryEntry {
     pub fn new(at: String, request: ApiRequest, response: &ApiResponse) -> Self {
-        Self {
+        let mut entry = Self {
             at,
             request,
             status: response.status,
             duration_ms: response.duration_ms,
+            response: Some(response.clone()),
+            response_body_truncated: false,
+        };
+        entry.cap_response_body(HISTORY_RESPONSE_BODY_MAX_BYTES);
+        entry
+    }
+
+    /// Potong body response tersimpan sampai `max_bytes` (di batas
+    /// karakter UTF-8) + penanda pemotongan. Idempoten untuk batas
+    /// yang sama; mengembalikan `true` bila pemotongan terjadi.
+    /// Dipakai `new()` dan storage (entri literal lama yang body-nya
+    /// belum dibatasi ikut dirapikan saat append berikutnya).
+    pub fn cap_response_body(&mut self, max_bytes: usize) -> bool {
+        let Some(response) = &mut self.response else {
+            return false;
+        };
+        if response.body.len() <= max_bytes {
+            return false;
         }
+        let mut cut = max_bytes;
+        while cut > 0 && !response.body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        response.body.truncate(cut);
+        response.body.push_str(HISTORY_BODY_TRUNCATION_MARKER);
+        self.response_body_truncated = true;
+        true
+    }
+
+    /// Response untuk dipulihkan ke workbench saat entri diklik:
+    /// response penuh tersimpan bila ada, selain itu ringkasan
+    /// status+durasi entri lama (body/headers memang tidak pernah
+    /// disimpan untuk entri tersebut).
+    #[must_use]
+    pub fn restored_response(&self) -> ApiResponse {
+        self.response.clone().unwrap_or_else(|| ApiResponse {
+            status: self.status,
+            headers: Vec::new(),
+            body: format!(
+                "(dari riwayat {})\nStatus {} · {} ms\n\
+                 Body/headers response tidak disimpan di riwayat lama; \
+                 kirim ulang untuk melihat response penuh.",
+                self.at, self.status, self.duration_ms
+            ),
+            duration_ms: self.duration_ms,
+            size_bytes: 0,
+        })
     }
 }
 
@@ -1821,6 +1909,25 @@ mod tests {
     }
 
     #[test]
+    fn mode_sse_roundtrip_dan_default_mati() {
+        // SSE adalah mode di atas HTTP: flag tersimpan hanya bila
+        // menyala, request lama tanpa flag terbaca mati.
+        let mut req = ApiRequest::new("events", Method::Get, "https://a.b/events");
+        req.settings.sse = true;
+        let text = serde_json::to_string(&req).expect("serialisasi");
+        assert!(text.contains("\"sse\":true"));
+        let back: ApiRequest = serde_json::from_str(&text).expect("deserialisasi");
+        assert!(back.settings.sse);
+        assert_eq!(back.kind, RequestKind::Http);
+
+        let plain = ApiRequest::new("biasa", Method::Get, "https://a.b");
+        let text = serde_json::to_string(&plain).expect("serialisasi");
+        assert!(!text.contains("\"sse\""));
+        let back: ApiRequest = serde_json::from_str(&text).expect("deserialisasi");
+        assert!(!back.settings.sse);
+    }
+
+    #[test]
     fn body_baru_roundtrip() {
         let mut req = ApiRequest::new("gql", Method::Post, "https://a.b/graphql");
         req.body = RequestBody::GraphQl {
@@ -1857,5 +1964,73 @@ mod tests {
             ThemeStyle::from_slug("tidak-ada"),
             Some(ThemeStyle::HutanMalam)
         );
+    }
+
+    #[test]
+    fn history_menyimpan_response_penuh() {
+        let response = ApiResponse {
+            status: 201,
+            headers: vec![Header::new("content-type", "application/json")],
+            body: "{\"ok\":true}".to_string(),
+            duration_ms: 42,
+            size_bytes: 11,
+        };
+        let entry = HistoryEntry::new(
+            "2026-12-14 01:00:00".to_string(),
+            ApiRequest::new("buat", Method::Post, "https://a.b/buat"),
+            &response,
+        );
+        assert_eq!(entry.status, 201);
+        assert_eq!(entry.duration_ms, 42);
+        assert!(!entry.response_body_truncated);
+        assert_eq!(entry.restored_response(), response);
+        let text = serde_json::to_string(&entry).expect("serialisasi history");
+        let back: HistoryEntry = serde_json::from_str(&text).expect("deserialisasi history");
+        assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn history_lama_tanpa_response_tetap_terbaca() {
+        // Bentuk history.yaml sebelum response penuh disimpan:
+        // hanya at/request/status/duration_ms.
+        let lama: HistoryEntry = serde_json::from_str(
+            r#"{"at":"2026-12-14 01:00:00","request":{"name":"ambil","method":"GET","url":"https://a.b"},"status":200,"duration_ms":42}"#,
+        )
+        .expect("history lama");
+        assert_eq!(lama.response, None);
+        assert!(!lama.response_body_truncated);
+        let restored = lama.restored_response();
+        assert_eq!(restored.status, 200);
+        assert_eq!(restored.duration_ms, 42);
+        assert_eq!(restored.headers, Vec::new());
+        assert!(restored.body.contains("riwayat lama"), "{}", restored.body);
+    }
+
+    #[test]
+    fn history_body_besar_dipotong_dengan_penanda() {
+        // Karakter multi-byte di sekitar batas: potongan harus di
+        // batas karakter, bukan memecah UTF-8.
+        let body = "é".repeat(HISTORY_RESPONSE_BODY_MAX_BYTES);
+        let response = ApiResponse {
+            status: 200,
+            headers: Vec::new(),
+            body,
+            duration_ms: 7,
+            size_bytes: HISTORY_RESPONSE_BODY_MAX_BYTES * 2,
+        };
+        let entry = HistoryEntry::new(
+            "t".to_string(),
+            ApiRequest::new("besar", Method::Get, "https://a.b/besar"),
+            &response,
+        );
+        assert!(entry.response_body_truncated);
+        let stored = entry.response.expect("response tersimpan");
+        assert!(stored.body.ends_with(HISTORY_BODY_TRUNCATION_MARKER));
+        assert!(
+            stored.body.len()
+                <= HISTORY_RESPONSE_BODY_MAX_BYTES + HISTORY_BODY_TRUNCATION_MARKER.len()
+        );
+        // Ukuran asli tetap tercatat walau body dipotong.
+        assert_eq!(stored.size_bytes, HISTORY_RESPONSE_BODY_MAX_BYTES * 2);
     }
 }

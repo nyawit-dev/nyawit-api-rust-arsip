@@ -1041,17 +1041,22 @@ impl Shell {
         let settings = self.settings.clone();
         let storage = self.root_storage.clone();
         let total = plan.len();
+        // Token Stop bersama: disimpan di shell agar tombol Stop
+        // bisa membatalkan run di thread latar ini.
+        let cancel = domain::CancellationToken::new();
         self.runner_running = true;
+        self.runner_cancel = Some(cancel.clone());
         self.runner_results = vec![format!("Menjalankan {total} request dari {name}…")];
         self.status = format!("Runner {name} berjalan ({total} request)");
         cx.notify();
-        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+        // Hasil dialirkan per request (bukan sekali di akhir) agar
+        // hasil parsial terlihat dan tetap ada saat run dihentikan.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         std::thread::spawn(move || {
-            let runner = nyawit_core::ScriptedRunner::new(Some(storage));
+            let runner =
+                nyawit_core::ScriptedRunner::new(Some(storage)).with_cancellation_token(cancel);
             let mut state = runner.initial_state(&settings, &env, Some(&collection), "");
             let prompt: domain::scripting::PromptFn = Rc::new(|_| None);
-            let stop = std::sync::atomic::AtomicBool::new(false);
-            let mut lines = Vec::new();
             let report = runner.run_plan(
                 &collection,
                 &config,
@@ -1059,7 +1064,6 @@ impl Shell {
                 &settings,
                 &mut state,
                 &prompt,
-                &stop,
                 |result, planned| {
                     let status = result
                         .response
@@ -1072,7 +1076,7 @@ impl Shell {
                     } else {
                         "✗"
                     };
-                    lines.push(format!(
+                    let _ = tx.send(format!(
                         "{mark} [{}] {} {} → {}{}",
                         planned.iteration + 1,
                         result.request.method,
@@ -1085,26 +1089,64 @@ impl Shell {
                     ));
                 },
             );
-            lines.push(format!(
-                "Selesai: {} record, {} lulus",
-                report.records.len(),
-                report.records.iter().filter(|r| r.passed).count()
-            ));
-            let _ = tx.send(lines);
+            let summary = if report.cancelled {
+                format!(
+                    "Dihentikan: {} dari {} langkah jalan, {} lulus, {} gagal, {} dilewati (hasil parsial di atas)",
+                    report.records.len(),
+                    report.planned_total,
+                    report.passed(),
+                    report.failed(),
+                    report.skipped()
+                )
+            } else {
+                format!(
+                    "Selesai: {} dari {} langkah, {} lulus, {} gagal, {} dilewati",
+                    report.records.len(),
+                    report.planned_total,
+                    report.passed(),
+                    report.failed(),
+                    report.skipped()
+                )
+            };
+            let _ = tx.send(summary);
         });
         cx.spawn(async move |this, cx| {
-            let lines = rx
-                .await
-                .unwrap_or_else(|_| vec!["Runner dibatalkan".to_string()]);
+            let mut last_line: Option<String> = None;
+            while let Some(line) = rx.recv().await {
+                last_line = Some(line.clone());
+                let _ = this.update(cx, |shell, cx| {
+                    shell.runner_results.push(line);
+                    cx.notify();
+                });
+            }
             let _ = this.update(cx, |shell, cx| {
                 shell.runner_running = false;
-                shell.status = lines.last().cloned().unwrap_or_default();
-                shell.runner_results = lines;
+                shell.runner_cancel = None;
+                shell.status = last_line.unwrap_or_else(|| {
+                    "Runner berhenti tak terduga (hasil parsial di atas)".to_string()
+                });
                 shell.cookies = shell.root_storage.load_cookies().unwrap_or_default();
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Tombol Stop runner: batalkan run yang sedang jalan secara
+    /// graceful — request yang sudah terkirim diselesaikan, delay
+    /// antar request diinterupsi, request berikutnya tidak dikirim,
+    /// dan hasil parsial yang sudah jalan tetap ditampilkan.
+    pub(crate) fn stop_collection_run(&mut self, cx: &mut Context<Self>) {
+        let Some(cancel) = &self.runner_cancel else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        cancel.cancel();
+        self.status =
+            "Menghentikan runner… (request berjalan diselesaikan, sisanya dibatalkan)".to_string();
+        cx.notify();
     }
 }
 

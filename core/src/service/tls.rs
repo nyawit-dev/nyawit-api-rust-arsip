@@ -34,13 +34,35 @@ pub fn build_client_for_url(
     settings: &Settings,
     target_url: &str,
 ) -> Result<reqwest::Client, EngineError> {
+    build_client_inner(settings, target_url, true)
+}
+
+/// Client untuk stream berumur panjang (SSE): tanpa timeout total
+/// (timeout reqwest mencakup pembacaan body, jadi stream akan
+/// diputus paksa di `timeout_secs`), hanya timeout koneksi awal
+/// sebesar `timeout_secs`. Penghentian lewat flag stop transport.
+pub fn build_streaming_client_for_url(
+    settings: &Settings,
+    target_url: &str,
+) -> Result<reqwest::Client, EngineError> {
+    build_client_inner(settings, target_url, false)
+}
+
+fn build_client_inner(
+    settings: &Settings,
+    target_url: &str,
+    total_timeout: bool,
+) -> Result<reqwest::Client, EngineError> {
     let host = crate::net::target_host_port(target_url).map(|(_, host, _)| host);
     let host = host.as_deref();
     let mut builder = reqwest::Client::builder()
         .user_agent("nyawit-api/0.3")
-        .timeout(Duration::from_secs(settings.timeout_secs.max(1)))
+        .connect_timeout(Duration::from_secs(settings.timeout_secs.max(1)))
         .danger_accept_invalid_certs(!settings.verify_tls)
         .redirect(reqwest::redirect::Policy::none());
+    if total_timeout {
+        builder = builder.timeout(Duration::from_secs(settings.timeout_secs.max(1)));
+    }
 
     match settings.proxy_mode {
         ProxyMode::System => {}

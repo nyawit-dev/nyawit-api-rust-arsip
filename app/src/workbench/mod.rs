@@ -1,6 +1,9 @@
-//! Workbench: tab dokumen (overflow scroll), URL bar, editor
-//! sub-tab (Params/Headers/Body/Auth/Docs/Vars/Script/Tests/
-//! Settings), panel response (splitter + sub-tab).
+//! Workbench: tab dokumen (overflow scroll), selector jenis
+//! request, URL bar, editor sub-tab (Streaming/Params/Headers/
+//! Body/Auth/Docs/Vars/Script/Tests/Settings), panel response
+//! (splitter + sub-tab). Panel WebSocket/SSE/gRPC di `streaming`.
+
+pub(crate) mod streaming;
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton};
 use ui::{Badge, Button, ButtonVariant, Chip, EmptyState, IconButton, KvRow, Switch, Tab, Tone};
 
@@ -94,14 +97,12 @@ pub(crate) fn workbench(
         .active_environment_name()
         .unwrap_or("Tanpa env")
         .to_string();
-    let url_bar = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(theme.spacing.md))
-        .px(px(theme.spacing.xl))
-        .py(px(theme.spacing.md))
-        .child(trigger_wrap(
+    let mode = streaming::StreamingMode::of(&request);
+    let (primary_label, primary_loading) = streaming::primary_action_label(shell, mode);
+    // Slot metode hanya untuk HTTP/GraphQL; SSE tetap GET, mode
+    // streaming lain menampilkan lencana jenisnya.
+    let method_slot: AnyElement = match mode {
+        streaming::StreamingMode::Http | streaming::StreamingMode::GraphQl => trigger_wrap(
             shell.method_trigger.clone(),
             Button::new("method", format!("{} ▾", request.method))
                 .variant(ButtonVariant::Secondary)
@@ -115,14 +116,31 @@ pub(crate) fn workbench(
                         cx.notify();
                     },
                 )),
-        ))
+        ),
+        streaming::StreamingMode::Sse => div()
+            .flex_none()
+            .child(Badge::new("method-sse", "GET").tone(Tone::Info))
+            .into_any_element(),
+        streaming::StreamingMode::WebSocket | streaming::StreamingMode::Grpc => div()
+            .flex_none()
+            .child(Badge::new("method-kind", mode.label()).tone(Tone::Accent))
+            .into_any_element(),
+    };
+    let url_bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme.spacing.md))
+        .px(px(theme.spacing.xl))
+        .py(px(theme.spacing.md))
+        .child(method_slot)
         .child(div().flex_1().min_w_0().child(text_field(
             shell,
             entity,
             "url",
             shell.url.clone(),
             FocusField::Url,
-            "https://api.contoh.com/endpoint",
+            streaming::url_placeholder(mode),
             true,
         )))
         .child(trigger_wrap(
@@ -146,19 +164,17 @@ pub(crate) fn workbench(
                 .on_click(click(entity, super::shell::Shell::save_active)),
         )
         .child(
-            Button::new(
-                "send",
-                if shell.sending {
-                    "Mengirim…"
-                } else {
-                    "Kirim"
-                },
-            )
-            .variant(ButtonVariant::Primary)
-            .glyph("➤")
-            .loading(shell.sending)
-            .tooltip("Kirim request (Ctrl+Enter)")
-            .on_click(click(entity, super::shell::Shell::send)),
+            Button::new("send", primary_label)
+                .variant(ButtonVariant::Primary)
+                .glyph(match mode {
+                    streaming::StreamingMode::WebSocket => "⇄",
+                    streaming::StreamingMode::Grpc => "⬡",
+                    streaming::StreamingMode::Sse => "≋",
+                    _ => "➤",
+                })
+                .loading(primary_loading)
+                .tooltip("Aksi utama mode ini (Ctrl+Enter)")
+                .on_click(click(entity, super::shell::Shell::send)),
         );
 
     let mut sub_tabs = div()
@@ -168,6 +184,21 @@ pub(crate) fn workbench(
         .gap(px(theme.spacing.sm))
         .px(px(theme.spacing.xl))
         .pb(px(theme.spacing.md));
+    if mode.is_streaming() {
+        sub_tabs = sub_tabs.child(
+            Chip::new(
+                "sub-streaming",
+                format!("Streaming{}", shell.streaming.activity_marker()),
+            )
+            .selected(shell.editor_tab == EditorTab::Streaming)
+            .tooltip("Panel WebSocket/SSE/gRPC")
+            .on_click(click(entity, |shell, cx| {
+                shell.apply_editor_to_document();
+                shell.editor_tab = EditorTab::Streaming;
+                cx.notify();
+            })),
+        );
+    }
     for (tab, label) in [
         (EditorTab::Params, "Params"),
         (EditorTab::Headers, "Headers"),
@@ -193,11 +224,21 @@ pub(crate) fn workbench(
     // Editor multi-baris mengisi ruang fleksibel; sub-tab lain
     // di-scroll. Response di bawah splitter drag, tinggi fleksibel
     // mengikuti splitter (bukan terkunci 260px).
-    let editor_area: AnyElement = if matches!(
+    let streaming_tab = shell.editor_tab == EditorTab::Streaming && mode.is_streaming();
+    let editor_area: AnyElement = if streaming_tab {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(px(theme.spacing.xl))
+            .pb(px(theme.spacing.md))
+            .child(streaming::streaming_panel(shell, entity, &request))
+            .into_any_element()
+    } else if matches!(
         shell.editor_tab,
         EditorTab::Body | EditorTab::Docs | EditorTab::Script | EditorTab::Tests
-    ) && !(shell.editor_tab == EditorTab::Docs
-        && shell.docs_preview)
+    ) && !(shell.editor_tab == EditorTab::Docs && shell.docs_preview)
     {
         div()
             .flex()
@@ -220,7 +261,7 @@ pub(crate) fn workbench(
             .into_any_element()
     };
 
-    div()
+    let mut column = div()
         .flex()
         .flex_col()
         .flex_1()
@@ -228,12 +269,16 @@ pub(crate) fn workbench(
         .h_full()
         .bg(c.panel_bg)
         .child(tabs)
+        .child(streaming::kind_selector(shell, entity, &request))
         .child(url_bar)
         .child(sub_tabs)
-        .child(editor_area)
-        .child(response_splitter(shell, entity))
-        .child(response_panel(shell, entity, &request))
-        .into_any_element()
+        .child(editor_area);
+    if !streaming_tab {
+        column = column
+            .child(response_splitter(shell, entity))
+            .child(response_panel(shell, entity, &request));
+    }
+    column.into_any_element()
 }
 
 /// Pegangan drag untuk mengubah tinggi panel response.
@@ -269,6 +314,7 @@ fn editor_body(
 ) -> AnyElement {
     let theme = shell.theme.clone();
     match shell.editor_tab {
+        EditorTab::Streaming => streaming::streaming_panel(shell, entity, request),
         EditorTab::Params => kv_editor(
             shell,
             entity,
@@ -919,8 +965,8 @@ fn req_settings_editor(
         .child(note_text(
             shell,
             format!(
-                "Jenis request: {:?} · Tag: {}",
-                request.kind,
+                "Jenis request: {} (ganti di selector di atas URL) · Tag: {}",
+                streaming::StreamingMode::of(request).label(),
                 if request.tags.is_empty() {
                     "—".to_string()
                 } else {

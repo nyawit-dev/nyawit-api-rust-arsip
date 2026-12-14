@@ -66,7 +66,9 @@ pub fn all_passed(results: &[AssertionResult]) -> bool {
     AssertionService.all_passed(results)
 }
 
-/// Buat entri riwayat; `at` dari pemanggil (infrastruktur membaca jam).
+/// Buat entri riwayat dengan response penuh (body dibatasi
+/// `HISTORY_RESPONSE_BODY_MAX_BYTES`); `at` dari pemanggil
+/// (infrastruktur membaca jam).
 #[must_use]
 pub fn record_history(at: String, request: ApiRequest, response: &ApiResponse) -> HistoryEntry {
     HistoryEntry::new(at, request, response)

@@ -889,7 +889,6 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
         state.scopes.set_runtime(&key, val);
     }
     let prompt = prompt_fn(prompt_vars);
-    let stop = std::sync::atomic::AtomicBool::new(false);
     let report = runner.run_plan(
         &collection,
         &config,
@@ -897,7 +896,6 @@ fn cmd_run(args: &[String]) -> Result<bool, String> {
         &settings,
         &mut state,
         &prompt,
-        &stop,
         |result, planned| {
             if !quiet {
                 println!(

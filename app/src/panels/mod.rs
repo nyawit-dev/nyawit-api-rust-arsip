@@ -773,8 +773,16 @@ fn history_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                         )
                         .trailing(format!("{} ms", entry.duration_ms))
                         .tooltip(format!(
-                            "{} · {} — klik untuk membuka + memuat ringkasan response",
-                            entry.at, entry.request.url
+                            "{} · {} — klik untuk membuka request + response tersimpan{}",
+                            entry.at,
+                            entry.request.url,
+                            if entry.response_body_truncated {
+                                " (body dipotong di riwayat)"
+                            } else if entry.response.is_none() {
+                                " (riwayat lama: ringkasan saja)"
+                            } else {
+                                ""
+                            }
                         ))
                         .on_click(click(entity, move |shell, cx| {
                             shell.apply_editor_to_document();
@@ -783,31 +791,28 @@ fn history_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                                 .documents
                                 .open_untitled(entry_clone.request.clone());
                             shell.sync_editor_from_document();
-                            // HistoryEntry hanya menyimpan status+durasi
-                            // (bukan body/headers response), jadi yang
-                            // dimuat adalah ringkasan response tercatat.
-                            shell.response = Some(domain::models::ApiResponse {
-                                status: entry_clone.status,
-                                headers: Vec::new(),
-                                body: format!(
-                                    "(dari riwayat {})\nStatus {} · {} ms\n\
-                                     Body/headers response tidak disimpan di riwayat; \
-                                     kirim ulang untuk melihat response penuh.",
-                                    entry_clone.at, entry_clone.status, entry_clone.duration_ms
-                                ),
-                                duration_ms: entry_clone.duration_ms,
-                                size_bytes: 0,
-                            });
+                            // Pulihkan response penuh tersimpan
+                            // (status/headers/body/timing); entri lama
+                            // tanpa response jatuh ke ringkasan.
+                            let has_full_response = entry_clone.response.is_some();
+                            shell.response = Some(entry_clone.restored_response());
                             shell.response_error = None;
                             shell.response_tests.clear();
                             shell.response_logs.clear();
                             shell.response_started_at = Some(entry_clone.at.clone());
                             shell.sync_response_model();
                             shell.status = format!(
-                                "Riwayat {} dibuka ({} · {} ms)",
+                                "Riwayat {} dibuka ({} · {} ms{})",
                                 entry_clone.request.name,
                                 entry_clone.status,
-                                entry_clone.duration_ms
+                                entry_clone.duration_ms,
+                                if entry_clone.response_body_truncated {
+                                    ", body response dipotong di riwayat"
+                                } else if has_full_response {
+                                    ", response tersimpan dimuat"
+                                } else {
+                                    ", riwayat lama tanpa response penuh"
+                                }
                             );
                             cx.notify();
                         })),
@@ -1080,8 +1085,12 @@ fn runner_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                     cx.notify();
                 })),
         )
-        .child(
-            div().flex().flex_row().child(
+        .child({
+            let stopping = shell
+                .runner_cancel
+                .as_ref()
+                .is_some_and(domain::CancellationToken::is_cancelled);
+            let mut row = div().flex().flex_row().gap(px(theme.spacing.sm)).child(
                 Button::new(
                     "runner-run",
                     if shell.runner_running {
@@ -1096,8 +1105,30 @@ fn runner_panel(shell: &Shell, entity: &Entity<Shell>) -> AnyElement {
                 .on_click(click(entity, |shell, cx| {
                     shell.run_collection(cx);
                 })),
-            ),
-        );
+            );
+            if shell.runner_running {
+                row = row.child(
+                    Button::new(
+                        "runner-stop",
+                        if stopping {
+                            "Menghentikan…"
+                        } else {
+                            "■ Hentikan"
+                        },
+                    )
+                    .variant(ButtonVariant::Danger)
+                    .disabled(stopping)
+                    .tooltip(
+                        "Hentikan runner: request berjalan diselesaikan, \
+                         sisanya dibatalkan, hasil parsial tetap tampil",
+                    )
+                    .on_click(click(entity, |shell, cx| {
+                        shell.stop_collection_run(cx);
+                    })),
+                );
+            }
+            row
+        });
     if !shell.runner_results.is_empty() {
         let mut results = div()
             .flex()

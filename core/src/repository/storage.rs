@@ -34,8 +34,12 @@ use domain::models::{Collection, EnvScope, Environment, HistoryEntry, Settings};
 use domain::workspace::{Workspace, WorkspaceRegistry};
 use domain::SessionState;
 
-/// Batas entri history yang disimpan (terbaru menang).
-pub const MAX_HISTORY_ENTRIES: usize = 1000;
+/// Batas entri history yang disimpan (terbaru menang). Sejak
+/// entri menyimpan response penuh, batasnya 200 entri dengan body
+/// per entri dibatasi `domain::HISTORY_RESPONSE_BODY_MAX_BYTES`
+/// (64 KiB): `history.yaml` terburuk ~13 MiB dan append menulis
+/// ulang file itu, jadi kedua batas menjaga biayanya tetap wajar.
+pub const MAX_HISTORY_ENTRIES: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -337,10 +341,15 @@ impl Storage {
     pub fn append_history(&self, entry: HistoryEntry) -> Result<(), StorageError> {
         let mut history = self.load_history()?;
         history.push(entry);
-        // Batas 1000 entri terbaru: append menulis ulang history.yaml,
-        // jadi tanpa batas biaya tiap kiriman tumbuh tanpa henti.
+        // Prune ke entri terbaru + batasi body response tiap entri
+        // (entri literal/lama yang belum dibatasi ikut dirapikan):
+        // append menulis ulang history.yaml, jadi tanpa batas biaya
+        // tiap kiriman tumbuh tanpa henti.
         if history.len() > MAX_HISTORY_ENTRIES {
             history.drain(..history.len() - MAX_HISTORY_ENTRIES);
+        }
+        for entry in &mut history {
+            entry.cap_response_body(domain::HISTORY_RESPONSE_BODY_MAX_BYTES);
         }
         write_yaml(&self.data_root.join("history.yaml"), &history)?;
         remove_legacy(&self.data_root.join("history.json"));
@@ -771,6 +780,8 @@ mod tests {
                 request: ApiRequest::new("ambil", Method::Get, "https://example.com"),
                 status: 200,
                 duration_ms: 42,
+                response: None,
+                response_body_truncated: false,
             })
             .expect("history");
         assert!(dir.join("history.yaml").exists());
@@ -800,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn history_dibatasi_1000_entri_terbaru() {
+    fn history_dibatasi_200_entri_terbaru() {
         let (storage, dir) = temp_storage("historycap");
         let seed: Vec<HistoryEntry> = (0..MAX_HISTORY_ENTRIES)
             .map(|index| HistoryEntry {
@@ -808,6 +819,8 @@ mod tests {
                 request: ApiRequest::new("r", Method::Get, "https://example.com"),
                 status: 200,
                 duration_ms: 1,
+                response: None,
+                response_body_truncated: false,
             })
             .collect();
         write_yaml(&dir.join("history.yaml"), &seed).expect("seed history");
@@ -817,6 +830,8 @@ mod tests {
                 request: ApiRequest::new("r", Method::Get, "https://example.com"),
                 status: 200,
                 duration_ms: 1,
+                response: None,
+                response_body_truncated: false,
             })
             .expect("append history");
         let history = storage.load_history().expect("muat history");
@@ -826,6 +841,85 @@ mod tests {
             history.last().expect("terakhir").at,
             format!("t{MAX_HISTORY_ENTRIES}")
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_response_penuh_roundtrip_dan_yaml_lama() {
+        use domain::models::{ApiResponse, Header};
+
+        let (storage, dir) = temp_storage("historyfull");
+        // File lama: entri tanpa response sama sekali.
+        fs::write(
+            dir.join("history.yaml"),
+            "- at: '2026-12-14 01:00:00'\n  request:\n    name: lama\n    method: GET\n    url: https://example.com/lama\n  status: 200\n  duration_ms: 42\n",
+        )
+        .expect("tulis history lama");
+        let lama = storage.load_history().expect("muat history lama");
+        assert_eq!(lama.len(), 1);
+        assert_eq!(lama[0].response, None);
+        assert_eq!(lama[0].restored_response().status, 200);
+
+        // Entri baru menyimpan response penuh (headers/body/timing).
+        let response = ApiResponse {
+            status: 201,
+            headers: vec![Header::new("content-type", "application/json")],
+            body: "{\"ok\":true}".to_string(),
+            duration_ms: 9,
+            size_bytes: 11,
+        };
+        storage
+            .append_history(HistoryEntry::new(
+                "2026-12-14 02:00:00".to_string(),
+                ApiRequest::new("buat", Method::Post, "https://example.com/buat"),
+                &response,
+            ))
+            .expect("append history penuh");
+        let history = storage.load_history().expect("muat history");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].restored_response(), response);
+        let yaml = fs::read_to_string(dir.join("history.yaml")).expect("baca history.yaml");
+        assert!(yaml.contains("response:"), "{yaml}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_body_besar_dipotong_saat_append() {
+        use domain::models::ApiResponse;
+
+        let (storage, dir) = temp_storage("historytrunc");
+        // Entri literal yang body-nya belum dibatasi (melewati
+        // HistoryEntry::new) tetap dirapikan storage saat append.
+        let big = "x".repeat(domain::HISTORY_RESPONSE_BODY_MAX_BYTES + 1000);
+        storage
+            .append_history(HistoryEntry {
+                at: "t".to_string(),
+                request: ApiRequest::new("besar", Method::Get, "https://example.com"),
+                status: 200,
+                duration_ms: 1,
+                response: Some(ApiResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: big.clone(),
+                    duration_ms: 1,
+                    size_bytes: big.len(),
+                }),
+                response_body_truncated: false,
+            })
+            .expect("append history besar");
+        let history = storage.load_history().expect("muat history");
+        let entry = &history[0];
+        assert!(entry.response_body_truncated);
+        let stored = entry.response.as_ref().expect("response tersimpan");
+        assert!(stored
+            .body
+            .ends_with(domain::HISTORY_BODY_TRUNCATION_MARKER));
+        assert!(
+            stored.body.len()
+                <= domain::HISTORY_RESPONSE_BODY_MAX_BYTES
+                    + domain::HISTORY_BODY_TRUNCATION_MARKER.len()
+        );
+        assert_eq!(stored.size_bytes, big.len());
         let _ = fs::remove_dir_all(dir);
     }
 }

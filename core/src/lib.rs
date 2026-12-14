@@ -35,6 +35,7 @@ pub use service::watch::{load_dotenv, parse_dotenv, DataWatcher, WatchEvent};
 pub use service::{ai, git, logging, mock_server, net, oauth2, scripting, system, tls, watch};
 pub use transport::{engine, graphql, grpc, sse, websocket};
 
+pub use repository::storage::MAX_HISTORY_ENTRIES;
 pub use repository::{
     JsonCollectionRepository, JsonCookieRepository, JsonEnvironmentRepository,
     JsonHistoryRepository, JsonOAuth2TokenRepository, JsonOAuthTokenRepository,

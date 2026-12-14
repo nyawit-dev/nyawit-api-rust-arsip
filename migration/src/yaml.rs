@@ -134,12 +134,17 @@ mod tests {
         let back: Settings = from_yaml(&text).expect("settings baca");
         assert_eq!(back, settings);
 
-        let entry = HistoryEntry {
-            at: "2026-12-14 01:00:00".to_string(),
-            request: ApiRequest::new("ambil", Method::Get, "https://a.b"),
-            status: 200,
-            duration_ms: 123,
-        };
+        let entry = HistoryEntry::new(
+            "2026-12-14 01:00:00".to_string(),
+            ApiRequest::new("ambil", Method::Get, "https://a.b"),
+            &domain::models::ApiResponse {
+                status: 200,
+                headers: vec![domain::models::Header::new("x-uji", "1")],
+                body: "{\"ok\":true}".to_string(),
+                duration_ms: 123,
+                size_bytes: 11,
+            },
+        );
         let text = to_yaml(&vec![entry.clone()]).expect("history yaml");
         let back: Vec<HistoryEntry> = from_yaml(&text).expect("history baca");
         assert_eq!(back, vec![entry]);

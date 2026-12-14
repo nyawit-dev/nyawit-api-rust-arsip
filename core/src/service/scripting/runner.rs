@@ -46,6 +46,9 @@ pub struct ScriptedResult {
     pub visualize_html: Option<String>,
     pub skipped: bool,
     pub stopped: bool,
+    /// Dibatalkan lewat token sebelum request terkirim (bukan
+    /// kegagalan request); runner tidak mencatatnya sebagai hasil.
+    pub cancelled: bool,
     pub next_request: Option<String>,
     pub error: Option<String>,
 }
@@ -63,6 +66,11 @@ pub struct ScriptedRunner {
     engine: RquickJsScriptEngine,
     sender: SyncSender,
     storage: Option<Storage>,
+    /// Token pembatalan bersama (tombol Stop GUI): dicek di antara
+    /// request dan sebelum pengiriman; request yang sudah terkirim
+    /// diselesaikan dulu karena pengirim sinkron tidak bisa
+    /// diinterupsi dengan aman.
+    cancel: domain::CancellationToken,
 }
 
 impl Default for ScriptedRunner {
@@ -77,6 +85,7 @@ impl ScriptedRunner {
             engine: RquickJsScriptEngine::new(),
             sender: Arc::new(blocking_send),
             storage,
+            cancel: domain::CancellationToken::new(),
         }
     }
 
@@ -86,7 +95,22 @@ impl ScriptedRunner {
             engine: RquickJsScriptEngine::new(),
             sender,
             storage,
+            cancel: domain::CancellationToken::new(),
         }
+    }
+
+    /// Pasang token pembatalan bersama; klon runner (termasuk
+    /// `bru.runRequest` bersarang) berbagi token yang sama.
+    #[must_use]
+    pub fn with_cancellation_token(mut self, cancel: domain::CancellationToken) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    /// Token pembatalan runner ini (klon berbagi bendera sama).
+    #[must_use]
+    pub fn cancellation_token(&self) -> domain::CancellationToken {
+        self.cancel.clone()
     }
 
     pub fn engine(&self) -> RquickJsScriptEngine {
@@ -177,6 +201,23 @@ impl ScriptedRunner {
         self.run_single_depth(request, collection, settings, state, prompt, 0)
     }
 
+    /// Hasil untuk request yang dibatalkan sebelum terkirim:
+    /// bukan kegagalan, runner tidak mencatatnya sebagai record.
+    fn cancelled_result(request: ApiRequest, outcome: ScriptOutcome) -> ScriptedResult {
+        ScriptedResult {
+            request,
+            response: None,
+            tests: outcome.tests,
+            logs: outcome.logs,
+            visualize_html: outcome.visualize_html,
+            skipped: false,
+            stopped: true,
+            cancelled: true,
+            next_request: None,
+            error: None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn run_single_depth(
         &self,
@@ -187,6 +228,9 @@ impl ScriptedRunner {
         prompt: &PromptFn,
         depth: usize,
     ) -> ScriptedResult {
+        if self.cancel.is_cancelled() {
+            return Self::cancelled_result(request.clone(), ScriptOutcome::default());
+        }
         // Rantai folder akar->daun: variabel digabung (daun menang
         // karena find_var mencari dari belakang).
         let folders: Vec<domain::models::Folder> = collection.map_or_else(Vec::new, |c| {
@@ -241,9 +285,16 @@ impl ScriptedRunner {
                 visualize_html: outcome.visualize_html,
                 skipped: outcome.skip_request,
                 stopped: outcome.stop_execution,
+                cancelled: false,
                 next_request: outcome.next_request,
                 error: outcome.error,
             };
+        }
+
+        // Stop ditekan selama pre-request: jangan substitusi/
+        // prompt/kirim request ini.
+        if self.cancel.is_cancelled() {
+            return Self::cancelled_result(working, outcome);
         }
 
         // Substitusi scope + dynamic + prompt, sesudah pre-request
@@ -284,6 +335,11 @@ impl ScriptedRunner {
             },
         );
 
+        // Cek terakhir sebelum jaringan: sesudah titik ini request
+        // yang sedang berjalan diselesaikan (tidak diinterupsi).
+        if self.cancel.is_cancelled() {
+            return Self::cancelled_result(prepared, outcome);
+        }
         let response = match (self.sender)(&prepared, settings) {
             Ok(response) => response,
             Err(error) => {
@@ -295,6 +351,7 @@ impl ScriptedRunner {
                     visualize_html: outcome.visualize_html,
                     skipped: false,
                     stopped: outcome.stop_execution,
+                    cancelled: false,
                     next_request: outcome.next_request,
                     error: Some(state.scopes.mask_secrets(&error)),
                 };
@@ -379,6 +436,7 @@ impl ScriptedRunner {
             visualize_html: outcome.visualize_html,
             skipped: false,
             stopped: outcome.stop_execution,
+            cancelled: false,
             next_request: outcome.next_request,
             error: outcome.error,
         }
@@ -405,9 +463,15 @@ impl ScriptedRunner {
         // Batas langkah anti-loop setNextRequest bolak-balik.
         let max_steps = collection.requests.len().saturating_mul(10).max(100);
         while index < collection.requests.len() && steps < max_steps {
+            if self.cancel.is_cancelled() {
+                break;
+            }
             steps += 1;
             let request = &collection.requests[index];
             let result = self.run_single(request, Some(collection), settings, state, prompt);
+            if result.cancelled {
+                break;
+            }
             if !result.skipped {
                 all_passed &= result.all_passed();
             }
@@ -439,8 +503,12 @@ impl ScriptedRunner {
     }
 
     /// Jalankan rencana runner (pilihan/urutan/tag/data file dari
-    /// `domain::runner::plan_runs`) dengan delay + bail + stop
-    /// flag; callback per hasil. Mengembalikan laporan lengkap.
+    /// `domain::runner::plan_runs`) dengan delay + bail; callback
+    /// per hasil. Token pembatalan runner dicek di antara request
+    /// dan selama delay: run yang dihentikan mengembalikan laporan
+    /// parsial (`cancelled: true`, record yang sudah jalan tetap
+    /// ada), bukan membuang hasil. Request yang sudah terkirim
+    /// saat Stop ditekan diselesaikan dulu, lalu berhenti.
     #[allow(clippy::too_many_arguments)]
     pub fn run_plan<F>(
         &self,
@@ -450,7 +518,6 @@ impl ScriptedRunner {
         settings: &Settings,
         state: &mut ScriptState,
         prompt: &PromptFn,
-        stop: &std::sync::atomic::AtomicBool,
         mut on_result: F,
     ) -> domain::RunReport
     where
@@ -459,12 +526,15 @@ impl ScriptedRunner {
         let mut report = domain::RunReport {
             collection: collection.name.clone(),
             records: Vec::new(),
+            cancelled: false,
+            planned_total: plan.len(),
         };
         let mut index = 0usize;
         let mut steps = 0usize;
         let max_steps = plan.len().saturating_mul(10).max(100);
         while index < plan.len() && steps < max_steps {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
+                report.cancelled = true;
                 break;
             }
             steps += 1;
@@ -474,6 +544,11 @@ impl ScriptedRunner {
             }
             let result =
                 self.run_single(&planned.request, Some(collection), settings, state, prompt);
+            if result.cancelled {
+                // Dibatalkan sebelum terkirim: bukan record hasil.
+                report.cancelled = true;
+                break;
+            }
             let passed = result.skipped || result.all_passed();
             report.records.push(domain::RunRecord {
                 name: result.request.name.clone(),
@@ -497,7 +572,18 @@ impl ScriptedRunner {
                 break;
             }
             if config.delay_ms > 0 && index + 1 < plan.len() {
-                std::thread::sleep(std::time::Duration::from_millis(config.delay_ms));
+                // Delay bisa diinterupsi Stop (tidur per potongan
+                // kecil), bukan menunggu delay penuh selesai.
+                let mut remaining = config.delay_ms;
+                while remaining > 0 && !self.cancel.is_cancelled() {
+                    let slice = remaining.min(10);
+                    std::thread::sleep(std::time::Duration::from_millis(slice));
+                    remaining -= slice;
+                }
+                if self.cancel.is_cancelled() {
+                    report.cancelled = true;
+                    break;
+                }
             }
             if let Some(name) = next {
                 if let Some(position) = plan
@@ -523,9 +609,13 @@ impl ScriptedRunner {
         depth: usize,
     ) -> ScriptHost {
         let sender = self.sender.clone();
+        let cancel = self.cancel.clone();
         let settings_for_send = settings.clone();
         let collection_auth = collection.map(|c| c.auth.clone());
         let send_request = Rc::new(move |request: &ApiRequest, scopes: &VariableScopes| {
+            if cancel.is_cancelled() {
+                return Err("Runner dihentikan".to_string());
+            }
             let prepared = VariableService.prepare_with_scopes(
                 request,
                 scopes,
@@ -731,5 +821,151 @@ mod tests {
         assert!(result.all_passed(), "{result:?}");
         assert!(result.request.url.starts_with("https://a.b/42/"));
         assert_eq!(result.request.url.len(), "https://a.b/42/".len() + 36);
+    }
+
+    fn tiga_request() -> Collection {
+        Collection {
+            name: "uji".to_string(),
+            requests: vec![
+                request("satu", "https://a.b/1"),
+                request("dua", "https://a.b/2"),
+                request("tiga", "https://a.b/3"),
+            ],
+            ..Collection::default()
+        }
+    }
+
+    #[test]
+    fn stop_di_antara_request_menyimpan_hasil_parsial() {
+        // Sender membatalkan token saat request pertama terkirim
+        // (setara Stop ditekan saat request itu berjalan): request
+        // pertama selesai dan tercatat, sisanya tidak dikirim.
+        let token = domain::CancellationToken::new();
+        let token_sender = token.clone();
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sent_sender = sent.clone();
+        let sender: SyncSender = Arc::new(move |request, _settings| {
+            sent_sender.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            token_sender.cancel();
+            Ok(ApiResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: format!(r#"{{"url":"{}"}}"#, request.url),
+                duration_ms: 1,
+                size_bytes: 10,
+            })
+        });
+        let runner =
+            ScriptedRunner::with_sender(None, sender).with_cancellation_token(token.clone());
+        let collection = tiga_request();
+        let config = domain::RunnerConfig::default();
+        let plan = domain::plan_runs(&collection, &config, &[]);
+        let settings = Settings::default();
+        let mut state =
+            runner.initial_state(&settings, &Environment::new("x"), Some(&collection), "");
+        let prompt: PromptFn = Rc::new(|_| None);
+        let mut lines = Vec::new();
+        let report = runner.run_plan(
+            &collection,
+            &config,
+            &plan,
+            &settings,
+            &mut state,
+            &prompt,
+            |result, _planned| lines.push(result.request.name.clone()),
+        );
+        assert!(report.cancelled);
+        assert_eq!(report.planned_total, 3);
+        assert_eq!(report.records.len(), 1);
+        assert_eq!(report.records[0].name, "satu");
+        assert!(report.records[0].passed);
+        assert_eq!(lines, vec!["satu"]);
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(report
+            .summary_line()
+            .contains("dihentikan (1 dari 3 langkah jalan)"));
+    }
+
+    #[test]
+    fn stop_sebelum_mulai_tidak_mengirim_apa_pun() {
+        let token = domain::CancellationToken::new();
+        token.cancel();
+        let runner =
+            ScriptedRunner::with_sender(None, mock_sender()).with_cancellation_token(token);
+        let collection = tiga_request();
+        let config = domain::RunnerConfig::default();
+        let plan = domain::plan_runs(&collection, &config, &[]);
+        let settings = Settings::default();
+        let mut state =
+            runner.initial_state(&settings, &Environment::new("x"), Some(&collection), "");
+        let prompt: PromptFn = Rc::new(|_| None);
+        let report = runner.run_plan(
+            &collection,
+            &config,
+            &plan,
+            &settings,
+            &mut state,
+            &prompt,
+            |_result, _planned| panic!("tidak boleh ada hasil"),
+        );
+        assert!(report.cancelled);
+        assert_eq!(report.records.len(), 0);
+        assert_eq!(report.planned_total, 3);
+
+        // run_single yang sudah dibatalkan: cancelled, bukan error.
+        let result = runner.run_single(
+            &collection.requests[0],
+            Some(&collection),
+            &settings,
+            &mut state,
+            &prompt,
+        );
+        assert!(result.cancelled);
+        assert!(result.response.is_none());
+        assert!(result.error.is_none());
+    }
+
+    #[test]
+    fn stop_menginterupsi_delay_antar_request() {
+        let token = domain::CancellationToken::new();
+        let token_sender = token.clone();
+        let sender: SyncSender = Arc::new(move |_request, _settings| {
+            token_sender.cancel();
+            Ok(ApiResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "{}".to_string(),
+                duration_ms: 1,
+                size_bytes: 2,
+            })
+        });
+        let runner = ScriptedRunner::with_sender(None, sender).with_cancellation_token(token);
+        let collection = tiga_request();
+        let config = domain::RunnerConfig {
+            delay_ms: 30_000,
+            ..domain::RunnerConfig::default()
+        };
+        let plan = domain::plan_runs(&collection, &config, &[]);
+        let settings = Settings::default();
+        let mut state =
+            runner.initial_state(&settings, &Environment::new("x"), Some(&collection), "");
+        let prompt: PromptFn = Rc::new(|_| None);
+        let started = std::time::Instant::now();
+        let report = runner.run_plan(
+            &collection,
+            &config,
+            &plan,
+            &settings,
+            &mut state,
+            &prompt,
+            |_result, _planned| {},
+        );
+        assert!(report.cancelled);
+        assert_eq!(report.records.len(), 1);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "delay 30 detik harus terinterupsi Stop: {:?}",
+            started.elapsed()
+        );
     }
 }

@@ -155,7 +155,7 @@ fn title_bar(shell: &Shell, entity: &Entity<Shell>, window: &Window) -> AnyEleme
         .child(
             div()
                 .flex_none()
-                .child(Badge::new("ver", "2.0.0-alpha.2").tone(Tone::Accent)),
+                .child(Badge::new("ver", "2.0.0-alpha.3").tone(Tone::Accent)),
         )
         .child(
             div()
@@ -1163,6 +1163,10 @@ impl Shell {
                     FocusField::CookieName | FocusField::CookieValue | FocusField::CookieDomain
                 ) {
                     self.upsert_cookie(cx);
+                } else if field == FocusField::WsDraft {
+                    self.ws_intent(crate::workbench::streaming::WsIntent::SendMessage, cx);
+                } else if field == FocusField::GrpcProtoPath {
+                    self.grpc_intent(crate::workbench::streaming::GrpcIntent::LoadSchema, cx);
                 } else if field == FocusField::Url {
                     self.send(cx);
                 }
@@ -1311,7 +1315,10 @@ impl Shell {
             | FocusField::ScriptPost
             | FocusField::ScriptTests
             | FocusField::ReqTimeout
-            | FocusField::ReqRedirects => self.apply_editor_to_document(),
+            | FocusField::ReqRedirects
+            | FocusField::GrpcProtoPath => self.apply_editor_to_document(),
+            // Draft pesan WS bukan bagian dokumen request.
+            FocusField::WsDraft => {}
             FocusField::Palette => self.palette_index = 0,
             field => self.apply_settings_input(field),
         }

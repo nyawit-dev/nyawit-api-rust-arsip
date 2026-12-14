@@ -66,6 +66,22 @@ pub(crate) const REGISTRY: &[ScreenIdentity] = &[
         title: "Pengaturan",
         glyph: "⚙",
     },
+    // Layar streaming (class Screen di `workbench::streaming`).
+    ScreenIdentity {
+        route: "websocket",
+        title: "WebSocket",
+        glyph: "⇄",
+    },
+    ScreenIdentity {
+        route: "sse",
+        title: "Server-Sent Events",
+        glyph: "≋",
+    },
+    ScreenIdentity {
+        route: "grpc",
+        title: "gRPC",
+        glyph: "⬡",
+    },
 ];
 
 #[cfg(test)]
@@ -80,6 +96,6 @@ mod tests {
         assert_eq!(nav.pop(), "workbench");
         nav.replace("settings");
         assert_eq!(nav.current(), "settings");
-        assert_eq!(REGISTRY.len(), 2);
+        assert_eq!(REGISTRY.len(), 5);
     }
 }

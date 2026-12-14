@@ -7,12 +7,42 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::models::{ApiRequest, Collection};
 use crate::scripting::TestResult;
 use crate::service::tree::request_has_tag;
+
+/// Token pembatalan runner: klon berbagi bendera yang sama, jadi
+/// tombol Stop di GUI bisa membatalkan run yang berjalan di thread
+/// latar. Dicek di antara request (dan sebelum pengiriman satu
+/// request); request yang sudah terlanjur terkirim ke jaringan
+/// diselesaikan dulu (pengirim sinkron tidak bisa diinterupsi
+/// dengan aman), sesudah itu tidak ada request berikutnya.
+#[derive(Debug, Clone, Default)]
+pub struct CancellationToken {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CancellationToken {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Minta pembatalan; idempoten dan aman dari thread mana pun.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
 
 /// Konfigurasi runner tersimpan (GUI + CLI memakai bentuk sama).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -248,6 +278,25 @@ pub struct RunRecord {
 pub struct RunReport {
     pub collection: String,
     pub records: Vec<RunRecord>,
+    /// Run dihentikan lewat [`CancellationToken`] sebelum semua
+    /// langkah rencana jalan; `records` adalah hasil parsialnya.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cancelled: bool,
+    /// Jumlah langkah rencana awal (0 = tidak diketahui, laporan
+    /// lama); bersama `records.len()` memberi hitungan parsial
+    /// "x dari y" untuk run yang dihentikan.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub planned_total: usize,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // tanda tangan serde skip_serializing_if
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // tanda tangan serde skip_serializing_if
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl RunReport {
@@ -287,7 +336,7 @@ impl RunReport {
     }
 
     pub fn summary_line(&self) -> String {
-        format!(
+        let base = format!(
             "{}: {}/{} request lulus, {} gagal, {} dilewati; test {}/{}",
             self.collection,
             self.passed(),
@@ -296,7 +345,22 @@ impl RunReport {
             self.skipped(),
             self.tests_passed(),
             self.tests_total()
-        )
+        );
+        if self.cancelled {
+            // Hasil parsial tetap dilaporkan apa adanya, ditambah
+            // berapa langkah yang sempat jalan dari rencana awal.
+            if self.planned_total > 0 {
+                format!(
+                    "{base} — dihentikan ({} dari {} langkah jalan)",
+                    self.total(),
+                    self.planned_total
+                )
+            } else {
+                format!("{base} — dihentikan")
+            }
+        } else {
+            base
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -304,6 +368,8 @@ impl RunReport {
         struct Out<'a> {
             collection: &'a str,
             total: usize,
+            planned_total: usize,
+            cancelled: bool,
             passed: usize,
             failed: usize,
             skipped: usize,
@@ -314,6 +380,8 @@ impl RunReport {
         serde_json::to_string_pretty(&Out {
             collection: &self.collection,
             total: self.total(),
+            planned_total: self.planned_total,
+            cancelled: self.cancelled,
             passed: self.passed(),
             failed: self.failed(),
             skipped: self.skipped(),
@@ -551,8 +619,10 @@ mod tests {
                     }],
                 },
             ],
+            ..RunReport::default()
         };
         assert!(report.to_json().contains("\"failed\": 1"));
+        assert!(report.to_json().contains("\"cancelled\": false"));
         let junit = report.to_junit();
         assert!(junit.contains("failures=\"1\""));
         assert!(junit.contains("Toko &lt;x&gt;"));
@@ -560,5 +630,52 @@ mod tests {
         let html = report.to_html();
         assert!(html.contains("GAGAL") && html.contains("LULUS"));
         assert!(!report.all_passed());
+        assert!(!report.summary_line().contains("dihentikan"));
+    }
+
+    #[test]
+    fn token_pembatalan_berbagi_antar_klon() {
+        let token = CancellationToken::new();
+        let clone = token.clone();
+        assert!(!token.is_cancelled());
+        clone.cancel();
+        assert!(token.is_cancelled());
+        // Idempoten: cancel kedua tidak mengubah apa pun.
+        token.cancel();
+        assert!(clone.is_cancelled());
+    }
+
+    #[test]
+    fn laporan_dihentikan_menampilkan_hasil_parsial() {
+        let report = RunReport {
+            collection: "Toko".to_string(),
+            records: vec![RunRecord {
+                name: "satu".to_string(),
+                method: "GET".to_string(),
+                url: "https://a.b/1".to_string(),
+                iteration: 0,
+                status: Some(200),
+                duration_ms: 5,
+                passed: true,
+                skipped: false,
+                error: None,
+                tests: Vec::new(),
+            }],
+            cancelled: true,
+            planned_total: 4,
+        };
+        let summary = report.summary_line();
+        assert!(
+            summary.contains("dihentikan (1 dari 4 langkah jalan)"),
+            "{summary}"
+        );
+        assert!(report.to_json().contains("\"cancelled\": true"));
+        assert!(report.to_json().contains("\"planned_total\": 4"));
+        // Laporan lama tanpa field cancelled/planned_total tetap
+        // terbaca (serde default).
+        let lama: RunReport =
+            serde_json::from_str(r#"{"collection":"Toko","records":[]}"#).expect("laporan lama");
+        assert!(!lama.cancelled);
+        assert_eq!(lama.planned_total, 0);
     }
 }

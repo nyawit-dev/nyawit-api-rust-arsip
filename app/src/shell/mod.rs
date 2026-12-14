@@ -38,6 +38,7 @@ use crate::navigation::Navigator;
 use crate::navigation::Screen as _;
 use crate::screens::{SettingsIntent, SettingsModel, SettingsScreen};
 use crate::state::StateStore;
+use crate::workbench::streaming::{StreamingMode, StreamingState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DrawerTab {
@@ -50,6 +51,8 @@ pub(crate) enum DrawerTab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorTab {
+    /// Panel streaming (WebSocket/SSE/gRPC) untuk mode streaming.
+    Streaming,
     Params,
     Headers,
     Body,
@@ -119,6 +122,8 @@ pub(crate) enum FocusField {
     ReqTimeout,
     ReqRedirects,
     ResponseBody,
+    WsDraft,
+    GrpcProtoPath,
 }
 
 impl FocusField {
@@ -374,6 +379,8 @@ pub(crate) struct Shell {
     pub(crate) runner_bail: bool,
     pub(crate) runner_tests_only: bool,
     pub(crate) runner_running: bool,
+    /// Token Stop untuk run yang sedang jalan; `None` bila idle.
+    pub(crate) runner_cancel: Option<domain::CancellationToken>,
     pub(crate) runner_results: Vec<String>,
     pub(crate) set_timeout: TextFieldModel,
     pub(crate) set_proxy_url: TextFieldModel,
@@ -400,6 +407,8 @@ pub(crate) struct Shell {
     pub(crate) response_error: Option<String>,
     pub(crate) response_started_at: Option<String>,
     pub(crate) sending: bool,
+    /// State sesi WebSocket/SSE/gRPC (lihat `workbench::streaming`).
+    pub(crate) streaming: StreamingState,
     pub(crate) status: String,
     pub(crate) history: Vec<HistoryEntry>,
     pub(crate) undo: HashMap<FocusField, Vec<(String, Selection)>>,
@@ -506,6 +515,7 @@ impl Shell {
             runner_bail: false,
             runner_tests_only: false,
             runner_running: false,
+            runner_cancel: None,
             runner_results: Vec::new(),
             set_timeout: TextFieldModel::new(),
             set_proxy_url: TextFieldModel::new(),
@@ -532,6 +542,7 @@ impl Shell {
             response_error: None,
             response_started_at: None,
             sending: false,
+            streaming: StreamingState::default(),
             status: "Siap".to_string(),
             history,
             undo: HashMap::new(),
@@ -613,6 +624,7 @@ impl Shell {
             }
             _ => self.auth_kind = AuthKind::Advanced,
         }
+        self.sync_streaming_from_document();
         self.undo.clear();
         self.redo.clear();
     }
@@ -661,6 +673,7 @@ impl Shell {
         request.tests_script = self.script_tests.value().to_string();
         request.settings.timeout_secs = self.req_timeout.value().trim().parse().ok();
         request.settings.max_redirects = self.req_redirects.value().trim().parse().ok();
+        self.apply_streaming_to_document(&mut request);
         let _ = self.store.documents.update_request(index, request);
     }
 
@@ -809,6 +822,16 @@ impl Shell {
     }
 
     pub(crate) fn send(&mut self, cx: &mut Context<Self>) {
+        // Mode streaming: aksi utama adalah hubung/putus (WS),
+        // mulai/berhenti (SSE), atau invoke (gRPC), bukan kirim HTTP.
+        if self
+            .streaming_mode()
+            .is_some_and(StreamingMode::is_streaming)
+        {
+            self.editor_tab = EditorTab::Streaming;
+            self.streaming_primary_action(cx);
+            return;
+        }
         self.apply_editor_to_document();
         let Some(request) = self.active_request().cloned() else {
             self.status = "Buka request dulu".to_string();
@@ -871,6 +894,11 @@ impl Shell {
                             );
                             let _ = shell.root_storage.append_history(entry.clone());
                             shell.history.push(entry);
+                            // Samakan dengan prune storage (200 terbaru).
+                            if shell.history.len() > nyawit_core::MAX_HISTORY_ENTRIES {
+                                let excess = shell.history.len() - nyawit_core::MAX_HISTORY_ENTRIES;
+                                shell.history.drain(..excess);
+                            }
                         }
                         shell.status = format!(
                             "{} · {} ms · {} B",
@@ -1321,6 +1349,8 @@ impl Shell {
             FocusField::ReqTimeout => &mut self.req_timeout,
             FocusField::ReqRedirects => &mut self.req_redirects,
             FocusField::ResponseBody => &mut self.response_model,
+            FocusField::WsDraft => &mut self.streaming.ws.draft,
+            FocusField::GrpcProtoPath => &mut self.streaming.grpc.proto_path,
         })
     }
 

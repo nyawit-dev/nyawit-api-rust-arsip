@@ -10,7 +10,7 @@ use domain::sse::{SseEvent, SseParser};
 use futures_util::StreamExt;
 
 use crate::engine::auth_context;
-use crate::tls::build_client_for_url;
+use crate::tls::build_streaming_client_for_url;
 
 /// Stream SSE dan panggil `on_event` untuk tiap event.
 /// Berhenti setelah `max_events` (bila diisi) atau stream selesai.
@@ -39,7 +39,10 @@ pub async fn stream_sse_cancellable<F>(
 where
     F: FnMut(&SseEvent),
 {
-    let client = build_client_for_url(settings, &request.url).map_err(|e| e.to_string())?;
+    // Tanpa timeout total: stream SSE berumur panjang, berhenti
+    // lewat flag `stop` / stream selesai / max_events.
+    let client =
+        build_streaming_client_for_url(settings, &request.url).map_err(|e| e.to_string())?;
     let applied = apply_auth_with_context(request, &auth_context());
     let mut builder = client
         .request(reqwest::Method::GET, &applied.url)
@@ -67,13 +70,16 @@ where
     let mut parser = SseParser::new();
     let mut count = 0usize;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        if stop
-            .as_ref()
-            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
-        {
-            return Ok(count);
-        }
+    loop {
+        // Flag stop diperiksa sambil menunggu chunk, jadi stream
+        // yang sedang idle pun berhenti segera saat tombol
+        // Berhenti ditekan (bukan menunggu event berikutnya).
+        let chunk = tokio::select! {
+            biased;
+            () = wait_stop(stop.as_ref()) => return Ok(count),
+            chunk = stream.next() => chunk,
+        };
+        let Some(chunk) = chunk else { break };
         let chunk = chunk.map_err(|error| format!("stream SSE terputus: {error}"))?;
         for event in parser.feed_bytes(&chunk) {
             count += 1;
@@ -91,6 +97,18 @@ where
         }
     }
     Ok(count)
+}
+
+/// Selesai bila flag stop diset; menunggu selamanya bila tanpa
+/// flag (cabang `select!` tidak pernah menang).
+async fn wait_stop(stop: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+    let Some(flag) = stop else {
+        std::future::pending::<()>().await;
+        return;
+    };
+    while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 /// Kumpulkan event SSE ke Vec (CLI/tes).
@@ -169,6 +187,43 @@ mod tests {
         assert_eq!(events[0].data, "halo");
         assert_eq!(events[1].id.as_deref(), Some("2"));
         assert_eq!(events[2].data, "terakhir");
+    }
+
+    #[tokio::test]
+    async fn stream_sse_berhenti_saat_idle() {
+        // Server mengirim satu event lalu diam; flag stop harus
+        // mengakhiri stream tanpa menunggu event berikutnya.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut buffer = [0u8; 2048];
+                let _ = socket.read(&mut buffer);
+                let _ = socket.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+                      data: satu\n\n",
+                );
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+        });
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_in_callback = stop.clone();
+        let count = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            stream_sse_cancellable(
+                &sse_request(format!("http://{addr}/events"), Vec::new()),
+                &Settings::default(),
+                None,
+                Some(stop),
+                move |_event| {
+                    stop_in_callback.store(true, std::sync::atomic::Ordering::Relaxed);
+                },
+            ),
+        )
+        .await
+        .expect("tidak menggantung")
+        .expect("sse berhenti bersih");
+        assert_eq!(count, 1);
     }
 
     #[tokio::test]

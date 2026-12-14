@@ -2,6 +2,27 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [2.0.0-alpha.3] - 2026-12-14
+
+Batas alpha.2 yang diakui kini dibangun: UI streaming, stop runner,
+riwayat response penuh.
+
+### Added
+- UI WebSocket: hubungkan/putus, kirim pesan, ping, log arah + waktu,
+  headers/auth dari editor, salin/bersihkan log.
+- UI SSE: mulai/berhenti, log event (nama/data/id/retry/waktu);
+  mode SSE tersimpan di settings request, stream tanpa timeout total.
+- UI gRPC: skema file .proto atau server reflection, daftar
+  service/method, editor pesan JSON + contoh, invoke unary dan
+  streaming dengan log per pesan + metadata/trailer.
+- Selector jenis request HTTP/GraphQL/WebSocket/gRPC/SSE di URL bar.
+- Tombol Hentikan runner: pembatalan anggun di antara request dan
+  selama delay, hasil parsial tampil langsung dan dipertahankan.
+- Riwayat menyimpan response penuh (status/headers/body/timing);
+  klik riwayat memulihkan request + response. Batas 200 entri,
+  body maks 64 KiB per entri dengan penanda pemotongan; riwayat
+  lama tetap terbaca.
+
 ## [2.0.0-alpha.2] - 2026-12-14
 
 Perbaikan menyeluruh dari `docs/UI-REVIEW.md` + 19 tangkapan layar asli.

@@ -71,8 +71,9 @@ impl<R: HistoryRepository> ManageHistoryUseCase<R> {
         self.history.clear_history()
     }
 
-    /// Catat satu pengiriman ke riwayat; `at` dari pemanggil
-    /// (infrastruktur yang membaca jam, domain tidak).
+    /// Catat satu pengiriman ke riwayat beserta response penuhnya
+    /// (body dibatasi saat entri dibuat + di-prune storage); `at`
+    /// dari pemanggil (infrastruktur yang membaca jam, domain tidak).
     pub fn execute_record(
         &self,
         at: String,

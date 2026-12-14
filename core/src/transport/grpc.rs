@@ -517,6 +517,38 @@ pub async fn grpc_call(
     timeout: Duration,
     settings: &Settings,
 ) -> Result<GrpcCallResult, GrpcError> {
+    grpc_call_streaming(
+        url,
+        schema,
+        method_spec,
+        inputs,
+        metadata_headers,
+        auth,
+        timeout,
+        settings,
+        |_| {},
+    )
+    .await
+}
+
+/// Seperti [`grpc_call`], tetapi `on_message` dipanggil untuk tiap
+/// pesan respons begitu tiba (log streaming GUI tidak menunggu
+/// panggilan selesai). Pesan tetap dikumpulkan ke hasil akhir.
+#[allow(clippy::too_many_arguments)] // parameter panggilan dinamis
+pub async fn grpc_call_streaming<F>(
+    url: &str,
+    schema: &GrpcSchema,
+    method_spec: &str,
+    inputs: &[Value],
+    metadata_headers: &[Header],
+    auth: &Auth,
+    timeout: Duration,
+    settings: &Settings,
+    mut on_message: F,
+) -> Result<GrpcCallResult, GrpcError>
+where
+    F: FnMut(&Value),
+{
     let method = schema
         .find_method(method_spec)
         .map_err(|message| GrpcError {
@@ -584,11 +616,13 @@ pub async fn grpc_call(
 
     let mut outputs = Vec::new();
     while let Some(message) = stream.try_next().await? {
-        outputs.push(dynamic_to_json(&message).map_err(|message| GrpcError {
+        let value = dynamic_to_json(&message).map_err(|message| GrpcError {
             code: Code::Internal,
             message,
             metadata: Vec::new(),
-        })?);
+        })?;
+        on_message(&value);
+        outputs.push(value);
         if outputs.len() >= 1000 {
             break;
         }
@@ -1351,5 +1385,27 @@ mod tests {
         .await
         .expect("call via reflection");
         assert_eq!(via_reflection.messages[0]["message"], "echo: refleksi");
+    }
+
+    #[tokio::test]
+    async fn callback_streaming_per_pesan() {
+        let (url, schema) = start_server().await;
+        let mut seen: Vec<Value> = Vec::new();
+        let result = grpc_call_streaming(
+            &url,
+            &schema,
+            "EchoService/Watch",
+            &[serde_json::json!({ "message": "detak", "count": 0 })],
+            &[],
+            &Auth::None,
+            Duration::from_secs(5),
+            &Settings::default(),
+            |value| seen.push(value.clone()),
+        )
+        .await
+        .expect("watch streaming");
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen, result.messages);
+        assert_eq!(seen[2]["message"], "detak-2");
     }
 }
