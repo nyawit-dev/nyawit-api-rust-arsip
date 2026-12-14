@@ -10,21 +10,43 @@
 //! di Rust padanannya struct + trait `Component` + builder
 //! method yang mengembalikan `Self`.
 
-use gpui::{prelude::*, Context, Div, ElementId, SharedString, Stateful};
+use gpui::{ClickEvent, Context, Div, ElementId, SharedString, Stateful, Window};
 
 use crate::components::TextField;
 
-use crate::components::{self, ButtonVariant};
+use crate::components::{self, ButtonVariant, ControlSize, IconButtonVariant};
 use crate::icons::Icon;
 use crate::Theme;
 
 /// Kontrak komponen: props di struct, render murni dari tema.
-/// Handler klik tetap dipasang pemanggil pada hasil render
-/// (`on_mouse_down`), komponen tidak tahu logika aplikasi.
+/// Handler aktivasi dipasang pemanggil pada hasil render lewat
+/// `on_click`/`render_activate` (mouse + Enter/Space saat
+/// terfokus, dipetakan GPUI), bukan `on_mouse_down`.
 pub trait Component {
     type Output;
     fn render(&self, theme: &Theme) -> Self::Output;
 }
+
+/// Komponen interaktif yang bisa diaktivasi mouse + keyboard:
+/// `render_activate` memasang handler lewat `on_click` GPUI,
+/// yang menerima klik mouse dan Enter/Space saat elemen
+/// terfokus (`tab_index` dari renderer). Ini jalur baku untuk
+/// Button/IconButton/Chip/NavRailItem.
+pub trait ActivatableComponent: Component<Output = Stateful<Div>> {
+    fn render_activate<V: 'static>(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<V>,
+        handler: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
+    ) -> Stateful<Div> {
+        components::on_activate(self.render(theme), cx, handler)
+    }
+}
+
+impl ActivatableComponent for Button {}
+impl ActivatableComponent for IconButton {}
+impl ActivatableComponent for NavRailItem {}
+impl ActivatableComponent for Chip {}
 
 /// Tombol berikon dengan state disabled + `tab_index`.
 pub struct Button {
@@ -32,6 +54,7 @@ pub struct Button {
     label: SharedString,
     variant: ButtonVariant,
     icon: Option<Icon>,
+    size: ControlSize,
     disabled: bool,
 }
 
@@ -42,8 +65,15 @@ impl Button {
             label: label.into(),
             variant: ButtonVariant::Tonal,
             icon: None,
+            size: ControlSize::Md,
             disabled: false,
         }
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
     }
 
     #[must_use]
@@ -69,21 +99,90 @@ impl Component for Button {
     type Output = Stateful<Div>;
 
     fn render(&self, theme: &Theme) -> Self::Output {
-        let element = components::button(
+        // Disabled ditegakkan renderer: tanpa hover/active/
+        // cursor-pointer, keluar urutan Tab. Handler pemanggil
+        // tetap wajib memeriksa kondisi yang sama (GPUI tidak
+        // memblokir klik).
+        components::button_sized(
             theme,
             self.id.clone(),
             self.variant,
             self.icon,
             self.label.clone(),
-        );
-        if self.disabled {
-            // Disabled: redup, tidak masuk urutan Tab, kursor
-            // bukan pointer. Handler pemanggil wajib memeriksa
-            // kondisi yang sama (GPUI tidak memblokir klik).
-            element.opacity(0.45).tab_index(-1)
-        } else {
-            element.tab_index(0)
+            self.size,
+            self.disabled,
+        )
+    }
+}
+
+/// Icon button 24x24 dengan tooltip wajib + disabled/size.
+/// Tooltip adalah argumen konstruktor, bukan opsional, agar
+/// tombol ikon-saja tidak pernah tanpa label aksesibel.
+pub struct IconButton {
+    id: ElementId,
+    icon: Icon,
+    tooltip: SharedString,
+    variant: IconButtonVariant,
+    selected: bool,
+    size: ControlSize,
+    disabled: bool,
+}
+
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, icon: Icon, tooltip: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            tooltip: tooltip.into(),
+            variant: IconButtonVariant::Standard,
+            selected: false,
+            size: ControlSize::Md,
+            disabled: false,
         }
+    }
+
+    #[must_use]
+    pub fn variant(mut self, variant: IconButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    #[must_use]
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl Component for IconButton {
+    type Output = Stateful<Div>;
+
+    fn render(&self, theme: &Theme) -> Self::Output {
+        components::with_tooltip(
+            components::icon_button_sized(
+                theme,
+                self.id.clone(),
+                self.icon,
+                self.variant,
+                self.selected,
+                self.size,
+                self.disabled,
+            ),
+            theme,
+            self.tooltip.clone(),
+        )
     }
 }
 
@@ -93,6 +192,7 @@ pub struct NavRailItem {
     icon: Icon,
     label: SharedString,
     active: bool,
+    disabled: bool,
 }
 
 impl NavRailItem {
@@ -102,12 +202,19 @@ impl NavRailItem {
             icon,
             label: label.into(),
             active: false,
+            disabled: false,
         }
     }
 
     #[must_use]
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -117,17 +224,18 @@ impl Component for NavRailItem {
 
     fn render(&self, theme: &Theme) -> Self::Output {
         components::with_tooltip(
-            components::navigation_rail_item(
+            theme.style().nav_item_disabled(
                 theme,
                 self.id.clone(),
+                crate::style::NavPlacement::Rail,
                 self.icon,
                 self.label.clone(),
                 self.active,
+                self.disabled,
             ),
             theme,
             self.label.clone(),
         )
-        .tab_index(0)
     }
 }
 
@@ -136,6 +244,7 @@ pub struct Chip {
     id: ElementId,
     label: SharedString,
     selected: bool,
+    size: ControlSize,
     disabled: bool,
 }
 
@@ -145,8 +254,15 @@ impl Chip {
             id: id.into(),
             label: label.into(),
             selected: false,
+            size: ControlSize::Md,
             disabled: false,
         }
+    }
+
+    #[must_use]
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
     }
 
     #[must_use]
@@ -166,13 +282,15 @@ impl Component for Chip {
     type Output = Stateful<Div>;
 
     fn render(&self, theme: &Theme) -> Self::Output {
-        let element =
-            components::filter_chip(theme, self.id.clone(), self.label.clone(), self.selected);
-        if self.disabled {
-            element.opacity(0.45).tab_index(-1)
-        } else {
-            element.tab_index(0)
-        }
+        components::chip_sized(
+            theme,
+            self.id.clone(),
+            None,
+            self.label.clone(),
+            self.selected,
+            self.size,
+            self.disabled,
+        )
     }
 }
 
@@ -204,6 +322,7 @@ pub struct EmptyState {
     icon: Icon,
     title: String,
     detail: String,
+    compact: bool,
 }
 
 impl EmptyState {
@@ -212,7 +331,15 @@ impl EmptyState {
             icon,
             title: title.into(),
             detail: detail.into(),
+            compact: false,
         }
+    }
+
+    /// Varian ringkas untuk drawer/panel sempit.
+    #[must_use]
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
     }
 }
 
@@ -220,7 +347,11 @@ impl Component for EmptyState {
     type Output = Div;
 
     fn render(&self, theme: &Theme) -> Self::Output {
-        components::empty_state(theme, self.icon, &self.title, &self.detail)
+        if self.compact {
+            components::empty_state_compact(theme, self.icon, &self.title, &self.detail)
+        } else {
+            components::empty_state(theme, self.icon, &self.title, &self.detail)
+        }
     }
 }
 
@@ -240,6 +371,7 @@ pub trait ThemedView {
 }
 
 /// Text field bersama sebagai struct builder (props + render).
+#[allow(clippy::struct_excessive_bools)] // props presentasional
 pub struct Field<'a> {
     id: ElementId,
     label: &'a str,
@@ -247,6 +379,9 @@ pub struct Field<'a> {
     active: bool,
     leading: Option<Icon>,
     multiline: bool,
+    compact: bool,
+    fill: bool,
+    placeholder: Option<&'a str>,
     disabled: bool,
     cursor: Option<crate::TextCursor>,
 }
@@ -260,6 +395,9 @@ impl<'a> Field<'a> {
             active,
             leading: None,
             multiline: false,
+            compact: false,
+            fill: false,
+            placeholder: None,
             disabled: false,
             cursor: None,
         }
@@ -285,6 +423,24 @@ impl<'a> Field<'a> {
     }
 
     #[must_use]
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    #[must_use]
+    pub fn fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
+        self
+    }
+
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: &'a str) -> Self {
+        self.placeholder = Some(placeholder);
+        self
+    }
+
+    #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -298,14 +454,13 @@ impl Component for Field<'_> {
         let mut spec = TextField::new(self.label, self.value, self.active);
         spec.leading = self.leading;
         spec.multiline = self.multiline;
+        spec.compact = self.compact;
+        spec.fill = self.fill;
+        spec.placeholder = self.placeholder;
+        spec.disabled = self.disabled;
         if let Some(cursor) = &self.cursor {
             spec.set_cursor(cursor);
         }
-        let element = components::outlined_text_field(theme, self.id.clone(), &spec);
-        if self.disabled {
-            element.opacity(0.45).tab_index(-1)
-        } else {
-            element.tab_index(0)
-        }
+        components::outlined_text_field(theme, self.id.clone(), &spec)
     }
 }

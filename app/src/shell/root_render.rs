@@ -1,22 +1,22 @@
-//! Render akar shell (rail+drawer+main+overlay).
+//! Render akar shell: drawer + tab bar + workbench + status
+//! bar + tumpukan overlay. Area utama selalu workbench.
 
-#[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
+#[allow(clippy::wildcard_imports)] // modul internal satu crate
 use crate::*;
 
 impl Render for Shell {
-    #[allow(clippy::too_many_lines)] // rakitan shell: rail+drawer+main+overlay
+    #[allow(clippy::too_many_lines)] // rakitan shell utuh
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_started = std::time::Instant::now();
         let theme = self.theme;
-        // Breakpoint responsif dari ukuran jendela aktual.
         let viewport = window.viewport_size();
         self.nav.viewport = (f32::from(viewport.width), f32::from(viewport.height));
         let compact = self.compact();
-        // Konten utama di-scroll vertikal: panel panjang tidak
-        // lagi terpotong/terdorong keluar jendela pendek.
-        // Konten mengisi jendela: workbench split flex_1,
-        // halaman scroll di wrapper-nya sendiri, tanpa ruang
-        // kosong mati di bawah/samping.
+
+        // Konten workbench mengisi jendela: editor flex_1,
+        // splitter, response tinggi tetap. Banner import/runner
+        // TIDAK di kolom ini (menggeser layout) melainkan
+        // overlay melayang di bawah tab bar.
         let mut content = div()
             .id("main-content")
             .flex_1()
@@ -25,72 +25,10 @@ impl Render for Shell {
             .w_full()
             .flex()
             .flex_col()
-            .gap_3();
-        if self.services.import_loading {
-            content = content.child(components::loading_state(
-                &theme,
-                "Mengimport collection...",
-            ));
-        }
-        if let Some(error) = &self.services.import_error {
-            content = content.child(
-                components::error_banner(&theme, "import-error-retry", error, true).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        let path = this.services.last_import_path.clone();
-                        if !path.is_empty() {
-                            this.import_collection(&path, cx);
-                        }
-                    }),
-                ),
-            );
-        }
-        if self.services.runner_running {
-            content = content.child(components::loading_state(&theme, "Runner berjalan..."));
-        }
-        // Ala Bruno: area utama selalu workbench request;
-        // halaman penuh disembunyikan (v1.3.0).
-        let surface = Surface::Workbench;
-        if let Surface::Page(route) = surface {
-            if let Some(gate) = self
-                .nav
-                .current()
-                .info()
-                .gate
-                .filter(|gate| !self.gate_enabled(*gate))
-            {
-                let _ = gate;
-                content = content.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(self.render_beta_disabled(route, cx)),
-                );
-            } else {
-                // Render lewat struct Screen terdaftar (Voyager).
-                content = content.child(
-                    div()
-                        .id("page-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .w_full()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .w_full()
-                                .min_h_full()
-                                .flex()
-                                .flex_col()
-                                .child(page_screen(route).render(self, cx)),
-                        ),
-                );
-            }
-        } else if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
+            .gap_1();
+        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             // Highlight {{variabel}} di response: nama dikenal
-            // dari editor aktif (Vars + env/global) hijau, sisa
-            // token merah.
+            // dari editor aktif hijau, sisa token merah.
             let known_vars = tab.editor.read(cx).known_var_names();
             tab.response
                 .update(cx, |view, cx| view.set_known_vars(known_vars, cx));
@@ -143,37 +81,126 @@ impl Render for Shell {
                     .flex_none()
                     .h(px(self.response_height())),
             );
+        } else {
+            // Tanpa tab: keadaan kosong dengan aksi, bukan ruang hampa.
+            content = content.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(components::empty_state(
+                        &theme,
+                        Icon::Folder,
+                        "Belum ada tab terbuka",
+                        "Buat tab request baru, atau import koleksi yang sudah ada.",
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "empty-new-tab",
+                                    ButtonVariant::Filled,
+                                    Some(Icon::Plus),
+                                    "Tab baru",
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.execute_action(AppAction::NewTab, window, cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                components::button(
+                                    &theme,
+                                    "empty-import",
+                                    ButtonVariant::Outlined,
+                                    Some(Icon::Import),
+                                    "Import koleksi",
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.execute_action(AppAction::Import, window, cx);
+                                    },
+                                )),
+                            ),
+                    ),
+            );
         }
-        let mut main_column = div()
+
+        let main_column = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .p(if compact { px(8.) } else { px(10.) });
-        // D4: tab bar hanya di workbench; halaman penuh tanpa
-        // strip tab inert.
-        match surface {
-            Surface::Workbench => {
-                main_column = main_column.child(self.render_tab_bar(cx));
-            }
-            Surface::Page(route) => {
-                main_column = main_column.child(self.render_page_header(route, cx));
-            }
+            .gap_1()
+            .px(if compact { px(8.) } else { px(10.) })
+            .pt_1()
+            .pb_2()
+            .child(self.render_tab_bar(cx))
+            .child(content);
+
+        // Banner melayang (import/runner): overlay di bawah
+        // tab bar, tidak menggeser editor/response.
+        let mut banners: Vec<Deferred> = Vec::new();
+        let mut banner = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(520f32.min(self.nav.viewport.0 - 32.).max(260.)));
+        let mut has_banner = false;
+        if self.services.import_loading {
+            has_banner = true;
+            banner = banner.child(components::loading_state(&theme, "Mengimport koleksi…"));
         }
-        main_column = main_column.child(content);
-        // Overlay (deferred+anchored): palette, menu env/style,
-        // settings, notifikasi, changelog, about, onboarding.
-        // Semuanya melayang di atas layout, tidak menggesernya.
-        // Satu stack overlay: urutan render/z = urutan stack,
-        // Esc menutup teratas (satu sumber kebenaran).
+        if let Some(error) = &self.services.import_error {
+            has_banner = true;
+            banner = banner.child(
+                components::error_banner(&theme, "import-error-retry", error, true).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        let path = this.services.last_import_path.clone();
+                        if !path.is_empty() {
+                            this.import_collection(&path, cx);
+                        }
+                    }),
+                ),
+            );
+        }
+        if self.services.runner_running {
+            has_banner = true;
+            banner = banner.child(components::loading_state(&theme, "Runner berjalan…"));
+        }
+        if has_banner {
+            banners.push(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopCenter)
+                        .position(point(px(self.nav.viewport.0 / 2.), px(44.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(banner.occlude()),
+                )
+                .with_priority(5),
+            );
+        }
+
+        // Tumpukan overlay: urutan render/z = urutan stack,
+        // Esc menutup teratas. Dialog modal berscrim; popover
+        // non-modal menempel ke trigger tanpa memblokir app.
         let stack: Vec<Overlay> = self.overlays.host.iter().copied().collect();
         let mut overlays: Vec<Deferred> = Vec::new();
         for (index, overlay_kind) in stack.into_iter().enumerate() {
             let priority = 10 + index;
-            let (id, modal, align, left_inset, top, panel) = match overlay_kind {
+            let (id, modal, align, top, anchor_bounds, panel) = match overlay_kind {
                 Overlay::Panel => {
                     if !self.sidebar_collapsed() {
                         continue;
@@ -183,9 +210,9 @@ impl Render for Shell {
                         false,
                         OverlayAlign::Start,
                         0.,
-                        0.,
+                        None,
                         div()
-                            .h(px((self.nav.viewport.1 - 28.).max(240.)))
+                            .h(px((self.nav.viewport.1 - 24.).max(240.)))
                             .flex()
                             .shadow_lg()
                             .child(self.render_drawer(true, cx)),
@@ -195,78 +222,56 @@ impl Render for Shell {
                     "overflow-overlay",
                     false,
                     OverlayAlign::End,
-                    0.,
-                    60.,
+                    40.,
+                    self.overlays.overflow_anchor.get(),
                     self.render_overflow_menu(cx),
                 ),
                 Overlay::EnvMenu => (
                     "env-menu-overlay",
                     false,
                     OverlayAlign::End,
-                    0.,
-                    60.,
+                    40.,
+                    self.overlays.env_anchor.get(),
                     self.render_env_menu(cx),
                 ),
-                Overlay::StyleMenu => (
-                    "style-menu-overlay",
-                    false,
-                    OverlayAlign::End,
-                    0.,
-                    60.,
-                    self.render_style_menu(cx),
+                Overlay::Settings => (
+                    "settings-overlay",
+                    true,
+                    OverlayAlign::Center,
+                    40.,
+                    None,
+                    self.render_settings(cx),
                 ),
-                Overlay::Settings => {
-                    let sheet = div()
-                        .id("settings-scroll")
-                        .w(px(680f32.min(self.nav.viewport.0 - 32.).max(300.)))
-                        .max_h(px((self.nav.viewport.1 - 84.).max(240.)))
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .pb_2()
-                        .pr_1()
-                        .child(self.render_settings(cx));
-                    (
-                        "settings-overlay",
-                        false,
-                        OverlayAlign::End,
-                        0.,
-                        60.,
-                        div().child(sheet),
-                    )
-                }
                 Overlay::Notifications => (
                     "notifications-overlay",
                     false,
                     OverlayAlign::End,
-                    0.,
-                    60.,
+                    40.,
+                    None,
                     self.render_notifications(cx),
                 ),
                 Overlay::Changelog => (
                     "changelog-overlay",
                     true,
                     OverlayAlign::Center,
-                    0.,
-                    64.,
+                    56.,
+                    None,
                     self.render_changelog(cx),
                 ),
                 Overlay::About => (
                     "about-overlay",
                     true,
                     OverlayAlign::Center,
-                    0.,
-                    80.,
+                    72.,
+                    None,
                     self.render_about(cx),
                 ),
-                // Terminal = dock di layout, bukan overlay melayang;
-                // tetap di stack agar urutan Esc konsisten.
-                Overlay::Terminal => continue,
                 Overlay::Palette => (
                     "palette-overlay",
                     true,
                     OverlayAlign::Center,
-                    0.,
                     (self.nav.viewport.1 * 0.1).clamp(48., 96.),
+                    None,
                     self.render_palette(cx),
                 ),
             };
@@ -274,9 +279,9 @@ impl Render for Shell {
                 id,
                 modal,
                 align,
-                left_inset,
                 top,
                 priority,
+                anchor_bounds,
                 panel,
                 move |this, cx| {
                     this.overlays.close(overlay_kind);
@@ -285,6 +290,7 @@ impl Render for Shell {
                 cx,
             ));
         }
+
         let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         self.devtools.frame_ms.push(frame_ms);
         if self.devtools.frame_ms.len() > 120 {
@@ -293,22 +299,22 @@ impl Render for Shell {
                 .drain(..self.devtools.frame_ms.len() - 120);
         }
         self.devtools.last_frame = frame_started;
-        // Akar jendela = backdrop style aktif (aurora/scanline/
-        // kertas/wash/polos), isi ditambahkan sesudahnya.
+
+        let env_label = format!(
+            "env {}",
+            self.settings.active_environment.as_deref().unwrap_or("—")
+        );
         let mut root = theme
             .style()
             .backdrop(&theme)
-            .text_size(px(f32::from(self.settings.font_size)
-                * f32::from(self.settings.zoom_percent)
-                / 100.0))
+            .text_size(theme.text(typography::BODY_MEDIUM))
+            .line_height(theme.line(typography::BODY_MEDIUM))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_root_key))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 if let Some((drag, start, original)) = this.nav.split_drag {
                     let delta = match drag {
                         SplitDrag::Sidebar => f32::from(event.position.x) - start,
-                        // Seret splitter ke atas = panel response
-                        // lebih tinggi.
                         SplitDrag::Response => start - f32::from(event.position.y),
                     };
                     let value = (f32::from(original) + delta).round();
@@ -340,8 +346,7 @@ impl Render for Shell {
             )
             .child(
                 // Baris isi memesan sisa tinggi di atas status
-                // bar (flex_none 28px): menu tidak pernah
-                // tertutup teks bawah.
+                // bar h24.
                 div()
                     .flex()
                     .flex_1()
@@ -355,12 +360,12 @@ impl Render for Shell {
             .child(widgets::status_bar(
                 &theme,
                 self.status_left.clone(),
-                SharedString::from(format!(
-                    "{} · env {}",
-                    self.status_right,
-                    self.settings.active_environment.as_deref().unwrap_or("—")
-                )),
+                self.status_right.clone(),
+                env_label,
             ));
+        for banner in banners {
+            root = root.child(banner);
+        }
         for overlay in overlays {
             root = root.child(overlay);
         }

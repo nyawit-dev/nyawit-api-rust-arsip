@@ -52,22 +52,11 @@ impl Shell {
                 cx,
             )
         });
-        let stored_mocks = container
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.load_mocks().ok())
-            .unwrap_or_default();
-        let mock = cx.new(|cx| MockView::new(theme, stored_mocks, stored_collections.clone(), cx));
         let registry = container
             .storage
             .as_ref()
             .and_then(|storage| storage.load_registry().ok())
             .unwrap_or_default();
-        let git_dir = container.storage.as_ref().map_or_else(
-            || ".".to_string(),
-            |storage| storage.root().display().to_string(),
-        );
-        let git = cx.new(|cx| GitView::new(theme, git_dir, cx));
         let environments = cx.new(|cx| {
             EnvironmentsView::new(theme, stored_envs, settings.active_environment.clone(), cx)
         });
@@ -121,7 +110,7 @@ impl Shell {
                 this.session.push_recent(&collection.name);
                 this.refresh_collections(cx);
                 this.persist_session(cx);
-                this.status_left = format!("collection {} tersimpan", collection.name).into();
+                this.status_left = format!("Koleksi {} tersimpan", collection.name).into();
                 cx.notify();
             }
             CollectionsEvent::DeletedCollection(name) => {
@@ -133,7 +122,7 @@ impl Shell {
                     );
                 }
                 this.refresh_collections(cx);
-                this.status_left = format!("collection {name} dihapus").into();
+                this.status_left = format!("Koleksi {name} dihapus").into();
                 cx.notify();
             }
             CollectionsEvent::OpenCollectionApp(title, html) => {
@@ -142,32 +131,11 @@ impl Shell {
             CollectionsEvent::OpenApiCheck(name) => this.openapi_check(name, false, cx),
             CollectionsEvent::OpenApiSync(name) => this.openapi_check(name, true, cx),
         });
-        let sub_git = cx.subscribe(&git, |this, _, event, cx| match event {
-            GitEvent::Run { dir, command } => this.run_git(dir, command.clone(), cx),
-            GitEvent::PickDir => Shell::pick_git_dir(cx),
-            GitEvent::OpenDir(dir) => {
-                let target = if dir.trim().is_empty() {
-                    this.container
-                        .storage
-                        .as_ref()
-                        .map_or_else(|| std::path::PathBuf::from("."), |s| s.root().clone())
-                } else {
-                    std::path::PathBuf::from(dir.trim())
-                };
-                match nyawit_core::open_folder_in_explorer(&target) {
-                    Ok(()) => {
-                        this.status_left = format!("folder dibuka: {}", target.display()).into();
-                    }
-                    Err(error) => this.status_left = error.into(),
-                }
-                cx.notify();
-            }
-        });
         let sub_runner = cx.subscribe(&runner, |this, _, event, cx| match event {
             RunnerEvent::Start(config) => this.start_runner(config, cx),
             RunnerEvent::Stop => {
                 this.services.runner_stop.store(true, Ordering::Relaxed);
-                this.status_left = "runner dihentikan".into();
+                this.status_left = "Runner dihentikan".into();
                 cx.notify();
             }
             RunnerEvent::SaveConfig(config) => {
@@ -176,22 +144,9 @@ impl Shell {
                 let view = this.panels.runner.clone();
                 view.update(cx, |view, cx| view.set_saved_configs(configs, cx));
                 this.persist_session(cx);
-                this.status_left = format!("konfigurasi runner {} tersimpan", config.name).into();
+                this.status_left = format!("Konfigurasi runner {} tersimpan", config.name).into();
                 cx.notify();
             }
-        });
-        let sub_mock = cx.subscribe(&mock, |this, _, event, cx| match event {
-            MockEvent::Changed(mocks) => {
-                if let Some(storage) = &this.container.storage {
-                    Shell::report_save(&mut this.status_left, storage.save_mocks(mocks), "simpan");
-                }
-            }
-            MockEvent::Start(config) => this.start_mock(config, cx),
-            MockEvent::Stop(name) => this.stop_mock(name, cx),
-            MockEvent::CreateFromCollection(name) => {
-                this.create_mock_from_collection(name, cx);
-            }
-            MockEvent::CreateFromOpenApi(path) => this.create_mock_from_openapi(path, cx),
         });
         let sub_cookies = cx.subscribe(&cookies, |this, _, event, cx| match event {
             CookiesEvent::Changed(jar) => {
@@ -207,7 +162,7 @@ impl Shell {
                 this.settings.active_environment.clone_from(name);
                 this.persist_settings();
                 this.status_left = match name {
-                    Some(name) => format!("environment aktif: {name}").into(),
+                    Some(name) => format!("Environment aktif: {name}").into(),
                     None => "tanpa environment".into(),
                 };
                 cx.notify();
@@ -217,7 +172,7 @@ impl Shell {
                     Shell::report_save(&mut this.status_left, uc.execute_save(env), "simpan");
                 }
                 this.refresh_environments(cx);
-                this.status_left = format!("environment {} tersimpan", env.name).into();
+                this.status_left = format!("Environment {} tersimpan", env.name).into();
                 cx.notify();
             }
             EnvironmentsEvent::Delete(name) => {
@@ -246,7 +201,7 @@ impl Shell {
                     Shell::report_save(&mut this.status_left, uc.execute_clear(), "simpan");
                 }
                 this.refresh_history(cx);
-                this.status_left = "riwayat dibersihkan".into();
+                this.status_left = "Riwayat dibersihkan".into();
                 cx.notify();
             }
         });
@@ -287,7 +242,7 @@ impl Shell {
             theme,
             container,
             nav: NavState {
-                navigator: Navigator::new(SidebarSection::All),
+                navigator: Navigator::new(SidebarSection::Collections),
                 sidebar_pref: None,
                 viewport: (1280., 820.),
                 focus_cycle: 0,
@@ -301,29 +256,14 @@ impl Shell {
             panels: PanelViews {
                 collections,
                 runner,
-                mock,
-                git,
                 environments,
                 history,
                 cookies,
             },
-            ai: AiState {
-                api_key_text: settings.ai_api_key.clone(),
-                chat: Vec::new(),
-                input: String::new(),
-                status: String::new(),
-                endpoint_text: settings.ai_endpoint.clone(),
-                model_text: settings.ai_model.clone(),
-            },
-            specs: SpecState {
-                source_text: String::new(),
-                lines: Vec::new(),
-            },
             workspace: WorkspaceState {
                 registry,
                 name_text: String::new(),
-                docs_text: String::new(),
-                vars_text: String::new(),
+                menu_open: false,
                 collection_auth: Auth::None,
                 collection_context: None,
             },
@@ -348,9 +288,9 @@ impl Shell {
                 palette_query: String::new(),
                 palette_selected: 0,
                 notifications: Vec::new(),
-                terminal_input: String::new(),
-                terminal_output: Vec::new(),
-                terminal_rx: None,
+                palette_scroll: ScrollHandle::new(),
+                env_anchor: Rc::new(std::cell::Cell::new(None)),
+                overflow_anchor: Rc::new(std::cell::Cell::new(None)),
             },
             devtools: DevtoolsState {
                 app_logs: vec![format!(
@@ -367,7 +307,6 @@ impl Shell {
                 update_rx: None,
             },
             services: ServiceState {
-                mock_servers: BTreeMap::new(),
                 runner_stop: Arc::new(AtomicBool::new(false)),
                 runner_running: false,
                 watcher,
@@ -379,13 +318,11 @@ impl Shell {
             session,
             settings,
             focus: cx.focus_handle(),
-            status_left: "siap".into(),
+            status_left: "Siap".into(),
             status_right: "local-first".into(),
             _subscriptions: vec![
                 sub_collections,
-                sub_git,
                 sub_runner,
-                sub_mock,
                 sub_envs,
                 sub_history,
                 sub_cookies,
@@ -423,15 +360,15 @@ impl Shell {
         if let Some(mode) = SidebarSection::from_id(&shell.session.surface_mode.clone()) {
             shell.nav.go(mode);
         }
+        // Restore tersanitasi: id mode/panel lama yang sudah
+        // dihapus tidak ditemukan registry dan diabaikan
+        // (jatuh ke Koleksi); panel Runner kini tab sah.
         if let Some(panel) = PanelRoute::from_id(&shell.session.panel_all_tab.clone()) {
-            if panel != PanelRoute::All && panel != PanelRoute::Context {
-                shell.nav.all_tab = panel;
-            }
+            shell.nav.go(panel.section());
         }
         if let Some(section) = PrefSection::from_id(&shell.session.settings_section.clone()) {
             shell.settings_ui.navigator.replace(section);
         }
-        shell.sync_workspace_texts();
         shell.apply_dotenv(cx);
         shell.sync_editor_variables(cx);
         Shell::start_watcher_loop(cx);

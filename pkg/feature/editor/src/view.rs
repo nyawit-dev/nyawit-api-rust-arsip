@@ -27,6 +27,7 @@ impl EditorView {
             tests_script_text: String::new(),
             assertions_text: String::new(),
             docs_text: String::new(),
+            docs_preview: false,
             tags_text: String::new(),
             settings_text: settings_to_text(&RequestSettings::default()),
             examples: Vec::new(),
@@ -34,9 +35,15 @@ impl EditorView {
             table_mode: true,
             row_edit_text: String::new(),
             row_edit_target: None,
+            row_edit_cell: KvCell::Key,
+            row_edit_original: String::new(),
+            auth_edit: String::new(),
+            auth_edit_key: None,
+            url_scroll: Cell::new(0.),
+            row_scroll: Cell::new(0.),
             folder: None,
             gql_schema: None,
-            gql_status: "tekan Introspection untuk memuat skema".to_string(),
+            gql_status: "Tekan Introspection untuk memuat skema.".to_string(),
             gql_search: String::new(),
             gql_operation: GqlOperation::Query,
             gql_selected: BTreeSet::new(),
@@ -81,7 +88,7 @@ impl EditorView {
     /// Skema hasil introspection dari shell (docs + builder).
     pub fn set_graphql_schema(&mut self, schema: GqlSchema, cx: &mut Context<Self>) {
         self.gql_status = format!(
-            "skema dimuat: {} tipe, query={}",
+            "Skema dimuat: {} tipe, query {}.",
             schema.user_types().len(),
             schema.query_type.as_deref().unwrap_or("-")
         );
@@ -137,6 +144,7 @@ impl EditorView {
             Field::SettingsText => &self.settings_text,
             Field::RowEdit => &self.row_edit_text,
             Field::RawContentType => &self.raw_content_type,
+            Field::AuthKey(_) => &self.auth_edit,
         }
     }
     /// Daftar variabel aktif (nama, `preview_nilai`) dari shell untuk
@@ -241,6 +249,14 @@ impl EditorView {
         self.settings_text = settings_to_text(&request.settings);
         self.examples.clone_from(&request.examples);
         self.row_edit_target = None;
+        self.auth_edit.clear();
+        self.auth_edit_key = None;
+        self.url_scroll.set(0.);
+        self.row_scroll.set(0.);
+        if self.kind != RequestKind::GraphQl && self.tab == RequestTab::GraphQl {
+            self.tab = RequestTab::Params;
+        }
+        self.active = Field::Url;
         self.cursor = TextCursor::at_end(&self.url);
         self.dirty = false;
         cx.notify();

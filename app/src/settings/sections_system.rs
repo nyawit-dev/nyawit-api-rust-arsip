@@ -19,18 +19,15 @@ impl Shell {
                     ButtonVariant::Outlined,
                     Some(Icon::Globe),
                     format!(
-                        "Proxy: {} (klik ganti off/manual/system/pac)",
+                        "Mode proxy: {} (klik untuk ganti)",
                         self.settings.proxy_mode.label()
                     ),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.proxy_mode = this.settings.proxy_mode.next();
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.proxy_mode = this.settings.proxy_mode.next();
+                    this.persist_settings();
+                    cx.notify();
+                })),
             )
             .child(self.setting_field(
                 cx,
@@ -49,7 +46,7 @@ impl Shell {
             .child(self.setting_field(
                 cx,
                 "proxy-pac",
-                "Sumber PAC (path file .pac / URL http://...)",
+                "Sumber PAC (path file .pac / URL http://…)",
                 &self.settings_ui.proxy_pac_text.clone(),
                 SettingField::ProxyPac,
             ))
@@ -59,19 +56,16 @@ impl Shell {
                     "proxy-pac-pick",
                     ButtonVariant::Text,
                     Some(Icon::FolderOpen),
-                    "Pilih file .pac (native)...",
+                    "Pilih file .pac…",
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _, _, cx| {
-                        Shell::pick_path(true, false, "Pilih file PAC", cx, |this, path, cx| {
-                            this.settings_ui.proxy_pac_text = path;
-                            this.settings.proxy_mode = domain::models::ProxyMode::Pac;
-                            this.apply_settings_texts();
-                            cx.notify();
-                        });
-                    }),
-                ),
+                .on_click(cx.listener(|_this, _, _, cx| {
+                    Shell::pick_path(true, false, "Pilih file PAC", cx, |this, path, cx| {
+                        this.settings_ui.proxy_pac_text = path;
+                        this.settings.proxy_mode = domain::models::ProxyMode::Pac;
+                        this.apply_settings_texts();
+                        cx.notify();
+                    });
+                })),
             );
         panel
     }
@@ -96,12 +90,9 @@ impl Shell {
                     "ca-pick",
                     ButtonVariant::Text,
                     Some(Icon::FolderOpen),
-                    "Pilih file CA (native)...",
+                    "Pilih file CA…",
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _, _, cx| Shell::pick_cert_file(true, cx)),
-                ),
+                .on_click(cx.listener(|_this, _, _, cx| Shell::pick_cert_file(true, cx))),
             )
             .child(self.setting_field(
                 cx,
@@ -116,189 +107,9 @@ impl Shell {
                     "cert-pick",
                     ButtonVariant::Text,
                     Some(Icon::FolderOpen),
-                    "Pilih sertifikat klien (native)...",
+                    "Pilih sertifikat klien…",
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _, _, cx| Shell::pick_cert_file(false, cx)),
-                ),
-            );
-        panel
-    }
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn settings_arm_ai(
-        &self,
-        mut panel: gpui::Div,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let theme = self.theme;
-        let suggestions = domain::model_suggestions(&self.ai.model_text);
-        let mut suggestion_row = div().flex().flex_wrap().gap_1();
-        for (index, model) in suggestions.iter().take(8).enumerate() {
-            let model = (*model).to_string();
-            suggestion_row = suggestion_row.child(
-                components::filter_chip(
-                    &theme,
-                    format!("ai-model-suggest-{index}"),
-                    model.clone(),
-                    self.ai.model_text.trim() == model,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.ai.model_text.clone_from(&model);
-                        this.apply_settings_texts();
-                        cx.notify();
-                    }),
-                ),
-            );
-        }
-        panel = panel
-                .child(div().text_sm().text_color(theme.text_muted).child(
-                    "Asisten AI (beta): penyedia OpenAI-compatible. API key hanya di                          settings.yaml lokal, dimask di UI/log, tidak ikut export.                          Chat/generate/inline-assist di rail AI.",
-                ))
-                .child(self.setting_field(
-                    cx,
-                    "ai-endpoint",
-                    "Endpoint AI (https://…/v1)",
-                    &self.ai.endpoint_text.clone(),
-                    SettingField::AiEndpoint,
-                ))
-                .child(self.setting_field(
-                    cx,
-                    "ai-model",
-                    "Model AI (autocomplete di bawah)",
-                    &self.ai.model_text.clone(),
-                    SettingField::AiModel,
-                ))
-                .child(suggestion_row)
-                .child(self.setting_field(
-                    cx,
-                    "ai-api-key",
-                    &format!(
-                        "API key AI (tersimpan: {})",
-                        domain::mask_secret(&self.settings.ai_api_key)
-                    ),
-                    &self.ai.api_key_text.clone(),
-                    SettingField::AiApiKey,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .child(
-                            components::button(
-                                &theme,
-                                "ai-test",
-                                ButtonVariant::Outlined,
-                                Some(Icon::Plug),
-                                "Tes koneksi AI",
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.ai_test(cx)),
-                            ),
-                        )
-                        .child(
-                            components::button(
-                                &theme,
-                                "ai-open-panel",
-                                ButtonVariant::Tonal,
-                                Some(Icon::Bolt),
-                                "Buka panel AI",
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.nav.go(SidebarSection::Ai);
-                                    this.overlays.close(Overlay::Settings);
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
-                .child(
-                    widgets::toggle_row(
-                        &theme,
-                        "toggle-beta-ai",
-                        "Aktifkan asisten AI (beta)",
-                        self.settings.beta_ai_assistant,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.beta_ai_assistant = !this.settings.beta_ai_assistant;
-                            this.persist_settings();
-                            cx.notify();
-                        }),
-                    ),
-                );
-        if !self.ai.status.is_empty() {
-            panel = panel.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child(SharedString::from(self.ai.status.clone())),
-            );
-        }
-        panel
-    }
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn settings_arm_beta(
-        &self,
-        mut panel: gpui::Div,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let theme = self.theme;
-        panel = panel
-            .child(
-                widgets::toggle_row(
-                    &theme,
-                    "toggle-beta-mock",
-                    "Mock server (beta)",
-                    self.settings.beta_mock_server,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.beta_mock_server = !this.settings.beta_mock_server;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                widgets::toggle_row(
-                    &theme,
-                    "toggle-beta-ai-2",
-                    "Asisten AI (beta)",
-                    self.settings.beta_ai_assistant,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.beta_ai_assistant = !this.settings.beta_ai_assistant;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                widgets::toggle_row(
-                    &theme,
-                    "toggle-beta-apps",
-                    "Collection Apps HTML/JS (beta)",
-                    self.settings.beta_collection_apps,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.beta_collection_apps = !this.settings.beta_collection_apps;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
+                .on_click(cx.listener(|_this, _, _, cx| Shell::pick_cert_file(false, cx))),
             );
         panel
     }
@@ -317,10 +128,11 @@ impl Shell {
         panel = panel
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
+                    .text_color(theme.on_surface_variant)
                     .child(SharedString::from(format!(
-                        "Cache + exports: {:.1} KiB (collection/settings tidak disentuh)",
+                        "Cache + exports: {:.1} KiB (koleksi/pengaturan tidak disentuh)",
                         f64::from(u32::try_from(size).unwrap_or(u32::MAX)) / 1024.0
                     ))),
             )
@@ -337,12 +149,9 @@ impl Shell {
                             Some(Icon::FolderOpen),
                             "Buka folder data",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.execute_action(AppAction::OpenDataFolder, window, cx);
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.execute_action(AppAction::OpenDataFolder, window, cx);
+                        })),
                     )
                     .child(
                         components::button(
@@ -352,12 +161,9 @@ impl Shell {
                             Some(Icon::FolderOpen),
                             "Buka folder exports",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.execute_action(AppAction::OpenExportsFolder, window, cx);
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.execute_action(AppAction::OpenExportsFolder, window, cx);
+                        })),
                     )
                     .child(
                         components::button(
@@ -367,26 +173,23 @@ impl Shell {
                             Some(Icon::Trash),
                             "Bersihkan cache + exports",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                let result = this
-                                    .container
-                                    .storage
-                                    .as_ref()
-                                    .map(nyawit_core::Storage::clear_cache);
-                                this.status_left = match result {
-                                    Some(Ok(bytes)) => {
-                                        format!("cache dibersihkan ({bytes} byte bebas)").into()
-                                    }
-                                    Some(Err(error)) => {
-                                        format!("bersihkan cache gagal: {error}").into()
-                                    }
-                                    None => "storage tidak tersedia".into(),
-                                };
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let result = this
+                                .container
+                                .storage
+                                .as_ref()
+                                .map(nyawit_core::Storage::clear_cache);
+                            this.status_left = match result {
+                                Some(Ok(bytes)) => {
+                                    format!("Cache dibersihkan ({bytes} byte bebas)").into()
+                                }
+                                Some(Err(error)) => {
+                                    format!("Bersihkan cache gagal: {error}").into()
+                                }
+                                None => "Penyimpanan tidak tersedia".into(),
+                            };
+                            cx.notify();
+                        })),
                     ),
             );
         panel
@@ -397,7 +200,7 @@ impl Shell {
         mut panel: gpui::Div,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        panel = panel.child(self.render_about(cx));
+        panel = panel.child(self.render_about_inline(cx));
         panel
     }
 }

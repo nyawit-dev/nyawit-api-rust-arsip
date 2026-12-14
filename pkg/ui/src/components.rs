@@ -8,8 +8,19 @@
 //! aktif (radius/border/shadow/tipografi label).
 //!
 //! Pola: komponen interaktif mengembalikan `Stateful<Div>` ber-id;
-//! pemanggil memasang handler (`on_mouse_down(cx.listener(...))`)
-//! sendiri, jadi komponen tidak tahu logika aplikasi.
+//! pemanggil memasang handler sendiri, jadi komponen tidak tahu
+//! logika aplikasi.
+//!
+//! Kontrak aktivasi (Ronde 7): button/chip/icon-button/menu-item/
+//! switch/checkbox/select/tab WAJIB memakai `on_click`, bukan
+//! `on_mouse_down`. Renderer tidak bisa memasang `on_key_down`
+//! sendiri karena aksi milik pemanggil, tetapi GPUI memetakan
+//! Enter/Space pada elemen terfokus (`tab_index` 0 dari
+//! `focusable()`) menjadi `ClickEvent::Keyboard` untuk handler
+//! `on_click` — jadi satu handler melayani mouse + keyboard.
+//! `on_mouse_down` hanya untuk field teks (fokus/kursor), drag,
+//! dan baris yang butuh posisi mouse. Helper `on_activate` di
+//! bawah adalah bentuk bakunya.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -23,8 +34,32 @@ use gpui::{
 };
 
 use crate::icons::{icon, icon_size, Icon};
-use crate::style::{apply_shadow, bordered, NavPlacement};
-use crate::theme::{mix, state_layer, typography, Theme};
+use crate::style::{apply_shadow, bordered, focusable, NavPlacement};
+use crate::theme::{font, mix, motion, space, state_layer, typography, Theme};
+
+/// Ukuran kontrol desktop rapat: Md baku (button 28 /
+/// icon-button 24 / chip 24), Sm (24/22/20), Xs (20/20/20)
+/// untuk toolbar padat. Tinggi persis dari token `Density`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ControlSize {
+    Xs,
+    Sm,
+    #[default]
+    Md,
+}
+
+/// Pasang handler aktivasi baku pada kontrol terfokus:
+/// klik mouse DAN Enter/Space (dipetakan GPUI ke
+/// `ClickEvent::Keyboard`). Semua button/chip/icon-button
+/// memakai ini atau `.on_click(cx.listener(...))` langsung;
+/// jangan `on_mouse_down` (mouse-only).
+pub fn on_activate<V: 'static>(
+    element: Stateful<Div>,
+    cx: &mut gpui::Context<V>,
+    handler: impl Fn(&mut V, &gpui::ClickEvent, &mut Window, &mut gpui::Context<V>) + 'static,
+) -> Stateful<Div> {
+    element.on_click(cx.listener(handler))
+}
 
 /// Varian tombol (semantik bersama semua style).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,9 +81,52 @@ pub fn button(
     icon_kind: Option<Icon>,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    theme
-        .style()
-        .button(theme, id.into(), variant, icon_kind, text.into())
+    button_sized(theme, id, variant, icon_kind, text, ControlSize::Md, false)
+}
+
+/// Tombol dengan ukuran + disabled eksplisit. Disabled =
+/// redup, tanpa hover/active/cursor-pointer, keluar urutan
+/// Tab; handler pemanggil tetap wajib memeriksa kondisi yang
+/// sama (GPUI tidak memblokir klik).
+#[allow(clippy::too_many_arguments)]
+pub fn button_sized(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    variant: ButtonVariant,
+    icon_kind: Option<Icon>,
+    text: impl Into<SharedString>,
+    size: ControlSize,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().button_sized(
+        theme,
+        id.into(),
+        variant,
+        icon_kind,
+        text.into(),
+        size,
+        disabled,
+    )
+}
+
+/// Tombol ukuran baku dengan state disabled.
+pub fn button_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    variant: ButtonVariant,
+    icon_kind: Option<Icon>,
+    text: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    button_sized(
+        theme,
+        id,
+        variant,
+        icon_kind,
+        text,
+        ControlSize::Md,
+        disabled,
+    )
 }
 
 /// Varian icon button (semantik bersama semua style).
@@ -60,7 +138,8 @@ pub enum IconButtonVariant {
     Outlined,
 }
 
-/// Icon button style aktif 40x40; `selected` untuk toggle.
+/// Icon button style aktif 24x24 ikon 14 radius 4 transparan;
+/// `selected` untuk toggle.
 pub fn icon_button_variant(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -68,9 +147,55 @@ pub fn icon_button_variant(
     variant: IconButtonVariant,
     selected: bool,
 ) -> Stateful<Div> {
-    theme
-        .style()
-        .icon_button(theme, id.into(), icon_kind, variant, selected)
+    icon_button_sized(
+        theme,
+        id,
+        icon_kind,
+        variant,
+        selected,
+        ControlSize::Md,
+        false,
+    )
+}
+
+/// Icon button dengan ukuran (24/22/20) + disabled eksplisit.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button_sized(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    variant: IconButtonVariant,
+    selected: bool,
+    size: ControlSize,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().icon_button_sized(
+        theme,
+        id.into(),
+        icon_kind,
+        variant,
+        selected,
+        size,
+        disabled,
+    )
+}
+
+/// Icon button standar dengan state disabled.
+pub fn icon_button_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    disabled: bool,
+) -> Stateful<Div> {
+    icon_button_sized(
+        theme,
+        id,
+        icon_kind,
+        IconButtonVariant::Standard,
+        false,
+        ControlSize::Md,
+        disabled,
+    )
 }
 
 /// Icon button standar (paling umum: tutup, hapus, tambah).
@@ -78,27 +203,58 @@ pub fn icon_button(theme: &Theme, id: impl Into<ElementId>, icon_kind: Icon) -> 
     icon_button_variant(theme, id, icon_kind, IconButtonVariant::Standard, false)
 }
 
-/// Tombol aksi utama besar (Kirim/Hubungkan/Panggil) style aktif:
-/// tinggi 56, primary-container, ikon 24 + label.
+/// Tombol aksi utama (Kirim/Hubungkan/Panggil) style aktif:
+/// tinggi 32, primary-container, ikon 16 + label 12.
 pub fn extended_fab(
     theme: &Theme,
     id: impl Into<ElementId>,
     icon_kind: Icon,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    theme.style().fab(theme, id.into(), icon_kind, text.into())
+    extended_fab_disabled(theme, id, icon_kind, text, false)
 }
 
-/// Filter chip style aktif: terpilih ditandai ikon check.
+/// Extended FAB dengan state disabled (mis. saat mengirim).
+pub fn extended_fab_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    text: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme
+        .style()
+        .fab_disabled(theme, id.into(), icon_kind, text.into(), disabled)
+}
+
+/// Filter chip style aktif h24: terpilih flat surface0 +
+/// ikon check 12.
 pub fn filter_chip(
     theme: &Theme,
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    theme
-        .style()
-        .chip(theme, id.into(), None, text.into(), selected)
+    filter_chip_disabled(theme, id, text, selected, false)
+}
+
+/// Filter chip dengan state disabled.
+pub fn filter_chip_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().chip_sized(
+        theme,
+        id.into(),
+        None,
+        text.into(),
+        selected,
+        ControlSize::Md,
+        disabled,
+    )
 }
 
 /// Assist chip style aktif: ikon + label, tanpa state terpilih.
@@ -108,9 +264,48 @@ pub fn assist_chip(
     icon_kind: Icon,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    theme
-        .style()
-        .chip(theme, id.into(), Some(icon_kind), text.into(), false)
+    assist_chip_disabled(theme, id, icon_kind, text, false)
+}
+
+/// Assist chip dengan state disabled.
+pub fn assist_chip_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    text: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().chip_sized(
+        theme,
+        id.into(),
+        Some(icon_kind),
+        text.into(),
+        false,
+        ControlSize::Md,
+        disabled,
+    )
+}
+
+/// Chip dengan ukuran + disabled eksplisit.
+#[allow(clippy::too_many_arguments)]
+pub fn chip_sized(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Option<Icon>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    size: ControlSize,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().chip_sized(
+        theme,
+        id.into(),
+        icon_kind,
+        text.into(),
+        selected,
+        size,
+        disabled,
+    )
 }
 
 /// Varian kartu (semantik bersama semua style).
@@ -141,9 +336,21 @@ pub struct TextField<'a> {
     pub supporting: Option<&'a str>,
     pub leading: Option<Icon>,
     pub error: bool,
-    /// Baris tunggal ~40px tanpa label/supporting; label jadi
-    /// placeholder saat nilai kosong (URL bar, pencarian).
+    /// Baris tunggal rapat (h24; baku h30) tanpa
+    /// label/supporting; label jadi placeholder saat nilai
+    /// kosong (URL bar, pencarian).
     pub compact: bool,
+    /// Disabled: redup, tanpa kursor teks/Tab, kursor teks dan
+    /// seleksi tidak digambar. Handler pemanggil wajib
+    /// memeriksa kondisi yang sama.
+    pub disabled: bool,
+    /// Placeholder eksplisit saat nilai kosong (warna
+    /// `theme.placeholder`, #aaa @ 60% di default). Tanpa ini
+    /// field compact memakai label sebagai placeholder.
+    pub placeholder: Option<&'a str>,
+    /// Multiline mengisi panel (`flex_1`, tanpa cap tinggi)
+    /// alih-alih kotak tetap min116/max260.
+    pub fill: bool,
     /// Area teks multibaris (Body/Script/Headers/Vars): tidak
     /// memotong baris dengan ellipsis dan menyediakan scroll vertikal.
     pub multiline: bool,
@@ -174,6 +381,9 @@ impl<'a> TextField<'a> {
             leading: None,
             error: false,
             compact: false,
+            disabled: false,
+            placeholder: None,
+            fill: false,
             multiline: false,
             known_vars: None,
             selection: None,
@@ -230,9 +440,22 @@ pub fn m3_tab(
     text: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
+    m3_tab_disabled(theme, id, icon_kind, text, selected, false)
+}
+
+/// Tab/sub-tab dengan state disabled. Default style =
+/// filled chip rapat h28 (aktif flat surface0, teks 12/400).
+pub fn m3_tab_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Option<Icon>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    disabled: bool,
+) -> Stateful<Div> {
     theme
         .style()
-        .tab(theme, id.into(), icon_kind, text.into(), selected)
+        .tab_disabled(theme, id.into(), icon_kind, text.into(), selected, disabled)
 }
 
 /// Item navigation rail style aktif: indikator + ikon + label kecil.
@@ -261,13 +484,26 @@ pub fn navigation_drawer_item(
     text: impl Into<SharedString>,
     active: bool,
 ) -> Stateful<Div> {
-    theme.style().nav_item(
+    navigation_drawer_item_disabled(theme, id, icon_kind, text, active, false)
+}
+
+/// Item drawer (baris h32) dengan state disabled.
+pub fn navigation_drawer_item_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    text: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    theme.style().nav_item_disabled(
         theme,
         id.into(),
         NavPlacement::Drawer,
         icon_kind,
         text.into(),
         active,
+        disabled,
     )
 }
 
@@ -282,30 +518,38 @@ fn small_label(theme: &Theme, text: &str, color: Rgba) -> Div {
         .child(SharedString::from(tokens.transform_label(text)))
 }
 
-/// Switch mengikuti token style: track 52x32, radius chip style
-/// (pill di M3/glass/soft, kotak di brutalist/terminal, kecil di
-/// minimal), thumb + ikon check saat on.
+/// Switch rapat 36x20 thumb 12 radius penuh (kotak hanya di
+/// style bersudut keras), thumb sama besar di kedua state
+/// (tanpa lompatan layout), tanpa ikon check.
 pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    switch_disabled(theme, id, on, false)
+}
+
+/// Switch dengan state disabled.
+pub fn switch_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    on: bool,
+    disabled: bool,
+) -> Stateful<Div> {
     let tokens = theme.tokens();
+    let density = tokens.density;
     let track = if on {
         theme.primary
     } else {
         theme.surface_container_highest
     };
-    let thumb_color = if on { theme.on_primary } else { theme.outline };
-    let mut thumb = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(tokens.radius_chip))
-        .bg(thumb_color);
-    thumb = if on {
-        thumb
-            .size(px(24.))
-            .child(icon(Icon::Check, icon_size::SMALL, theme.primary))
+    let thumb_color = if on {
+        theme.on_primary
     } else {
-        thumb.size(px(16.))
+        theme.on_surface_variant
     };
+    let radius = if tokens.radius_chip == 0. { 0. } else { 999. };
+    let thumb = div()
+        .flex_none()
+        .size(px(density.switch_thumb))
+        .rounded(px(radius))
+        .bg(thumb_color);
     let hover = mix(track, theme.on_surface, state_layer::HOVER);
     let pressed = mix(track, theme.on_surface, state_layer::PRESSED);
     let mut element = div()
@@ -313,15 +557,19 @@ pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div
         .flex()
         .items_center()
         .flex_none()
-        .w(px(52.))
-        .h(px(32.))
-        .px_1()
-        .rounded(px(tokens.radius_chip))
+        .w(px(density.switch_w))
+        .h(px(density.switch_h))
+        .px(px(3.))
+        .rounded(px(radius))
         .bg(track)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
         .child(thumb);
+    if !disabled {
+        element = element
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed));
+    }
+    element = focusable(element, theme, track, theme.on_surface, disabled);
     element = if on {
         element.justify_end()
     } else {
@@ -333,44 +581,86 @@ pub fn switch(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<Div
     };
     if tokens.border_width >= 3. {
         element = bordered(element, 3., theme.outline);
+    } else if on {
+        element = bordered(
+            element,
+            1.,
+            gpui::Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: 0.,
+            },
+        );
     }
     element
 }
 
-/// Checkbox 18px mengikuti radius field style; tercentang =
-/// primary + ikon check.
+/// Checkbox 14px radius 2 border #555 (default);
+/// tercentang = primary + ikon check 11.
 pub fn checkbox(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
+    checkbox_disabled(theme, id, checked, false)
+}
+
+/// Checkbox dengan state disabled.
+pub fn checkbox_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+) -> Stateful<Div> {
     let tokens = theme.tokens();
-    let hover = mix(
-        theme.surface_container_low,
-        theme.primary,
-        state_layer::HOVER + 0.04,
-    );
-    let element = div()
+    let radius = if tokens.radius_field == 0. { 0. } else { 2. };
+    let base_bg = if checked {
+        theme.primary
+    } else {
+        gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 0.,
+        }
+    };
+    let hover = if checked {
+        mix(theme.primary, theme.on_primary, state_layer::HOVER)
+    } else {
+        theme.row_hover_bg
+    };
+    let pressed = mix(base_bg, theme.primary, state_layer::PRESSED);
+    let mut element = div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
         .flex_none()
-        .size(px(18.))
-        .rounded(px(tokens.radius_field.min(6.)))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover));
+        .size(px(tokens.density.checkbox))
+        .rounded(px(radius))
+        .bg(base_bg);
+    if !disabled {
+        element = element
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed));
+    }
+    element = focusable(element, theme, base_bg, theme.primary, disabled);
     if checked {
-        let checked = element
-            .bg(theme.primary)
-            .child(icon(Icon::Check, px(14.), theme.on_primary));
+        let checked = element.child(icon(Icon::Check, px(11.), theme.on_primary));
         if tokens.border_width >= 3. {
             bordered(checked, 3., theme.outline)
         } else {
-            checked
+            bordered(
+                checked,
+                1.,
+                gpui::Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.,
+                },
+            )
         }
     } else {
-        bordered(
-            element,
-            tokens.border_width.max(1.),
-            theme.on_surface_variant,
-        )
+        bordered(element, tokens.border_width.max(1.), theme.outline)
     }
 }
 
@@ -384,20 +674,83 @@ pub fn divider(theme: &Theme) -> Div {
         .bg(theme.outline_variant)
 }
 
-/// Badge kecil (error) untuk hitungan/status; radius chip style.
+/// Badge kecil (error) untuk hitungan/status: h16, font 11.
 pub fn badge(theme: &Theme, text: impl Into<SharedString>) -> Div {
+    badge_tone(theme, text, theme.error, theme.on_error)
+}
+
+/// Badge netral (flag Secure/HttpOnly, hitungan biasa):
+/// surface0 + teks sekunder, bukan merah error.
+pub fn badge_neutral(theme: &Theme, text: impl Into<SharedString>) -> Div {
+    badge_tone(theme, text, theme.row_selected_bg, theme.text_secondary)
+}
+
+fn badge_tone(theme: &Theme, text: impl Into<SharedString>, bg: Rgba, fg: Rgba) -> Div {
     let tokens = theme.tokens();
     let text: SharedString = text.into();
     div()
         .flex()
         .items_center()
         .justify_center()
+        .flex_none()
         .min_w(px(16.))
-        .h(px(16.))
-        .px_1()
-        .rounded(px(tokens.radius_chip))
-        .bg(theme.error)
-        .child(small_label(theme, &text, theme.on_error))
+        .h(px(tokens.density.badge_h))
+        .px(space::XS)
+        .rounded(px(tokens.radius_chip.min(4.)))
+        .bg(bg)
+        .child(small_label(theme, &text, fg))
+}
+
+/// Label method HTTP teks polos ala Bruno: lebar 52, font
+/// 11/600 uppercase, warna pastel method, tanpa latar chip —
+/// baris tree tidak lagi mewarisi tinggi chip.
+pub fn method_label(theme: &Theme, method: &str) -> Div {
+    div()
+        .flex_none()
+        .w(px(52.))
+        .truncate()
+        .text_size(theme.text(typography::LABEL_SMALL))
+        .line_height(theme.line(typography::LABEL_SMALL))
+        .font_weight(typography::WEIGHT_EMPHASIS)
+        .font_family(theme.tokens().label_font())
+        .text_color(theme.method_color(method))
+        .child(SharedString::from(method.to_uppercase()))
+}
+
+/// Label method ringkas (9px mono) untuk baris sangat padat.
+pub fn method_label_compact(theme: &Theme, method: &str) -> Div {
+    div()
+        .flex_none()
+        .truncate()
+        .px(space::XS)
+        .text_size(px(9. * theme.scale))
+        .line_height(px(12. * theme.scale))
+        .font_weight(typography::WEIGHT_EMPHASIS)
+        .font_family(font::MONO)
+        .text_color(theme.method_color(method))
+        .child(SharedString::from(method.to_uppercase()))
+}
+
+/// Teks body token (13/400) satu panggilan — pengganti
+/// `text_sm()` tailwind yang mengabaikan zoom/font settings.
+pub fn body_text(theme: &Theme, text: impl Into<SharedString>, color: Rgba) -> Div {
+    div()
+        .text_size(theme.text(typography::BODY_MEDIUM))
+        .line_height(theme.line(typography::BODY_MEDIUM))
+        .font_family(theme.tokens().label_font())
+        .text_color(color)
+        .child(text.into())
+}
+
+/// Teks label token (12/500) satu panggilan.
+pub fn label_text(theme: &Theme, text: impl Into<SharedString>, color: Rgba) -> Div {
+    div()
+        .text_size(theme.text(typography::LABEL_LARGE))
+        .line_height(theme.line(typography::LABEL_LARGE))
+        .font_weight(typography::WEIGHT_LABEL)
+        .font_family(theme.tokens().label_font())
+        .text_color(color)
+        .child(text.into())
 }
 
 /// Titik badge (indikator dirty/aktif tanpa angka).
@@ -411,7 +764,7 @@ pub fn section_title(theme: &Theme, icon_kind: Icon, text: &str) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap(space::SM)
         .child(icon(icon_kind, icon_size::MEDIUM, theme.primary))
         .child(
             div()
@@ -439,9 +792,9 @@ pub fn empty_state(theme: &Theme, icon_kind: Icon, title: &str, detail: &str) ->
         .flex_1()
         .min_h_0()
         .w_full()
-        .gap_2()
-        .px_4()
-        .py_6()
+        .gap(space::SM)
+        .px(space::LG)
+        .py(space::LG)
         .rounded(px(tokens.radius_card))
         .bg(theme.surface_container_low)
         .child(icon(icon_kind, icon_size::LARGE, theme.on_surface_variant))
@@ -473,10 +826,10 @@ pub fn empty_state_compact(theme: &Theme, icon_kind: Icon, title: &str, detail: 
         .flex()
         .flex_col()
         .items_center()
-        .gap_1()
+        .gap(space::XS)
         .w_full()
-        .px_3()
-        .py_3()
+        .px(space::MD)
+        .py(space::SM)
         .rounded(px(tokens.radius_card))
         .bg(theme.surface_container_low)
         .child(icon(icon_kind, icon_size::MEDIUM, theme.on_surface_variant))
@@ -506,7 +859,7 @@ pub fn loading_state(theme: &Theme, label: &str) -> Div {
     let dot = |id: &'static str, color: Rgba, phase: f32| {
         dot_badge(color).with_animation(
             id,
-            Animation::new(Duration::from_millis(900)).repeat_synced(),
+            Animation::new(Duration::from_millis(motion::PULSE_MS)).repeat_synced(),
             move |element, value| {
                 let wave = ((value + phase) % 1.0 * std::f32::consts::TAU).sin();
                 element.opacity(0.55 + 0.45 * wave)
@@ -516,9 +869,9 @@ pub fn loading_state(theme: &Theme, label: &str) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
-        .px_4()
-        .py_3()
+        .gap(space::SM)
+        .px(space::MD)
+        .py(space::SM)
         .child(dot("loading-dot-1", theme.primary, 0.0))
         .child(dot("loading-dot-2", theme.secondary, 0.33))
         .child(dot("loading-dot-3", theme.tertiary, 0.66))
@@ -531,8 +884,9 @@ pub fn loading_state(theme: &Theme, label: &str) -> Div {
         )
 }
 
-/// Banner error bersama dengan aksi coba lagi opsional; pemanggil
-/// memasang handler klik pada seluruh banner bila `retry` ada.
+/// Banner error bersama dengan aksi coba lagi opsional;
+/// pemanggil memasang handler klik pada seluruh banner bila
+/// `retry` ada (banner lalu masuk urutan Tab + focus ring).
 pub fn error_banner(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -540,17 +894,19 @@ pub fn error_banner(
     retry: bool,
 ) -> Stateful<Div> {
     let tokens = theme.tokens();
+    let bg = theme.error_container;
+    let hover = mix(theme.bg, theme.error, 0.22);
     let mut element = div()
         .id(id)
         .flex()
         .items_center()
-        .gap_3()
-        .px_4()
-        .py_3()
+        .gap(space::SM)
+        .px(space::MD)
+        .py(space::SM)
         .rounded(px(tokens.radius_card))
-        .bg(theme.error_container)
+        .bg(bg)
         .child(icon(
-            Icon::Close,
+            Icon::Alert,
             icon_size::MEDIUM,
             theme.on_error_container,
         ))
@@ -558,30 +914,58 @@ pub fn error_banner(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(theme.text(typography::BODY_MEDIUM))
-                .line_height(theme.line(typography::BODY_MEDIUM))
+                .text_size(theme.text(typography::BODY_SMALL))
+                .line_height(theme.line(typography::BODY_SMALL))
                 .text_color(theme.on_error_container)
                 .child(SharedString::from(message.to_string())),
         );
     if retry {
-        element = element.cursor_pointer().child(small_label(
-            theme,
-            "Coba lagi",
-            theme.on_error_container,
-        ));
+        element = element
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(small_label(theme, "Coba lagi", theme.on_error_container));
+        element = focusable(element, theme, bg, theme.error, false);
+        element = bordered(
+            element,
+            1.,
+            gpui::Rgba {
+                r: 0.,
+                g: 0.,
+                b: 0.,
+                a: 0.,
+            },
+        );
     }
     element
 }
 
-/// Pegangan splitter panel (drag oleh shell): garis tipis dengan
-/// area tangkap 8px + kursor resize.
+/// Pegangan splitter panel (drag oleh shell): garis terlihat
+/// 1px di tengah area tangkap 8px, hover menebalkan warna
+/// (bukan blok 8px), kursor resize.
 pub fn splitter(theme: &Theme, id: impl Into<ElementId>, vertical: bool) -> Stateful<Div> {
-    let hover = mix(theme.outline_variant, theme.primary, 0.45);
+    let line = theme.outline_variant;
+    let hover = theme.border;
+    let inner = if vertical {
+        div()
+            .w(px(1.))
+            .h_full()
+            .bg(line)
+            .group_hover("nyawit-splitter", move |s| s.bg(hover))
+    } else {
+        div()
+            .h(px(1.))
+            .w_full()
+            .bg(line)
+            .group_hover("nyawit-splitter", move |s| s.bg(hover))
+    };
     let element = div()
         .id(id)
+        .group("nyawit-splitter")
+        .flex()
+        .items_center()
+        .justify_center()
         .flex_none()
-        .bg(theme.outline_variant)
-        .hover(move |s| s.bg(hover));
+        .child(inner);
     if vertical {
         element
             .w(px(8.))
@@ -608,16 +992,37 @@ impl gpui::Render for TooltipView {
         _cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let tokens = self.theme.tokens();
-        div()
-            .px_3()
-            .py_2()
-            .rounded(px(tokens.radius_chip))
-            .bg(self.theme.inverse_surface)
-            .text_size(self.theme.text(typography::LABEL_MEDIUM))
-            .line_height(self.theme.line(typography::LABEL_MEDIUM))
-            .font_family(tokens.label_font())
-            .text_color(self.theme.inverse_on_surface)
-            .child(self.text.clone())
+        // Tooltip gelap rapat ala Bruno: mantle + border #333,
+        // pad 4/8, font 11. Style terang memakai inverse.
+        let is_light = (self.theme.bg.r + self.theme.bg.g + self.theme.bg.b) > 1.5;
+        let (bg, fg, border) = if is_light {
+            (
+                self.theme.inverse_surface,
+                self.theme.inverse_on_surface,
+                self.theme.inverse_surface,
+            )
+        } else {
+            (
+                self.theme.mantle,
+                self.theme.text,
+                self.theme.outline_variant,
+            )
+        };
+        bordered(
+            div()
+                .max_w(px(320.))
+                .px(space::SM)
+                .py(space::XS)
+                .rounded(px(tokens.radius_chip.min(4.)))
+                .bg(bg)
+                .text_size(self.theme.text(typography::LABEL_SMALL))
+                .line_height(self.theme.line(typography::LABEL_SMALL))
+                .font_family(tokens.label_font())
+                .text_color(fg)
+                .child(self.text.clone()),
+            1.,
+            border,
+        )
     }
 }
 
@@ -648,12 +1053,51 @@ pub fn icon_button_tooltip(
     with_tooltip(icon_button(theme, id, icon_kind), theme, tooltip)
 }
 
+/// Icon button + tooltip dengan ukuran + disabled eksplisit.
+pub fn icon_button_tooltip_sized(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Icon,
+    tooltip: impl Into<SharedString>,
+    size: ControlSize,
+    disabled: bool,
+) -> Stateful<Div> {
+    with_tooltip(
+        icon_button_sized(
+            theme,
+            id,
+            icon_kind,
+            IconButtonVariant::Standard,
+            false,
+            size,
+            disabled,
+        ),
+        theme,
+        tooltip,
+    )
+}
+
 /// Kontainer scroll vertikal untuk daftar/body panjang
 /// (putaran poles A): tinggi maks + overflow scroll GPUI.
 pub fn scroll_area(id: impl Into<ElementId>, max_height: f32, child: Div) -> Stateful<Div> {
     div()
         .id(id)
         .max_h(px(max_height))
+        .overflow_y_scroll()
+        .child(child)
+}
+
+/// Kontainer scroll yang MENGISI sisa pane (`flex_1` + `min_h_0`),
+/// tanpa cap tinggi tetap: log/daftar panjang memakai seluruh
+/// tinggi jendela, bukan berhenti di angka px. Induk wajib
+/// kolom flex setinggi pane (`h_full`/`min_h_0`).
+pub fn scroll_fill(id: impl Into<ElementId>, child: Div) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .min_w_0()
         .overflow_y_scroll()
         .child(child)
 }
@@ -803,7 +1247,7 @@ pub fn overlay_menu_at(
 /// anak `div().relative()` yang membungkus trigger saja. Titik
 /// acuan adalah sudut kiri-atas pembungkus, jadi `offset` harus
 /// menyertakan tinggi trigger untuk penempatan di bawahnya
-/// (mis. trigger 40px: `point(px(0.), px(46.))`, anchor
+/// (mis. trigger 28px: `point(px(0.), px(34.))`, anchor
 /// `Anchor::TopLeft`). Hanya sejajar-kiri yang masuk akal di sini;
 /// untuk sejajar-kanan pakai `overlay_menu` dengan bounds.
 pub fn overlay_in_place(
@@ -821,26 +1265,70 @@ pub fn overlay_in_place(
     .with_priority(1)
 }
 
-/// Permukaan panel menu/popover style aktif: radius kartu,
-/// surface-container-high, shadow level 2, border mengikuti
-/// bahasa style, padding rapat 4px, lebar minimum 220px dan
-/// tinggi maksimum 420px (isi di dalamnya yang scroll bila
-/// perlu). `occlude` agar klik tidak tembus ke konten di bawah.
+/// Permukaan panel menu/popover style aktif: pad 4, radius
+/// kartu, lebar minimum 220 dan maksimum 360, tinggi maksimum
+/// 420. Default style: bg mantle #222224 + border #333 +
+/// TANPA shadow (dropdown flat ala Bruno); style lain
+/// mempertahankan bahasa shadow-nya. `occlude` agar klik
+/// tidak tembus ke konten di bawah.
 pub fn menu_panel(theme: &Theme) -> Div {
+    menu_panel_inner(theme, Some(220.), Some(360.), Some(420.), false)
+}
+
+/// Panel menu dengan ukuran eksplisit pemanggil: `max_w`/
+/// `max_h` `None` = tanpa clamp (dialog/palette lebar tidak
+/// lagi diam-diam terpotong ke 360x420).
+pub fn menu_panel_sized(
+    theme: &Theme,
+    min_w: Option<f32>,
+    max_w: Option<f32>,
+    max_h: Option<f32>,
+) -> Div {
+    menu_panel_inner(theme, min_w, max_w, max_h, false)
+}
+
+/// Panel dialog selebar `width` persis (tanpa clamp maksimum,
+/// tanpa cap tinggi), shadow level 2 — untuk palette,
+/// changelog, notifikasi, dan dialog lain yang meminta lebar
+/// sendiri.
+pub fn dialog_panel(theme: &Theme, width: f32) -> Div {
+    menu_panel_inner(theme, Some(width), None, None, true).w(px(width))
+}
+
+fn menu_panel_inner(
+    theme: &Theme,
+    min_w: Option<f32>,
+    max_w: Option<f32>,
+    max_h: Option<f32>,
+    dialog: bool,
+) -> Div {
     let tokens = theme.tokens();
+    let is_default = tokens.palette.style_id == crate::style::StyleId::Material3;
     let mut element = div()
         .flex()
         .flex_col()
-        .gap_1()
-        .p_1()
-        .min_w(px(220.))
-        .max_w(px(360.))
-        .max_h(px(420.))
+        .gap_0()
+        .p(space::XS)
         .overflow_hidden()
         .rounded(px(tokens.radius_card))
-        .bg(theme.surface_container_high)
+        .bg(if is_default {
+            theme.mantle
+        } else {
+            theme.surface_container_high
+        })
         .occlude();
-    element = apply_shadow(element, &tokens, theme, 2);
+    if let Some(min_w) = min_w {
+        element = element.min_w(px(min_w));
+    }
+    if let Some(max_w) = max_w {
+        element = element.max_w(px(max_w));
+    }
+    if let Some(max_h) = max_h {
+        element = element.max_h(px(max_h));
+    }
+    if dialog || !is_default {
+        element = apply_shadow(element, &tokens, theme, 2);
+    }
     let border = if tokens.border_width >= 3. {
         theme.outline
     } else {
@@ -849,9 +1337,10 @@ pub fn menu_panel(theme: &Theme) -> Div {
     bordered(element, tokens.border_width.max(1.), border)
 }
 
-/// Baris item menu: ikon opsional + label truncate + centang
-/// pelepah bila terpilih. Hover/pressed memakai state layer M3;
-/// `danger` mewarnai teks/ikon error (aksi hapus).
+/// Baris item menu h28 font 12 ikon 14: ikon opsional + label
+/// truncate + centang bila terpilih. Terpilih = flat
+/// surface0, hover = satu langkah lebih terang; `danger`
+/// mewarnai teks/ikon error (aksi hapus).
 pub fn menu_item(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -859,7 +1348,19 @@ pub fn menu_item(
     text: impl Into<SharedString>,
     selected: bool,
 ) -> Stateful<Div> {
-    menu_item_tone(theme, id, icon_kind, text, selected, false)
+    menu_item_tone(theme, id, icon_kind, text, selected, false, false)
+}
+
+/// Item menu dengan state disabled.
+pub fn menu_item_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_kind: Option<Icon>,
+    text: impl Into<SharedString>,
+    selected: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    menu_item_tone(theme, id, icon_kind, text, selected, false, disabled)
 }
 
 /// Varian `menu_item` dengan nada bahaya untuk aksi destruktif.
@@ -869,7 +1370,7 @@ pub fn menu_item_danger(
     icon_kind: Option<Icon>,
     text: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    menu_item_tone(theme, id, icon_kind, text, false, true)
+    menu_item_tone(theme, id, icon_kind, text, false, true, false)
 }
 
 fn menu_item_tone(
@@ -879,41 +1380,57 @@ fn menu_item_tone(
     text: impl Into<SharedString>,
     selected: bool,
     danger: bool,
+    disabled: bool,
 ) -> Stateful<Div> {
     let tokens = theme.tokens();
     let text: SharedString = text.into();
-    let fg = if danger {
-        theme.error
-    } else if selected {
-        theme.on_secondary_container
-    } else {
-        theme.on_surface
-    };
+    let fg = if danger { theme.error } else { theme.text };
     let bg = if selected {
-        theme.secondary_container
+        theme.row_selected_bg
     } else {
-        theme.surface_container_high
+        gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 0.,
+        }
     };
-    let hover = mix(bg, fg, state_layer::HOVER);
-    let pressed = mix(bg, fg, state_layer::PRESSED + 0.04);
+    let hover = if selected {
+        mix(bg, fg, state_layer::HOVER)
+    } else {
+        theme.row_selected_bg
+    };
+    let pressed = mix(theme.row_selected_bg, fg, state_layer::PRESSED);
     let mut element = div()
         .id(id)
         .flex()
         .items_center()
-        .gap_3()
-        .h(px(40.))
-        .px_3()
-        .rounded(px((tokens.radius_card - 4.).max(2.)))
-        .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)))
-        .tab_index(0);
+        .gap(space::SM)
+        .h(px(tokens.density.menu_item_h))
+        .px(px(10.))
+        .rounded(px((tokens.radius_card - 2.).max(2.)))
+        .bg(bg);
+    if !disabled {
+        element = element
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed));
+    }
+    element = focusable(element, theme, bg, fg, disabled);
+    element = bordered(
+        element,
+        1.,
+        gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 0.,
+        },
+    );
     if let Some(icon_kind) = icon_kind {
         element = element.child(icon(
             icon_kind,
-            icon_size::MEDIUM,
+            icon_size::SMALL,
             if danger { fg } else { theme.on_surface_variant },
         ));
     }
@@ -922,27 +1439,27 @@ fn menu_item_tone(
             .flex_1()
             .min_w(px(0.))
             .truncate()
-            .text_size(theme.text(typography::BODY_MEDIUM))
-            .line_height(theme.line(typography::BODY_MEDIUM))
+            .text_size(theme.text(typography::BODY_SMALL))
+            .line_height(theme.line(typography::BODY_SMALL))
             .font_family(tokens.label_font())
             .text_color(fg)
             .child(SharedString::from(tokens.transform_label(&text))),
     );
     if selected {
-        element = element.child(icon(Icon::Check, icon_size::MEDIUM, fg));
+        element = element.child(icon(Icon::Check, icon_size::SMALL, fg));
     }
     element
 }
 
 /// Garis pemisah antar-grup item menu (margin vertikal 4px).
 pub fn menu_separator(theme: &Theme) -> Div {
-    div().py_1().child(divider(theme))
+    div().py(space::XS).child(divider(theme))
 }
 
-/// Pemicu dropdown/select style aktif: label kecil di atas nilai
-/// terpilih + chevron pelepah (berbalik saat terbuka). Pasangan
-/// baku `overlay_menu`: klik membuka menu overlay, bukan
-/// memperluas layout. Tinggi 56px menyamai text field.
+/// Pemicu dropdown/select rapat h30: label kecil + nilai
+/// 12px sebaris + chevron 14 (berbalik saat terbuka), px8,
+/// radius field, border #444; terbuka = border primary 1px
+/// (lebar tidak tumbuh). Pasangan baku `overlay_menu`.
 pub fn select_trigger(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -950,46 +1467,49 @@ pub fn select_trigger(
     value: impl Into<SharedString>,
     open: bool,
 ) -> Stateful<Div> {
+    select_trigger_disabled(theme, id, label, value, open, false)
+}
+
+/// Select trigger dengan state disabled.
+pub fn select_trigger_disabled(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    label: &str,
+    value: impl Into<SharedString>,
+    open: bool,
+    disabled: bool,
+) -> Stateful<Div> {
     let tokens = theme.tokens();
     let value: SharedString = value.into();
-    let bg = theme.surface_container_low;
-    let hover = mix(bg, theme.on_surface, state_layer::HOVER);
-    let pressed = mix(bg, theme.on_surface, state_layer::PRESSED);
-    let border_color = if open {
-        theme.primary
-    } else {
-        theme.outline_variant
+    let bg = gpui::Rgba {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.,
     };
-    let element = div()
+    let hover = theme.row_hover_bg;
+    let pressed = mix(theme.row_hover_bg, theme.on_surface, state_layer::PRESSED);
+    let border_color = if open { theme.primary } else { theme.border };
+    let mut element = div()
         .id(id)
         .flex()
         .items_center()
-        .gap_2()
-        .min_h(px(56.))
-        .px_4()
-        .py_2()
-        .rounded(px(tokens.radius_field.max(6.)))
+        .gap(space::SM)
+        .h(px(tokens.density.field_h))
+        .px(space::SM)
+        .rounded(px(tokens.radius_field))
         .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+        .child(small_label(theme, label, theme.on_surface_variant))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(small_label(theme, label, theme.on_surface_variant))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(theme.text(typography::BODY_LARGE))
-                        .line_height(theme.line(typography::BODY_LARGE))
-                        .font_family(tokens.label_font())
-                        .text_color(theme.on_surface)
-                        .child(value),
-                ),
+                .truncate()
+                .text_size(theme.text(typography::BODY_SMALL))
+                .line_height(theme.line(typography::BODY_SMALL))
+                .font_family(tokens.label_font())
+                .text_color(theme.on_surface)
+                .child(value),
         )
         .child(icon(
             if open {
@@ -997,21 +1517,95 @@ pub fn select_trigger(
             } else {
                 Icon::ChevronDown
             },
-            icon_size::MEDIUM,
+            icon_size::SMALL,
             if open {
                 theme.primary
             } else {
                 theme.on_surface_variant
             },
         ));
+    if !disabled {
+        element = element
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed));
+    }
+    element = focusable(element, theme, bg, theme.on_surface, disabled);
+    bordered(element, tokens.border_width.max(1.), border_color)
+}
+
+/// Stepper rapat: tombol kurang/lebih 24px + nilai tengah
+/// min-w 48 font 12, satu grup border radius field h30.
+/// Handler dipasang di sini karena pemanggil tidak bisa
+/// menempelkan dua handler ke anak elemen yang sudah jadi;
+/// `cx.listener(...)` cocok dengan tanda tangan ini.
+pub fn stepper(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    on_decrement: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_increment: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    stepper_with_state(theme, id, value, false, false, on_decrement, on_increment)
+}
+
+/// Stepper dengan state disabled per sisi (mis. di batas
+/// min/maks nilai).
+#[allow(clippy::too_many_arguments)]
+pub fn stepper_with_state(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    decrement_disabled: bool,
+    increment_disabled: bool,
+    on_decrement: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_increment: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let tokens = theme.tokens();
+    let id: ElementId = id.into();
+    let decrement = icon_button_sized(
+        theme,
+        (id.clone(), "dec"),
+        Icon::ChevronLeft,
+        IconButtonVariant::Standard,
+        false,
+        ControlSize::Md,
+        decrement_disabled,
+    )
+    .on_click(on_decrement);
+    let increment = icon_button_sized(
+        theme,
+        (id, "inc"),
+        Icon::ChevronRight,
+        IconButtonVariant::Standard,
+        false,
+        ControlSize::Md,
+        increment_disabled,
+    )
+    .on_click(on_increment);
     bordered(
-        element,
-        if open {
-            tokens.border_width.max(2.)
-        } else {
-            tokens.border_width.max(1.)
-        },
-        border_color,
+        div()
+            .flex()
+            .items_center()
+            .gap_0()
+            .h(px(tokens.density.field_h))
+            .px(space::XS)
+            .rounded(px(tokens.radius_field))
+            .child(decrement)
+            .child(
+                div()
+                    .min_w(px(48.))
+                    .text_center()
+                    .truncate()
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
+                    .font_family(tokens.label_font())
+                    .text_color(theme.on_surface)
+                    .child(value.into()),
+            )
+            .child(increment),
+        tokens.border_width.max(1.),
+        theme.border,
     )
 }
 
@@ -1022,7 +1616,7 @@ pub fn select_trigger(
 pub fn fade_slide_in(id: impl Into<ElementId>, element: Div) -> AnimationElement<Div> {
     element.with_animation(
         id,
-        Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(motion::ENTER_MS)).with_easing(ease_out_quint()),
         // Geser lewat `top` relatif (bukan margin) agar ukuran
         // terukur anchored tidak berubah selama animasi.
         |element, value| {
@@ -1156,7 +1750,8 @@ pub fn ellipsis(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ellipsis, Breakpoint, OverlayPlacement};
+    use super::*;
+    use crate::style::StyleId;
     use gpui::{px, Anchor};
 
     #[test]
@@ -1184,6 +1779,54 @@ mod tests {
         assert_eq!(anchor, Anchor::TopRight);
         let (_, _, offset) = OverlayPlacement::AboveStart.corners();
         assert_eq!(offset.y, px(-6.));
+    }
+
+    #[test]
+    fn semua_komponen_terbangun_di_semua_style() {
+        for id in StyleId::ALL {
+            let theme = Theme::for_style(id);
+            for disabled in [false, true] {
+                let _ = button_sized(
+                    &theme,
+                    "b",
+                    ButtonVariant::Filled,
+                    Some(Icon::Send),
+                    "Kirim",
+                    ControlSize::Sm,
+                    disabled,
+                );
+                let _ = icon_button_disabled(&theme, "i", Icon::Close, disabled);
+                let _ = extended_fab_disabled(&theme, "f", Icon::Send, "Kirim", disabled);
+                let _ = filter_chip_disabled(&theme, "c", "Filter", true, disabled);
+                let _ = m3_tab_disabled(&theme, "t", Some(Icon::Code), "Params", true, disabled);
+                let _ = navigation_drawer_item_disabled(
+                    &theme,
+                    "n",
+                    Icon::Folder,
+                    "Koleksi",
+                    true,
+                    disabled,
+                );
+                let _ = switch_disabled(&theme, "s", true, disabled);
+                let _ = checkbox_disabled(&theme, "k", true, disabled);
+                let _ = menu_item_disabled(&theme, "m", Some(Icon::Copy), "Salin", true, disabled);
+                let _ = select_trigger_disabled(&theme, "sel", "Env", "Prod", true, disabled);
+                let mut spec = TextField::new("Nama", "", false);
+                spec.disabled = disabled;
+                spec.placeholder = Some("cth. Production");
+                let _ = outlined_text_field(&theme, "field", &spec);
+            }
+            let _ = menu_panel(&theme);
+            let _ = menu_panel_sized(&theme, Some(220.), None, None);
+            let _ = dialog_panel(&theme, 640.);
+            let _ = method_label(&theme, "PATCH");
+            let _ = badge_neutral(&theme, "Secure");
+            let _ = stepper(&theme, "step", "30s", |_, _, _| {}, |_, _, _| {});
+            assert_eq!(theme.tokens().density.button_h, 28.);
+            assert_eq!(theme.tokens().density.icon_button, 24.);
+            assert_eq!(theme.tokens().density.field_h, 30.);
+            assert_eq!(theme.tokens().density.menu_item_h, 28.);
+        }
     }
 
     #[test]

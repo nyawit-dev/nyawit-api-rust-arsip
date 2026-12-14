@@ -12,23 +12,25 @@ pub fn section_title(theme: &Theme, label: &str) -> gpui::Div {
 
 /// Viewer response: kartu outlined mono yang mengisi ruang
 /// tersisa; isi panjang scroll horizontal+vertikal di dalam
-/// kartu (bukan meluber), tinggi dibatasi agar panel lain
-/// tetap terlihat di jendela pendek.
+/// kartu (satu-satunya scroll di region ini, tanpa cap tinggi
+/// tetap yang menyisakan ruang mati).
 pub fn response_viewer(
     theme: &Theme,
     id: &'static str,
     text: SharedString,
     known_vars: &[String],
 ) -> gpui::Div {
-    div().flex_1().min_w_0().w_full().child(
+    div().flex_1().min_h_0().min_w_0().w_full().flex().child(
         components::card(theme, CardVariant::Outlined)
             .id(id)
+            .flex_1()
+            .min_h_0()
             .w_full()
-            .max_h(gpui::px(420.))
             .overflow_scroll()
             .whitespace_nowrap()
             .font_family(font::MONO)
-            .text_sm()
+            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
             .text_color(theme.on_surface)
             .child(::ui::highlighted_text(theme, text, known_vars)),
     )
@@ -67,41 +69,37 @@ pub fn token_span(
         ))
 }
 
-/// Tombol ikon ringkas 28px untuk toolbar response satu baris
-/// (icon button bersama 40px terlalu lebar/tinggi di sini);
-/// radius/hover mengikuti token style aktif, label aksi ada
-/// di tooltip.
+/// Tombol ikon toolbar response: icon-button bersama pkg/ui
+/// (state hover/active/focus/disabled dari kontrak style);
+/// `selected` = varian tonal, `disabled` redup tanpa
+/// hover/cursor dan tooltip menjelaskan alasannya.
 pub fn toolbar_icon(
     theme: &Theme,
     id: &'static str,
     icon_kind: Icon,
     tooltip: &str,
     selected: bool,
+    disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let tokens = theme.tokens();
-    let (bg, fg) = if selected {
-        (theme.secondary_container, theme.on_secondary_container)
+    let tooltip = if disabled {
+        format!("{tooltip} (belum ada response)")
     } else {
-        (theme.surface_container_low, theme.on_surface_variant)
+        tooltip.to_string()
     };
-    let hover = ::ui::theme::mix(bg, fg, ::ui::theme::state_layer::HOVER);
     components::with_tooltip(
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_none()
-            .size(gpui::px(28.))
-            .rounded(gpui::px(tokens.radius_chip))
-            .bg(bg)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .child(::ui::icons::icon(
-                icon_kind,
-                ::ui::icons::icon_size::SMALL,
-                fg,
-            )),
+        components::icon_button_sized(
+            theme,
+            id,
+            icon_kind,
+            if selected {
+                components::IconButtonVariant::Tonal
+            } else {
+                components::IconButtonVariant::Standard
+            },
+            selected,
+            ::ui::ControlSize::Md,
+            disabled,
+        ),
         theme,
         tooltip,
     )
@@ -114,6 +112,7 @@ pub fn mode_tab(
     id: String,
     label: &str,
     selected: bool,
+    disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let tokens = theme.tokens();
     let (bg, fg) = if selected {
@@ -122,26 +121,39 @@ pub fn mode_tab(
         (theme.surface_container_low, theme.on_surface_variant)
     };
     let hover = ::ui::theme::mix(bg, fg, ::ui::theme::state_layer::HOVER);
-    div()
+    let pressed = ::ui::theme::mix(bg, fg, ::ui::theme::state_layer::PRESSED);
+    let mut tab = div()
         .id(id)
         .flex()
         .items_center()
         .flex_none()
-        .h(gpui::px(28.))
+        .h(gpui::px(tokens.density.chip_h))
         .px_2()
         .rounded(gpui::px(tokens.radius_chip))
-        .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .truncate()
-                .font_family(tokens.label_font())
-                .text_size(theme.text(::ui::theme::typography::LABEL_MEDIUM))
-                .line_height(theme.line(::ui::theme::typography::LABEL_MEDIUM))
-                .text_color(fg)
-                .child(SharedString::from(tokens.transform_label(label))),
-        )
+        .border_1()
+        .border_color(gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 0.,
+            a: 0.,
+        })
+        .bg(bg);
+    if !disabled {
+        tab = tab
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed));
+    }
+    let tab = ::ui::focusable(tab, theme, bg, fg, disabled);
+    tab.child(
+        div()
+            .truncate()
+            .font_family(tokens.label_font())
+            .text_size(theme.text(::ui::theme::typography::LABEL_MEDIUM))
+            .line_height(theme.line(::ui::theme::typography::LABEL_MEDIUM))
+            .text_color(fg)
+            .child(SharedString::from(tokens.transform_label(label))),
+    )
 }
 
 /// Pencarian body ringkas di toolbar: lebar menyusut (truncate)
@@ -153,6 +165,7 @@ pub fn search_input(
     active: bool,
     cursor: Option<::ui::TextCursor>,
     text_bounds: &std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    disabled: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let tokens = theme.tokens();
     let shown = if value.is_empty() {
@@ -211,7 +224,7 @@ pub fn search_input(
                 .bg(theme.primary),
         );
     }
-    div()
+    let mut input = div()
         .id(id)
         .flex()
         .items_center()
@@ -219,7 +232,7 @@ pub fn search_input(
         .flex_shrink(1.)
         .min_w(gpui::px(72.))
         .w(gpui::px(160.))
-        .h(gpui::px(28.))
+        .h(gpui::px(24.))
         .px_2()
         .rounded(gpui::px(tokens.radius_field))
         .border_1()
@@ -228,8 +241,13 @@ pub fn search_input(
         } else {
             theme.outline_variant
         })
-        .bg(theme.surface_container_low)
-        .cursor_text()
+        .bg(theme.surface_container_low);
+    if disabled {
+        input = input.opacity(0.45);
+    } else {
+        input = input.cursor_text();
+    }
+    input
         .child(::ui::icons::icon(
             Icon::Search,
             ::ui::icons::icon_size::SMALL,

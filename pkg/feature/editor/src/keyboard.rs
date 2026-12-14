@@ -1,4 +1,6 @@
-//! Modul: `keyboard` (pecahan lib.rs tahap 2, mekanis).
+//! Keyboard editor: urutan Tab antar-field (termasuk field
+//! Auth berlabel dan sel grid KV), edit teks lewat
+//! `ui::apply_text_key`, Enter/Escape kontekstual.
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
@@ -22,8 +24,10 @@ impl EditorView {
             Field::SettingsText => &mut self.settings_text,
             Field::RowEdit => &mut self.row_edit_text,
             Field::RawContentType => &mut self.raw_content_type,
+            Field::AuthKey(_) => &mut self.auth_edit,
         }
     }
+
     pub(crate) fn is_multiline(field: Field) -> bool {
         !matches!(
             field,
@@ -32,7 +36,18 @@ impl EditorView {
                 | Field::Tags
                 | Field::RowEdit
                 | Field::RawContentType
+                | Field::AuthKey(_)
         )
+    }
+
+    /// Tulis buffer field aktif (sel grid KV / field Auth)
+    /// balik ke teks barisnya setelah perubahan teks.
+    pub(crate) fn sync_active_buffer(&mut self) {
+        match self.active {
+            Field::RowEdit => self.sync_row_edit(),
+            Field::AuthKey(_) => self.sync_auth_buffer(),
+            _ => {}
+        }
     }
 
     pub(crate) fn auto_body_kind_if_needed(&mut self) {
@@ -51,58 +66,124 @@ impl EditorView {
         }
     }
 
+    fn tab_for_field(field: Field) -> RequestTab {
+        match field {
+            Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
+            Field::Headers => RequestTab::Headers,
+            Field::Vars => RequestTab::Vars,
+            Field::Auth | Field::AuthKey(_) => RequestTab::Auth,
+            Field::Body | Field::RawContentType => RequestTab::Body,
+            Field::PreScript | Field::PostScript => RequestTab::Script,
+            Field::TestsScript => RequestTab::Tests,
+            Field::Assertions => RequestTab::Assertions,
+            Field::GraphQlSearch => RequestTab::GraphQl,
+            Field::Docs => RequestTab::Docs,
+            Field::Tags | Field::SettingsText => RequestTab::Settings,
+        }
+    }
+
+    /// Urutan Tab hanya field yang benar-benar tampil: field
+    /// Auth per kunci jenis aktif, Content-Type hanya mode
+    /// Raw/Binary, pencarian GraphQL hanya jenis GraphQL.
+    fn tab_order(&self) -> Vec<Field> {
+        let mut order = vec![Field::Url, Field::Params, Field::Headers, Field::Vars];
+        let keys = auth_keys(self.auth_kind);
+        if keys.is_empty() {
+            order.push(Field::Auth);
+        } else {
+            order.extend((0..keys.len()).map(Field::AuthKey));
+        }
+        order.push(Field::Body);
+        if matches!(self.body_kind, BodyKind::Raw | BodyKind::Binary) {
+            order.push(Field::RawContentType);
+        }
+        order.extend([
+            Field::PreScript,
+            Field::PostScript,
+            Field::TestsScript,
+            Field::Assertions,
+        ]);
+        if self.kind == RequestKind::GraphQl {
+            order.push(Field::GraphQlSearch);
+        }
+        order.extend([Field::Docs, Field::Tags, Field::SettingsText]);
+        order
+    }
+
+    /// Aktifkan field (Tab/Enter): muat buffer Auth bila
+    /// perlu, pindah tab, kursor di akhir teks field.
+    fn activate_field(&mut self, field: Field) {
+        if let Field::AuthKey(index) = field {
+            self.load_auth_buffer(index);
+        }
+        self.active = field;
+        self.tab = Self::tab_for_field(field);
+        let text = self.field_text(field).to_string();
+        self.cursor = TextCursor::at_end(&text);
+    }
+
+    fn advance_field(&mut self, forward: bool) {
+        let order = self.tab_order();
+        let index = order
+            .iter()
+            .position(|field| *field == self.active)
+            .or_else(|| {
+                // Field Auth generik saat jenis berfield: anggap
+                // posisi field Auth pertama.
+                if self.active == Field::Auth {
+                    order
+                        .iter()
+                        .position(|field| matches!(field, Field::AuthKey(_)))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        let next = if forward {
+            (index + 1) % order.len()
+        } else {
+            (index + order.len() - 1) % order.len()
+        };
+        self.activate_field(order[next]);
+    }
+
+    /// Tab di dalam grid KV: kunci -> nilai -> kunci baris
+    /// berikutnya (Shift+Tab mundur); di ujung grid selesai.
+    fn advance_row_edit(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((kind, index)) = self.row_edit_target else {
+            self.advance_field(forward);
+            return;
+        };
+        let rows = self.kv_lines_mut(kind).len();
+        let next = match (self.row_edit_cell, forward) {
+            (KvCell::Key, true) => Some((index, KvCell::Value)),
+            (KvCell::Value, true) if index + 1 < rows => Some((index + 1, KvCell::Key)),
+            (KvCell::Value, false) => Some((index, KvCell::Key)),
+            (KvCell::Key, false) if index > 0 => Some((index - 1, KvCell::Value)),
+            _ => None,
+        };
+        match next {
+            Some((next_index, cell)) => {
+                self.activate_kv_cell(kind, next_index, cell, None, window, cx);
+            }
+            None => self.finish_row_edit(),
+        }
+    }
+
     pub(crate) fn on_key(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         if key == "tab" && !modifiers.control && !modifiers.platform && !modifiers.alt {
-            // Urutan Tab lengkap semua field; Shift+Tab mundur.
-            let order = [
-                Field::Url,
-                Field::Params,
-                Field::Headers,
-                Field::Vars,
-                Field::Auth,
-                Field::Body,
-                Field::RawContentType,
-                Field::PreScript,
-                Field::PostScript,
-                Field::TestsScript,
-                Field::Assertions,
-                Field::GraphQlSearch,
-                Field::Docs,
-                Field::Tags,
-                Field::SettingsText,
-            ];
-            let index = order
-                .iter()
-                .position(|field| *field == self.active)
-                .unwrap_or(0);
-            let next = if modifiers.shift {
-                (index + order.len() - 1) % order.len()
+            if self.active == Field::RowEdit {
+                self.advance_row_edit(!modifiers.shift, window, cx);
             } else {
-                (index + 1) % order.len()
-            };
-            self.active = order[next];
-            self.tab = match self.active {
-                Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
-                Field::Headers => RequestTab::Headers,
-                Field::Vars => RequestTab::Vars,
-                Field::Auth => RequestTab::Auth,
-                Field::Body | Field::RawContentType => RequestTab::Body,
-                Field::PreScript | Field::PostScript => RequestTab::Script,
-                Field::TestsScript => RequestTab::Tests,
-                Field::Assertions => RequestTab::Assertions,
-                Field::GraphQlSearch => RequestTab::GraphQl,
-                Field::Docs => RequestTab::Docs,
-                Field::Tags | Field::SettingsText => RequestTab::Settings,
-            };
-            let text = self.active_text_mut().clone();
-            self.cursor = TextCursor::at_end(&text);
+                self.advance_field(!modifiers.shift);
+            }
             cx.notify();
             return;
         }
@@ -117,18 +198,30 @@ impl EditorView {
             TextKeyOutcome::CursorMoved => {}
             TextKeyOutcome::Changed => {
                 *self.active_text_mut() = text;
+                self.sync_active_buffer();
                 self.auto_body_kind_if_needed();
                 self.dirty = true;
                 cx.emit(EditorEvent::Changed);
             }
-            TextKeyOutcome::Submit => {
-                if self.active == Field::Url {
+            TextKeyOutcome::Submit => match self.active {
+                Field::Url => {
                     cx.emit(EditorEvent::Send(Box::new(self.build_request())));
                     return;
                 }
-            }
+                Field::RowEdit => self.finish_row_edit(),
+                // Enter di field satu baris lain: lanjut field
+                // berikutnya seperti Tab.
+                Field::AuthKey(_) | Field::RawContentType | Field::Tags | Field::GraphQlSearch => {
+                    self.advance_field(true);
+                }
+                _ => {}
+            },
             TextKeyOutcome::Escape => {
-                self.open_menu = None;
+                if self.open_menu.is_some() {
+                    self.open_menu = None;
+                } else if self.active == Field::RowEdit {
+                    self.cancel_row_edit();
+                }
             }
         }
         cx.notify();

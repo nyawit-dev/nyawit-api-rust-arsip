@@ -1,9 +1,36 @@
-//! Modul: `settings_arms` (isi seksi Settings, pecahan tahap 6).
+//! Isi seksi Pengaturan: Umum, Tampilan, Pintasan.
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
 
 impl Shell {
+    /// Baris label + stepper ringkas pkg/ui (pengganti pasangan
+    /// tombol -/+ selebar penuh).
+    fn stepper_row(&self, label: &str, stepper: gpui::Div) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .w_full()
+            .min_w_0()
+            .px_3()
+            .py_1()
+            .rounded(px(theme.tokens().radius_card))
+            .bg(theme.surface_container)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme.text(typography::BODY_MEDIUM))
+                    .line_height(theme.line(typography::BODY_MEDIUM))
+                    .text_color(theme.on_surface)
+                    .child(SharedString::from(label.to_string())),
+            )
+            .child(stepper)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn settings_arm_general(
         &self,
@@ -12,47 +39,27 @@ impl Shell {
     ) -> gpui::Div {
         let theme = self.theme;
         panel = panel
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        components::button(
-                            &theme,
-                            "timeout-minus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Clock),
-                            "Timeout -5s",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.timeout_secs =
-                                    this.settings.timeout_secs.saturating_sub(5).max(1);
-                                this.persist_settings();
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "timeout-plus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Clock),
-                            "Timeout +5s",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.timeout_secs += 5;
-                                this.persist_settings();
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
+            .child(self.stepper_row(
+                "Timeout request",
+                components::stepper_with_state(
+                    &theme,
+                    "timeout-stepper",
+                    format!("{} dtk", self.settings.timeout_secs),
+                    self.settings.timeout_secs <= 1,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.timeout_secs =
+                            this.settings.timeout_secs.saturating_sub(5).max(1);
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.timeout_secs += 5;
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            ))
             .child(
                 widgets::toggle_row(
                     &theme,
@@ -121,47 +128,27 @@ impl Shell {
                     }),
                 ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        components::button(
-                            &theme,
-                            "autosave-minus",
-                            ButtonVariant::Text,
-                            Some(Icon::Clock),
-                            "Delay auto-save -10s",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.auto_save_delay_secs =
-                                    this.settings.auto_save_delay_secs.saturating_sub(10).max(5);
-                                this.persist_settings();
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "autosave-plus",
-                            ButtonVariant::Text,
-                            Some(Icon::Clock),
-                            "Delay auto-save +10s",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.auto_save_delay_secs += 10;
-                                this.persist_settings();
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
+            .child(self.stepper_row(
+                "Jeda auto-save",
+                components::stepper_with_state(
+                    &theme,
+                    "autosave-stepper",
+                    format!("{} dtk", self.settings.auto_save_delay_secs),
+                    self.settings.auto_save_delay_secs <= 5,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.auto_save_delay_secs =
+                            this.settings.auto_save_delay_secs.saturating_sub(10).max(5);
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.auto_save_delay_secs += 10;
+                        this.persist_settings();
+                        cx.notify();
+                    }),
+                ),
+            ))
             .child(
                 widgets::toggle_row(
                     &theme,
@@ -208,13 +195,10 @@ impl Shell {
                             Some(Icon::Refresh),
                             "Cek pembaruan sekarang",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.check_updates(cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_updates(cx);
+                            cx.notify();
+                        })),
                     )
                     .child(
                         components::button(
@@ -224,30 +208,10 @@ impl Shell {
                             Some(Icon::History),
                             "Changelog",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.overlays.toggle(Overlay::Changelog);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "show-onboarding",
-                            ButtonVariant::Text,
-                            Some(Icon::Star),
-                            "Tampilkan onboarding lagi",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.onboarding_done = false;
-                                this.persist_settings();
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.overlays.toggle(Overlay::Changelog);
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -257,18 +221,15 @@ impl Shell {
                     ButtonVariant::Outlined,
                     Some(Icon::Code),
                     format!(
-                        "Script mode: {} (klik ganti safe/developer)",
+                        "Mode script: {} (klik untuk ganti)",
                         self.settings.script_mode.label()
                     ),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.script_mode = this.settings.script_mode.next();
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.script_mode = this.settings.script_mode.next();
+                    this.persist_settings();
+                    cx.notify();
+                })),
             )
             .child(self.setting_field(
                 cx,
@@ -292,8 +253,9 @@ impl Shell {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(theme.text_muted)
+                            .text_size(theme.text(typography::BODY_SMALL))
+                            .line_height(theme.line(typography::BODY_SMALL))
+                            .text_color(theme.on_surface_variant)
                             .child(SharedString::from(format!(
                                 "Monitor proses: {}",
                                 self.devtools.monitor_text
@@ -307,13 +269,10 @@ impl Shell {
                             Some(Icon::Refresh),
                             "Segarkan",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.refresh_monitor();
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.refresh_monitor();
+                            cx.notify();
+                        })),
                     ),
             );
         panel
@@ -348,13 +307,10 @@ impl Shell {
             components::filter_chip(
                 &theme,
                 "accent-chip-default",
-                "Bawaan style",
+                "Bawaan gaya",
                 self.settings.accent_palette.is_none(),
             )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.apply_accent_palette(None, cx)),
-            ),
+            .on_click(cx.listener(|this, _, _, cx| this.apply_accent_palette(None, cx))),
         );
         for (index, preset) in ::ui::ACCENT_PRESETS.iter().enumerate() {
             let active = self
@@ -383,13 +339,14 @@ impl Shell {
             .child(components::section_title(
                 &theme,
                 Icon::Palette,
-                "Style tema",
+                "Gaya tema",
             ))
             .child(style_chips)
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
+                    .text_color(theme.on_surface_variant)
                     .child("Palet warna aksen"),
             )
             .child(accent_chips)
@@ -400,79 +357,44 @@ impl Shell {
                     .text_color(theme.on_surface_variant)
                     .child(SharedString::from(theme.style_id.description())),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        components::button(
-                            &theme,
-                            "font-minus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Edit),
-                            format!("Font {}px -", self.settings.font_size),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.font_size =
-                                    this.settings.font_size.saturating_sub(1).max(10);
-                                this.persist_settings();
-                                this.refresh_theme_scale(cx);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "font-plus",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Edit),
-                            format!("Font {}px +", self.settings.font_size),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.settings.font_size = (this.settings.font_size + 1).min(24);
-                                this.persist_settings();
-                                this.refresh_theme_scale(cx);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "zoom-minus",
-                            ButtonVariant::Outlined,
-                            Some(Icon::Search),
-                            format!("Zoom {}% -", self.settings.zoom_percent),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.execute_action(AppAction::ZoomOut, window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::button(
-                            &theme,
-                            "zoom-plus",
-                            ButtonVariant::Outlined,
-                            Some(Icon::Search),
-                            format!("Zoom {}% +", self.settings.zoom_percent),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.execute_action(AppAction::ZoomIn, window, cx);
-                            }),
-                        ),
-                    ),
-            );
+            .child(self.stepper_row(
+                "Ukuran font",
+                components::stepper_with_state(
+                    &theme,
+                    "font-stepper",
+                    format!("{} px", self.settings.font_size),
+                    self.settings.font_size <= 10,
+                    self.settings.font_size >= 24,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.font_size = this.settings.font_size.saturating_sub(1).max(10);
+                        this.persist_settings();
+                        this.refresh_theme_scale(cx);
+                        cx.notify();
+                    }),
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.font_size = (this.settings.font_size + 1).min(24);
+                        this.persist_settings();
+                        this.refresh_theme_scale(cx);
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(self.stepper_row(
+                "Zoom antarmuka",
+                components::stepper_with_state(
+                    &theme,
+                    "zoom-stepper",
+                    format!("{}%", self.settings.zoom_percent),
+                    self.settings.zoom_percent <= 50,
+                    self.settings.zoom_percent >= 200,
+                    cx.listener(|this, _, window, cx| {
+                        this.execute_action(AppAction::ZoomOut, window, cx);
+                    }),
+                    cx.listener(|this, _, window, cx| {
+                        this.execute_action(AppAction::ZoomIn, window, cx);
+                    }),
+                ),
+            ));
         panel
     }
     #[allow(clippy::too_many_lines)]
@@ -484,21 +406,28 @@ impl Shell {
         let theme = self.theme;
         let conflicts = keybinding_conflicts(&effective_keybindings(&self.settings.keybindings));
         panel = panel
-            .child(div().text_sm().text_color(theme.text_muted).child(
-                "Satu baris per aksi: slug = chord (mis. send_request = ctrl+enter). \
-                         Chord kosong mematikan shortcut. Simpan untuk menerapkan.",
-            ))
+            .child(
+                div()
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
+                    .text_color(theme.on_surface_variant)
+                    .child(
+                        "Satu baris per aksi: slug = chord (mis. send_request = ctrl+enter). \
+                         Chord kosong mematikan pintasan. Simpan untuk menerapkan.",
+                    ),
+            )
             .child(self.setting_field(
                 cx,
                 "keybindings",
-                "Keybindings",
+                "Pintasan keyboard",
                 &self.settings_ui.keybindings_text.clone(),
                 SettingField::Keybindings,
             ));
         if !conflicts.is_empty() {
             panel = panel.child(
                 div()
-                    .text_sm()
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
                     .text_color(theme.error)
                     .child(SharedString::from(format!(
                         "Konflik chord: {}",
@@ -512,18 +441,15 @@ impl Shell {
                 "keybindings-reset",
                 ButtonVariant::Text,
                 Some(Icon::Refresh),
-                "Kembalikan keybinding bawaan",
+                "Kembalikan pintasan bawaan",
             )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.settings.keybindings.clear();
-                    this.settings_ui.keybindings_text =
-                        keybindings_to_text(&effective_keybindings(&this.settings.keybindings));
-                    this.persist_settings();
-                    cx.notify();
-                }),
-            ),
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.keybindings.clear();
+                this.settings_ui.keybindings_text =
+                    keybindings_to_text(&effective_keybindings(&this.settings.keybindings));
+                this.persist_settings();
+                cx.notify();
+            })),
         );
         panel
     }

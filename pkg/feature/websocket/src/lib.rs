@@ -216,6 +216,8 @@ impl Render for WebSocketView {
             .flex_col()
             .gap_3()
             .flex_1()
+            .h_full()
+            .min_h_0()
             .w_full()
             .min_w_0()
             .track_focus(&self.focus)
@@ -257,12 +259,9 @@ impl Render for WebSocketView {
                             Some(Icon::Plug),
                             "Hubungkan",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.emit(WebSocketEvent::Connect(Box::new(this.config())));
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.emit(WebSocketEvent::Connect(Box::new(this.config())));
+                        })),
                     )
                     .child(
                         components::button(
@@ -272,10 +271,7 @@ impl Render for WebSocketView {
                             Some(Icon::Stop),
                             "Putuskan",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Close)),
-                        ),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Close))),
                     )
                     .child(
                         components::button(
@@ -285,10 +281,7 @@ impl Render for WebSocketView {
                             Some(Icon::Bolt),
                             "Ping",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Ping)),
-                        ),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(WebSocketEvent::Ping))),
                     )
                     .child(
                         components::button(
@@ -298,13 +291,10 @@ impl Render for WebSocketView {
                             Some(Icon::Trash),
                             "Bersihkan log",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.log.clear();
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.log.clear();
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -324,13 +314,10 @@ impl Render for WebSocketView {
                     )))
                     .child(
                         components::extended_fab(&theme, "ws-send", Icon::Send, "Kirim pesan")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.send_message(cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| this.send_message(cx))),
                     ),
             )
-            .child(components::scroll_area("ws-log-scroll", 320., log_column))
+            .child(components::scroll_fill("ws-log-scroll", log_column))
     }
 }
 

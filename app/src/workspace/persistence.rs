@@ -65,7 +65,7 @@ impl Shell {
             .iter()
             .map(|var| (var.name.clone(), var.value.clone()))
             .collect();
-        self.status_left = "mengirim...".into();
+        self.status_left = "Mengirim…".into();
         if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             let view = tab.response.clone();
             view.update(cx, |view, cx| view.set_loading(true, cx));
@@ -125,7 +125,7 @@ impl Shell {
                         response.duration_ms
                     ));
                     this.status_left = format!(
-                        "status {} · test {passed}/{}",
+                        "Status {} · tes {passed}/{}",
                         response.status,
                         result.tests.len()
                     )
@@ -171,7 +171,7 @@ impl Shell {
                     this.refresh_cookies(cx);
                 } else {
                     this.status_left = if result.skipped {
-                        "dilewati oleh bru.skipRequest()".into()
+                        "Dilewati oleh bru.skipRequest()".into()
                     } else {
                         format!("gagal: {}", result.error.clone().unwrap_or_default()).into()
                     };
@@ -234,7 +234,7 @@ impl Shell {
         }
         let request = &merged;
         let Some(uc) = &self.container.manage_collections else {
-            self.status_left = "storage tidak tersedia".into();
+            self.status_left = "Penyimpanan tidak tersedia".into();
             cx.notify();
             return;
         };
@@ -304,7 +304,7 @@ impl Shell {
         }
         self.refresh_collections(cx);
         self.persist_session(cx);
-        self.status_left = format!("request tersimpan ke collection {}", target.name).into();
+        self.status_left = format!("Request tersimpan ke koleksi {}", target.name).into();
         cx.notify();
     }
     /// Import auto-detect (Postman/Bruno folder/OpenAPI/Insomnia/
@@ -317,7 +317,7 @@ impl Shell {
         self.services.import_loading = true;
         self.services.import_error = None;
         self.services.last_import_path = path.to_string();
-        self.status_left = format!("mengimport {path}...").into();
+        self.status_left = format!("Mengimport {path}…").into();
         cx.notify();
         let path_ref = std::path::Path::new(path);
         let result = match &self.container.import_collection {
@@ -346,7 +346,7 @@ impl Shell {
                 let panel = self.panels.collections.clone();
                 panel.update(cx, feature_collections::CollectionsView::clear_import_path);
                 self.status_left = format!(
-                    "import {} {}: {count} request, {env_count} environment",
+                    "Import {} {}: {count} request, {env_count} environment",
                     imported.format.label(),
                     imported.collection.name
                 )
@@ -359,7 +359,7 @@ impl Shell {
                         imported.warnings.join("; ")
                     ));
                     self.status_left = format!(
-                        "import {} {} selesai, {} file dilewati: {first}",
+                        "Import {} {} selesai, {} file dilewati: {first}",
                         imported.format.label(),
                         imported.collection.name,
                         imported.warnings.len()
@@ -369,7 +369,7 @@ impl Shell {
             }
             Err(error) => {
                 self.services.import_error = Some(format!("Import gagal: {error}"));
-                self.status_left = format!("import gagal: {error}").into();
+                self.status_left = format!("Import gagal: {error}").into();
             }
         }
         self.services.import_loading = false;
@@ -383,13 +383,13 @@ impl Shell {
                 .container
                 .manage_collections
                 .as_ref()
-                .ok_or("storage tidak tersedia")?
+                .ok_or("Penyimpanan tidak tersedia")?
                 .execute_list()
                 .map_err(|e| e.to_string())?;
             let collection = collections
                 .iter()
                 .find(|collection| collection.name == name)
-                .ok_or_else(|| format!("collection {name} tidak ditemukan"))?;
+                .ok_or_else(|| format!("Koleksi {name} tidak ditemukan"))?;
             let text = self
                 .container
                 .export_collection
@@ -398,7 +398,7 @@ impl Shell {
                 .container
                 .storage
                 .as_ref()
-                .ok_or("storage tidak tersedia")?;
+                .ok_or("Penyimpanan tidak tersedia")?;
             let dir = storage.root().join("exports");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let slug: String = name
@@ -416,7 +416,7 @@ impl Shell {
             Ok(path.display().to_string())
         })();
         self.status_left = match result {
-            Ok(path) => format!("export YAML ditulis ke {path}").into(),
+            Ok(path) => format!("Export YAML ditulis ke {path}").into(),
             Err(error) => format!("export gagal: {error}").into(),
         };
         cx.notify();
@@ -466,7 +466,7 @@ impl Shell {
         self.session.settings_section = self.settings_ui.section().id().to_string();
         if let Some(storage) = &self.container.storage {
             if let Err(error) = storage.save_session(&self.session) {
-                self.status_left = format!("gagal simpan sesi: {error}").into();
+                self.status_left = format!("Gagal simpan sesi: {error}").into();
             }
         }
     }
@@ -502,8 +502,8 @@ impl Shell {
     }
     /// Poll watcher notify tiap detik: collection berubah di disk
     /// -> auto-refresh sidebar+runner; `.env` berubah -> muat ulang.
-    /// Loop detik shell: watcher file, log mock, auto-save,
-    /// hasil terminal, hasil cek pembaruan.
+    /// Loop detik shell: watcher file, auto-save, hasil cek
+    /// pembaruan.
     pub(crate) fn start_watcher_loop(cx: &mut Context<Self>) {
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| loop {
@@ -517,27 +517,12 @@ impl Shell {
                     .map_or_default(nyawit_core::DataWatcher::poll);
                 if event.collections_changed {
                     this.refresh_collections(cx);
-                    this.status_left = "collection berubah di disk — dimuat ulang".into();
+                    this.status_left = "Koleksi berubah di disk — dimuat ulang".into();
                     changed = true;
                 }
                 if event.dotenv_changed {
                     this.apply_dotenv(cx);
                     changed = true;
-                }
-                // Log mock server yang jalan -> dashboard.
-                let logs: Vec<(String, Vec<domain::mock::MockLogEntry>)> = this
-                    .services
-                    .mock_servers
-                    .iter()
-                    .map(|(name, server)| (name.clone(), server.log()))
-                    .collect();
-                if !logs.is_empty() {
-                    let view = this.panels.mock.clone();
-                    view.update(cx, |view, cx| {
-                        for (name, log) in logs {
-                            view.set_log(name, log, cx);
-                        }
-                    });
                 }
                 // Auto-save tab kotor sesuai delay preferences.
                 if this.settings.auto_save
@@ -553,24 +538,7 @@ impl Shell {
                         .any(|tab| tab.editor.read(cx).is_dirty());
                     if dirty {
                         this.save_all_tabs(cx);
-                        this.status_left = "auto-save: tab tersimpan".into();
-                        changed = true;
-                    }
-                }
-                if let Some(rx) = &this.overlays.terminal_rx {
-                    if let Ok(result) = rx.try_recv() {
-                        this.overlays
-                            .terminal_output
-                            .push(format!("$ {}", result.command));
-                        if !result.output.trim().is_empty() {
-                            this.overlays.terminal_output.push(result.output);
-                        }
-                        if let Some(code) = result.exit_code {
-                            if code != 0 {
-                                this.overlays.terminal_output.push(format!("[exit {code}]"));
-                            }
-                        }
-                        this.overlays.terminal_rx = None;
+                        this.status_left = "Auto-save: tab tersimpan".into();
                         changed = true;
                     }
                 }
@@ -584,11 +552,11 @@ impl Shell {
                                     info.tag, info.name, info.url
                                 ));
                                 this.status_left =
-                                    format!("pembaruan tersedia: {}", info.tag).into();
+                                    format!("Pembaruan tersedia: {}", info.tag).into();
                             }
                             Ok(info) => {
                                 this.status_left =
-                                    format!("sudah versi terbaru ({})", info.tag).into();
+                                    format!("Sudah versi terbaru ({})", info.tag).into();
                             }
                             Err(error) => {
                                 this.status_left = error.into();
@@ -607,7 +575,19 @@ impl Shell {
     pub(crate) fn notify_user(&mut self, message: &str) {
         self.push_log(message);
         if self.settings.notifications_enabled {
-            self.overlays.notifications.push(message.to_string());
+            let lower = message.to_lowercase();
+            let severity = if lower.contains("gagal") || lower.contains("error") {
+                NotificationSeverity::Error
+            } else if lower.contains("peringatan") || lower.contains("tersedia") {
+                NotificationSeverity::Warning
+            } else {
+                NotificationSeverity::Info
+            };
+            self.overlays.notifications.push(AppNotification {
+                message: message.to_string(),
+                at: nyawit_core::now_timestamp(),
+                severity,
+            });
             if self.overlays.notifications.len() > 50 {
                 self.overlays
                     .notifications
@@ -615,8 +595,8 @@ impl Shell {
             }
         }
     }
-    /// Catat log aplikasi (devtools console); API key AI selalu
-    /// diredaksi sebelum masuk.
+    /// Catat log aplikasi; API key lama selalu diredaksi
+    /// sebelum masuk.
     pub(crate) fn push_log(&mut self, message: &str) {
         let safe = domain::redact_secret(message, &self.settings.ai_api_key);
         self.devtools
@@ -627,23 +607,6 @@ impl Shell {
                 .app_logs
                 .drain(..self.devtools.app_logs.len() - 200);
         }
-    }
-    pub(crate) fn sync_workspace_texts(&mut self) {
-        let workspace = self.workspace.registry.active_workspace().clone();
-        self.workspace.docs_text.clone_from(&workspace.docs);
-        self.workspace.vars_text = workspace
-            .variables
-            .iter()
-            .map(|var| {
-                format!(
-                    "{}{}={}",
-                    if var.secret { "!" } else { "" },
-                    var.name,
-                    var.value
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
     }
     pub(crate) fn workspace_variables(&self) -> Vec<Variable> {
         self.workspace.registry.active_workspace().variables.clone()

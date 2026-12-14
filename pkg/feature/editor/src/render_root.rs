@@ -1,11 +1,49 @@
-//! Modul: `render_root` (pecahan lib.rs tahap 2, mekanis).
+//! Akar render editor: grup URL bar, overlay variabel
+//! `{{...}}` (tidak menggeser layout), strip sub-tab, dan
+//! isi tab (mengisi panel atau scroll, tergantung tab).
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
 
+/// Nama variabel yang nilainya tidak boleh tampil di preview/
+/// saran (token, kata sandi, kunci, kredensial, sesi).
+pub(crate) fn is_secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "credential",
+        "private",
+        "apikey",
+        "api_key",
+        "api-key",
+        "session",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Preview nilai variabel untuk saran: rahasia disamarkan,
+/// nilai panjang dipotong ellipsis.
+fn masked_preview(name: &str, preview: &str) -> String {
+    const MAX: usize = 28;
+    if is_secret_name(name) {
+        return "••••••".to_string();
+    }
+    if preview.chars().count() > MAX {
+        let cut: String = preview.chars().take(MAX).collect();
+        format!("{cut}…")
+    } else {
+        preview.to_string()
+    }
+}
+
 impl EventEmitter<EditorEvent> for EditorView {}
 
 impl Render for EditorView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let url = self.url.clone();
@@ -17,10 +55,32 @@ impl Render for EditorView {
             RequestKind::WebSocket => ("Hubungkan", Icon::Plug),
             RequestKind::Grpc => ("Panggil", Icon::Bolt),
         };
+        let var_overlay = self.render_variable_overlay(cx);
+        let tab_content = self.render_tab_content(cx);
+        let content = if self.tab_fills_pane() {
+            // Editor mengisi sisa tinggi panel; scroll ada di
+            // dalam field-nya sendiri, bukan scroll luar.
+            div()
+                .id("editor-tab-fill")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .child(tab_content)
+        } else {
+            div()
+                .id("editor-tab-scroll")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .w_full()
+                .overflow_y_scroll()
+                .child(tab_content)
+        };
 
-        let var_bar = self.render_variable_bar(cx);
-
-        let mut root = div()
+        div()
             .flex()
             .flex_col()
             .gap_2()
@@ -62,6 +122,7 @@ impl Render for EditorView {
                                 None
                             },
                             &self.field_bounds[Field::Url.index()],
+                            &self.url_scroll,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -81,52 +142,35 @@ impl Render for EditorView {
                             cx.listener(|this, _, _, cx| {
                                 cx.emit(EditorEvent::Send(Box::new(this.build_request())));
                             }),
-                        ),
+                        )
+                        .on_key_down(cx.listener(
+                            |this, event: &KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                    cx.stop_propagation();
+                                    cx.emit(EditorEvent::Send(Box::new(this.build_request())));
+                                }
+                            },
+                        )),
                     ),
-            );
-        if let Some(bar) = var_bar {
-            root = root.child(bar);
-        }
-        root.child(div().flex_none().child(self.render_tabs(cx)))
-            // Konten tab mengisi sisa tinggi panel editor dan
-            // scroll di dalam panelnya sendiri (bukan void mati).
-            .child(
-                div()
-                    .id("editor-tab-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .child(self.render_tab_content(cx)),
             )
+            .children(var_overlay)
+            .child(div().flex_none().child(self.render_tabs(cx)))
+            .child(content)
     }
 }
 
 impl EditorView {
-    /// Baris pintar `{{variabel}}`: autocomplete saat mengetik `{{...`
-    /// dan preview URL ter-resolve bila URL mengandung `{{...}}`.
+    /// Popover pintar `{{variabel}}` sebagai overlay di bawah
+    /// field URL: autocomplete saat mengetik `{{...` dan
+    /// preview URL hasil substitusi bila URL mengandung
+    /// `{{...}}`. Overlay deferred, jadi tab strip + isi tab
+    /// tidak pernah bergeser saat popover muncul/hilang.
+    /// Nilai variabel rahasia disamarkan di saran maupun
+    /// preview.
     #[allow(clippy::too_many_lines)]
-    fn render_variable_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn render_variable_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = self.theme;
-        let active_text = match self.active {
-            Field::Url => &self.url,
-            Field::Params => &self.params_text,
-            Field::Headers => &self.headers_text,
-            Field::Vars => &self.vars_text,
-            Field::Auth => &self.auth_text,
-            Field::Body => &self.body_text,
-            Field::PreScript => &self.pre_script_text,
-            Field::PostScript => &self.post_script_text,
-            Field::TestsScript => &self.tests_script_text,
-            Field::Assertions => &self.assertions_text,
-            Field::GraphQlSearch => &self.gql_search,
-            Field::Docs => &self.docs_text,
-            Field::Tags => &self.tags_text,
-            Field::SettingsText => &self.settings_text,
-            Field::RowEdit => &self.row_edit_text,
-            Field::RawContentType => &self.raw_content_type,
-        };
+        let active_text = self.field_text(self.active).to_string();
         let mut caret = self.cursor.caret.min(active_text.len());
         while caret > 0 && !active_text.is_char_boundary(caret) {
             caret -= 1;
@@ -144,6 +188,7 @@ impl EditorView {
         if typing_var.is_none() && !url_has_var {
             return None;
         }
+        let bounds = self.field_bounds[Field::Url.index()].get()?;
 
         let mut bar = div()
             .flex()
@@ -151,9 +196,7 @@ impl EditorView {
             .items_center()
             .gap_1()
             .w_full()
-            .min_w_0()
-            .flex_none();
-
+            .min_w_0();
         if let Some((open_idx, query)) = typing_var {
             let mut candidates: Vec<(String, String)> = self.request_vars();
             for var in &self.available_vars {
@@ -174,60 +217,60 @@ impl EditorView {
                 })
                 .take(8)
                 .collect();
-            bar = bar.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.primary)
-                    .child("Sisipkan {{variabel}}:"),
-            );
+            bar = bar.child(ui::caption(&theme, "Sisipkan {{variabel}}:", theme.primary));
             if matches.is_empty() {
-                bar = bar.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child("(belum ada variabel cocok — tambah di tab Vars / Env / Global)"),
-                );
+                bar = bar.child(ui::caption(
+                    &theme,
+                    "Belum ada variabel yang cocok. Tambah di tab Vars, Env, atau Global.",
+                    theme.text_muted,
+                ));
             }
             for (index, (name, preview)) in matches.into_iter().enumerate() {
                 let name_insert = name.clone();
                 let label = if preview.is_empty() {
                     format!("{{{{{name}}}}}")
                 } else {
-                    format!("{{{{{name}}}}} = {preview}")
+                    format!("{{{{{name}}}}} = {}", masked_preview(&name, &preview))
                 };
                 bar = bar.child(
-                    components::assist_chip(&theme, ("var-suggest", index), Icon::Code, label)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                let replacement = format!("{{{{{name_insert}}}}}");
-                                let mut text = this.active_text_mut().clone();
-                                let mut end = this.cursor.caret.min(text.len());
-                                while end > 0 && !text.is_char_boundary(end) {
-                                    end -= 1;
-                                }
-                                if open_idx <= end && text.is_char_boundary(open_idx) {
-                                    text.replace_range(open_idx..end, &replacement);
-                                    this.cursor.caret = open_idx + replacement.len();
-                                    this.cursor.anchor = None;
-                                    *this.active_text_mut() = text;
-                                    this.auto_body_kind_if_needed();
-                                    this.dirty = true;
-                                    cx.emit(EditorEvent::Changed);
-                                }
-                                window.focus(&this.focus, cx);
-                                cx.notify();
-                            }),
-                        ),
+                    components::chip_sized(
+                        &theme,
+                        ("var-suggest", index),
+                        Some(Icon::Code),
+                        label,
+                        false,
+                        components::ControlSize::Sm,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let replacement = format!("{{{{{name_insert}}}}}");
+                        let mut text = this.active_text_mut().clone();
+                        let mut end = this.cursor.caret.min(text.len());
+                        while end > 0 && !text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        if open_idx <= end && text.is_char_boundary(open_idx) {
+                            text.replace_range(open_idx..end, &replacement);
+                            this.cursor.caret = open_idx + replacement.len();
+                            this.cursor.anchor = None;
+                            *this.active_text_mut() = text;
+                            this.sync_active_buffer();
+                            this.auto_body_kind_if_needed();
+                            this.dirty = true;
+                            cx.emit(EditorEvent::Changed);
+                        }
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })),
                 );
             }
         } else if url_has_var {
             let (resolved, missing) = self.preview_url_vars();
             let text = if missing.is_empty() {
-                format!("URL ter-resolve: {resolved}")
+                format!("URL hasil substitusi: {resolved}")
             } else {
                 format!(
-                    "URL: {resolved}  (belum terdefinisi: {})",
+                    "URL hasil substitusi: {resolved}  (belum terdefinisi: {})",
                     missing.join(", ")
                 )
             };
@@ -237,7 +280,8 @@ impl EditorView {
                     .min_w_0()
                     .truncate()
                     .font_family(::ui::theme::font::MONO)
-                    .text_xs()
+                    .text_size(theme.text(::ui::theme::typography::LABEL_SMALL))
+                    .line_height(theme.line(::ui::theme::typography::LABEL_SMALL))
                     .text_color(if missing.is_empty() {
                         theme.success
                     } else {
@@ -246,7 +290,13 @@ impl EditorView {
                     .child(gpui::SharedString::from(text)),
             );
         }
-        Some(bar)
+        let panel = components::menu_panel_sized(&theme, Some(320.), Some(560.), None)
+            .id("var-bar")
+            .child(bar);
+        Some(
+            components::overlay_menu(bounds, components::OverlayPlacement::BelowStart, panel)
+                .into_any_element(),
+        )
     }
 
     /// Nama variabel yang dikenal untuk highlight
@@ -291,7 +341,12 @@ impl EditorView {
                     .find(|(k, _)| k == name)
                     .map(|(_, val)| val.clone())
                 {
-                    out.push_str(&val);
+                    // Nilai rahasia tidak ditampilkan di preview.
+                    if is_secret_name(name) {
+                        out.push_str("••••••");
+                    } else {
+                        out.push_str(&val);
+                    }
                 } else {
                     out.push_str("{{");
                     out.push_str(name);
@@ -312,5 +367,24 @@ impl EditorView {
         }
         out.push_str(rest);
         (out, missing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_secret_name, masked_preview};
+
+    #[test]
+    fn preview_rahasia_disamarkan() {
+        assert!(is_secret_name("access_token"));
+        assert!(is_secret_name("clientSecret"));
+        assert!(is_secret_name("DB_PASSWORD"));
+        assert!(!is_secret_name("baseUrl"));
+        assert_eq!(masked_preview("token", "abc123"), "••••••");
+        assert_eq!(
+            masked_preview("baseUrl", "https://api.id"),
+            "https://api.id"
+        );
+        assert!(masked_preview("nama", &"x".repeat(40)).ends_with('…'));
     }
 }

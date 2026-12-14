@@ -20,6 +20,8 @@ impl CollectionsView {
             import_open: false,
             rename_text: String::new(),
             renaming: false,
+            menu_for: None,
+            tags_expanded: false,
             settings: None,
             active: ActiveField::None,
             cursor: TextCursor::default(),

@@ -71,7 +71,10 @@ pub(crate) enum RunnerBridge {
     Done(String),
 }
 
-/// Seksi Preferences (batch 6).
+/// Seksi Pengaturan. Hanya seksi yang benar-benar dirender;
+/// seksi AI/Beta lama dihapus bersama halamannya, jadi deep
+/// link/restore ke id itu tidak menemukan seksi dan jatuh ke
+/// Umum.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum PrefSection {
     General,
@@ -79,16 +82,11 @@ pub(crate) enum PrefSection {
     Keybindings,
     Proxy,
     Certs,
-    Ai,
-    Beta,
     Cache,
     About,
 }
 
 impl PrefSection {
-    /// Seksi yang ditampilkan: sederhana ala Bruno.
-    /// Ai/Beta disembunyikan bersama halamannya (v1.3.0);
-    /// variannya tetap ada untuk kompatibilitas deep link.
     pub(crate) fn all() -> [PrefSection; 7] {
         [
             PrefSection::General,
@@ -103,15 +101,25 @@ impl PrefSection {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            PrefSection::General => "General",
-            PrefSection::Display => "Display",
-            PrefSection::Keybindings => "Keybindings",
+            PrefSection::General => "Umum",
+            PrefSection::Display => "Tampilan",
+            PrefSection::Keybindings => "Pintasan",
             PrefSection::Proxy => "Proxy",
-            PrefSection::Certs => "Certs",
-            PrefSection::Ai => "AI",
-            PrefSection::Beta => "Beta",
+            PrefSection::Certs => "Sertifikat",
             PrefSection::Cache => "Cache",
-            PrefSection::About => "About/Golden",
+            PrefSection::About => "Tentang",
+        }
+    }
+
+    pub(crate) fn icon(self) -> Icon {
+        match self {
+            PrefSection::General => Icon::Settings,
+            PrefSection::Display => Icon::Palette,
+            PrefSection::Keybindings => Icon::Key,
+            PrefSection::Proxy => Icon::Globe,
+            PrefSection::Certs => Icon::Shield,
+            PrefSection::Cache => Icon::Layers,
+            PrefSection::About => Icon::Info,
         }
     }
 
@@ -122,8 +130,6 @@ impl PrefSection {
             PrefSection::Keybindings => "keybindings",
             PrefSection::Proxy => "proxy",
             PrefSection::Certs => "certs",
-            PrefSection::Ai => "ai",
-            PrefSection::Beta => "beta",
             PrefSection::Cache => "cache",
             PrefSection::About => "about",
         }
@@ -154,15 +160,7 @@ pub(crate) enum SettingField {
     GlobalVars,
     PromptVars,
     Keybindings,
-    AiEndpoint,
-    AiModel,
-    AiApiKey,
-    AiChat,
     WorkspaceName,
-    WorkspaceDocs,
-    WorkspaceVars,
-    SpecSource,
-    TerminalInput,
 }
 
 /// Pemetaan exhaustive style tersimpan (domain) <-> style
@@ -214,7 +212,7 @@ pub(crate) struct NavState {
     pub(crate) viewport: (f32, f32),
     pub(crate) focus_cycle: usize,
     pub(crate) split_drag: Option<(SplitDrag, f32, u16)>,
-    /// Sub-tab aktif panel "Semua" (Koleksi pertama).
+    /// Tab drawer aktif; disinkronkan `go()` dari mode.
     pub(crate) all_tab: PanelRoute,
 }
 
@@ -245,8 +243,13 @@ impl NavState {
         *self.navigator.current()
     }
 
+    /// Satu pintu pindah mode: navigator dan tab drawer
+    /// (`all_tab`) selalu bergerak bersama, jadi aksi
+    /// keyboard/palette/menu tidak bisa desync dari panel
+    /// yang terlihat.
     pub(crate) fn go(&mut self, mode: SidebarSection) {
         self.navigator.push(mode);
+        self.all_tab = mode.panel();
     }
 }
 
@@ -254,40 +257,22 @@ impl NavState {
 pub(crate) struct PanelViews {
     pub(crate) collections: Entity<CollectionsView>,
     pub(crate) runner: Entity<RunnerView>,
-    pub(crate) mock: Entity<MockView>,
-    pub(crate) git: Entity<GitView>,
     pub(crate) environments: Entity<EnvironmentsView>,
     pub(crate) history: Entity<HistoryView>,
     pub(crate) cookies: Entity<CookiesView>,
-}
-
-/// Model layar AI (`ScreenModel` ala Voyager).
-pub(crate) struct AiState {
-    pub(crate) api_key_text: String,
-    pub(crate) chat: Vec<domain::AiMessage>,
-    pub(crate) input: String,
-    pub(crate) status: String,
-    pub(crate) endpoint_text: String,
-    pub(crate) model_text: String,
-}
-
-/// Model layar Specs.
-pub(crate) struct SpecState {
-    pub(crate) source_text: String,
-    pub(crate) lines: Vec<String>,
 }
 
 /// Model workspace + konteks collection aktif.
 pub(crate) struct WorkspaceState {
     pub(crate) registry: domain::WorkspaceRegistry,
     pub(crate) name_text: String,
-    pub(crate) docs_text: String,
-    pub(crate) vars_text: String,
+    /// Dropdown pemilih workspace di drawer sedang terbuka.
+    pub(crate) menu_open: bool,
     pub(crate) collection_auth: Auth,
     pub(crate) collection_context: Option<Collection>,
 }
 
-/// Buffer teks Preferences (nested navigator tahap 6).
+/// Buffer teks Pengaturan (nested navigator tahap 6).
 pub(crate) struct SettingsUiState {
     /// Nested navigator Settings: root = daftar seksi,
     /// push = seksi, pop = kembali ke daftar.
@@ -311,18 +296,16 @@ pub(crate) struct SettingsUiState {
 pub(crate) enum Overlay {
     Panel,
     EnvMenu,
-    StyleMenu,
     Overflow,
     Settings,
     Notifications,
     Changelog,
     About,
-    Terminal,
     Palette,
 }
 
 /// State overlay: satu `OverlayHost` (stack), bukan flag
-/// boolean independen. Data palette/notifikasi/terminal di sini.
+/// boolean independen. Data palette/notifikasi di sini.
 impl SettingsUiState {
     pub(crate) fn section(&self) -> PrefSection {
         *self.navigator.current()
@@ -338,14 +321,34 @@ impl SettingsUiState {
     }
 }
 
+/// Tingkat keparahan notifikasi dalam aplikasi.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotificationSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+/// Satu notifikasi: pesan + waktu + severity, bukan string
+/// polos, agar panel notifikasi bisa menampilkannya.
+#[derive(Clone)]
+pub(crate) struct AppNotification {
+    pub(crate) message: String,
+    pub(crate) at: String,
+    pub(crate) severity: NotificationSeverity,
+}
+
 pub(crate) struct OverlayUiState {
     pub(crate) host: OverlayHost<Overlay>,
     pub(crate) palette_query: String,
     pub(crate) palette_selected: usize,
-    pub(crate) notifications: Vec<String>,
-    pub(crate) terminal_input: String,
-    pub(crate) terminal_output: Vec<String>,
-    pub(crate) terminal_rx: Option<Receiver<nyawit_core::TerminalResult>>,
+    pub(crate) palette_scroll: ScrollHandle,
+    pub(crate) notifications: Vec<AppNotification>,
+    /// Bounds trigger popover (dicatat canvas tiap frame) agar
+    /// popover menempel ke trigger dan klik trigger tidak
+    /// dianggap klik-di-luar.
+    pub(crate) env_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) overflow_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl OverlayUiState {
@@ -366,7 +369,8 @@ impl OverlayUiState {
     }
 }
 
-/// Model layar Devtools.
+/// Diagnostik internal shell (log, timing, monitor, cek
+/// pembaruan); bukan lagi halaman yang ditampilkan.
 pub(crate) struct DevtoolsState {
     pub(crate) app_logs: Vec<String>,
     pub(crate) send_timings: Vec<String>,
@@ -378,9 +382,8 @@ pub(crate) struct DevtoolsState {
     pub(crate) update_rx: Option<Receiver<Result<nyawit_core::UpdateInfo, String>>>,
 }
 
-/// Layanan latar: mock server, runner, watcher, import.
+/// Layanan latar: runner, watcher, import.
 pub(crate) struct ServiceState {
-    pub(crate) mock_servers: BTreeMap<String, nyawit_core::MockServerHandle>,
     pub(crate) runner_stop: Arc<AtomicBool>,
     pub(crate) runner_running: bool,
     pub(crate) watcher: Option<nyawit_core::DataWatcher>,
@@ -398,8 +401,6 @@ pub(crate) struct Shell {
     pub(crate) nav: NavState,
     pub(crate) workbench: WorkbenchState,
     pub(crate) panels: PanelViews,
-    pub(crate) ai: AiState,
-    pub(crate) specs: SpecState,
     pub(crate) workspace: WorkspaceState,
     pub(crate) settings_ui: SettingsUiState,
     pub(crate) overlays: OverlayUiState,

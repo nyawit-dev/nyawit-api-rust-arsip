@@ -22,12 +22,20 @@ pub mod theme;
 pub mod variables;
 
 pub use components::{
-    ellipsis, fade_slide_in, menu_item, menu_item_danger, menu_panel, menu_separator,
-    overlay_in_place, overlay_menu, overlay_menu_at, overlay_menu_with_offset, select_trigger,
-    truncated_label, Breakpoint, OverlayPlacement,
+    badge_neutral, body_text, button_disabled, button_sized, checkbox_disabled, chip_sized,
+    dialog_panel, ellipsis, fade_slide_in, filter_chip_disabled, icon_button_disabled,
+    icon_button_sized, icon_button_tooltip_sized, label_text, menu_item, menu_item_danger,
+    menu_item_disabled, menu_panel, menu_panel_sized, menu_separator, method_label,
+    method_label_compact, on_activate, overlay_in_place, overlay_menu, overlay_menu_at,
+    overlay_menu_with_offset, scroll_fill, select_trigger, select_trigger_disabled, stepper,
+    stepper_with_state, switch_disabled, truncated_label, Breakpoint, ControlSize,
+    OverlayPlacement,
 };
 pub use icons::Icon;
-pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeStyle};
+pub use style::{
+    all_styles, apply_disabled, focusable, style_of, Density, NavPlacement, StyleId, StyleTokens,
+    ThemeStyle,
+};
 pub use textedit::{
     apply_selection_key, apply_text_key, line_col, line_selection_segments, mono_char_width,
     offset_at_point, word_range_at, TextCursor, TextKeyOutcome, MONO_ADVANCE_EM,
@@ -39,5 +47,6 @@ pub use variables::{
 };
 
 pub use component::{
-    Button, Chip, Component, EmptyState, Field, NavRailItem, SectionTitle, ThemedView,
+    ActivatableComponent, Button, Chip, Component, EmptyState, Field, IconButton, NavRailItem,
+    SectionTitle, ThemedView,
 };

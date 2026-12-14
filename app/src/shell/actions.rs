@@ -14,7 +14,21 @@ impl Shell {
         };
         let mut items: Vec<PaletteItem> = AppAction::all()
             .into_iter()
-            .filter(|action| !matches!(action, AppAction::GoToTab(_)))
+            .filter(|action| {
+                !matches!(
+                    action,
+                    AppAction::GoToTab(_)
+                        // Aksi halaman yang sudah dihapus tidak
+                        // diiklankan di palette.
+                        | AppAction::MockServer
+                        | AppAction::Terminal
+                        | AppAction::WorkspaceHome
+                        | AppAction::GitStudio
+                        | AppAction::ApiSpecs
+                        | AppAction::AiAssistant
+                        | AppAction::Devtools
+                )
+            })
             .map(|action| {
                 PaletteItem::new(
                     action.label(),
@@ -26,9 +40,9 @@ impl Shell {
             .collect();
         for section in PrefSection::all() {
             items.push(PaletteItem::new(
-                format!("Preferences: {}", section.label()),
-                "settings",
-                "Settings",
+                format!("Pengaturan: {}", section.label()),
+                "pengaturan",
+                "Pengaturan",
                 PaletteAction::OpenSettingsSection(section.label().to_string()),
             ));
         }
@@ -42,7 +56,7 @@ impl Shell {
             items.push(PaletteItem::new(
                 collection.name.clone(),
                 format!("{} request", collection.requests.len()),
-                "Collection",
+                "Koleksi",
                 PaletteAction::OpenCollection(collection.name.clone()),
             ));
             for request in &collection.requests {
@@ -98,7 +112,7 @@ impl Shell {
             PaletteAction::OpenCollection(name) => {
                 self.nav.go(SidebarSection::Collections);
                 self.session.push_recent(&name);
-                self.status_left = format!("collection {name}").into();
+                self.status_left = format!("Koleksi {name}").into();
                 cx.notify();
             }
             PaletteAction::OpenRequest {
@@ -122,7 +136,7 @@ impl Shell {
                             request: request.name.clone(),
                         };
                         self.open_request(&request, Some(origin), cx);
-                        self.status_left = format!("membuka {}", request.name).into();
+                        self.status_left = format!("Membuka {}", request.name).into();
                     }
                 }
                 cx.notify();
@@ -131,7 +145,7 @@ impl Shell {
                 self.settings.active_environment = Some(name.clone());
                 self.persist_settings();
                 self.refresh_environments(cx);
-                self.status_left = format!("environment aktif: {name}").into();
+                self.status_left = format!("Environment aktif: {name}").into();
                 cx.notify();
             }
         }
@@ -145,7 +159,8 @@ impl Shell {
             .unwrap_or_default();
         if envs.is_empty() {
             self.nav.go(SidebarSection::Environments);
-            self.status_left = "belum ada environment".into();
+            self.reveal_drawer();
+            self.status_left = "Belum ada environment".into();
             cx.notify();
             return;
         }
@@ -163,8 +178,8 @@ impl Shell {
         self.persist_settings();
         self.refresh_environments(cx);
         self.status_left = match next {
-            Some(name) => format!("environment aktif: {name}").into(),
-            None => "tanpa environment".into(),
+            Some(name) => format!("Environment aktif: {name}").into(),
+            None => "Tanpa environment".into(),
         };
         cx.notify();
     }
@@ -182,7 +197,7 @@ impl Shell {
                     .container
                     .manage_collections
                     .as_ref()
-                    .ok_or("storage tidak tersedia")?
+                    .ok_or("Penyimpanan tidak tersedia")?
                     .execute_list()
                     .map_err(|e| e.to_string())?
                     .into_iter()
@@ -193,7 +208,7 @@ impl Shell {
                 .container
                 .storage
                 .as_ref()
-                .ok_or("storage tidak tersedia")?;
+                .ok_or("Penyimpanan tidak tersedia")?;
             let dir = storage.root().join("exports");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let slug: String = collection
@@ -221,7 +236,7 @@ impl Shell {
             Ok(path.display().to_string())
         })();
         self.status_left = match result {
-            Ok(path) => format!("export {} ditulis ke {path}", format.label()).into(),
+            Ok(path) => format!("Export {} ditulis ke {path}", format.label()).into(),
             Err(error) => format!("export gagal: {error}").into(),
         };
         cx.notify();
@@ -283,61 +298,55 @@ impl Shell {
             AppAction::CommandPalette => self.open_palette(window, cx),
             AppAction::SidebarSearch => {
                 self.nav.go(SidebarSection::Collections);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_search(window, cx));
                 cx.notify();
             }
             AppAction::Import => {
                 self.nav.go(SidebarSection::Collections);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_import(window, cx));
-                self.status_left = "tulis path file/folder import lalu Enter".into();
+                self.status_left = "Tulis path file/folder import lalu Enter".into();
                 cx.notify();
             }
             AppAction::CycleEnvironment => self.cycle_environment(cx),
             AppAction::Environments => {
                 self.nav.go(SidebarSection::Environments);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 cx.notify();
             }
             AppAction::Collections => {
                 self.nav.go(SidebarSection::Collections);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 cx.notify();
             }
             AppAction::Runner => {
                 self.nav.go(SidebarSection::Runner);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 cx.notify();
             }
-            AppAction::MockServer => {
-                self.nav.go(SidebarSection::Mock);
+            AppAction::MockServer
+            | AppAction::Terminal
+            | AppAction::WorkspaceHome
+            | AppAction::GitStudio
+            | AppAction::ApiSpecs
+            | AppAction::AiAssistant
+            | AppAction::Devtools => {
+                // Halaman ini sudah dihapus; pintasan lama tidak
+                // lagi mengubah state tak terlihat.
+                self.status_left = "Fitur halaman ini sudah dihapus".into();
                 cx.notify();
             }
             AppAction::Cookies => {
                 self.nav.go(SidebarSection::Cookies);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 cx.notify();
             }
             AppAction::History => {
                 self.nav.go(SidebarSection::History);
-                if self.sidebar_collapsed() {
-                    self.overlays.open(Overlay::Panel);
-                }
+                self.reveal_drawer();
                 cx.notify();
             }
             AppAction::ToggleSidebar => {
@@ -357,7 +366,7 @@ impl Shell {
                 match nyawit_core::open_folder_in_explorer(&target) {
                     Ok(()) => {
                         self.status_left =
-                            format!("folder data dibuka: {}", target.display()).into();
+                            format!("Folder data dibuka: {}", target.display()).into();
                     }
                     Err(error) => self.status_left = error.into(),
                 }
@@ -371,7 +380,7 @@ impl Shell {
                 match nyawit_core::open_folder_in_explorer(&target) {
                     Ok(()) => {
                         self.status_left =
-                            format!("folder exports dibuka: {}", target.display()).into();
+                            format!("Folder exports dibuka: {}", target.display()).into();
                     }
                     Err(error) => self.status_left = error.into(),
                 }
@@ -385,21 +394,21 @@ impl Shell {
                 self.settings.zoom_percent = (self.settings.zoom_percent + 10).min(200);
                 self.persist_settings();
                 self.refresh_theme_scale(cx);
-                self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
+                self.status_left = format!("Zoom {}%", self.settings.zoom_percent).into();
                 cx.notify();
             }
             AppAction::ZoomOut => {
                 self.settings.zoom_percent = self.settings.zoom_percent.saturating_sub(10).max(50);
                 self.persist_settings();
                 self.refresh_theme_scale(cx);
-                self.status_left = format!("zoom {}%", self.settings.zoom_percent).into();
+                self.status_left = format!("Zoom {}%", self.settings.zoom_percent).into();
                 cx.notify();
             }
             AppAction::ZoomReset => {
                 self.settings.zoom_percent = 100;
                 self.persist_settings();
                 self.refresh_theme_scale(cx);
-                self.status_left = "zoom 100%".into();
+                self.status_left = "Zoom 100%".into();
                 cx.notify();
             }
             AppAction::Prettify => {
@@ -407,15 +416,7 @@ impl Shell {
                     let editor = tab.editor.clone();
                     editor.update(cx, feature_editor::EditorView::prettify_body);
                 }
-                self.status_left = "body di-prettify".into();
-                cx.notify();
-            }
-            AppAction::Terminal => {
-                self.overlays.toggle(Overlay::Terminal);
-                if self.overlays.is_open(Overlay::Terminal) {
-                    self.settings_ui.active_setting = Some(SettingField::TerminalInput);
-                    window.focus(&self.focus, cx);
-                }
+                self.status_left = "Body dirapikan".into();
                 cx.notify();
             }
             AppAction::Changelog => {
@@ -435,26 +436,6 @@ impl Shell {
             }
             AppAction::ExportOpenCollection => {
                 self.export_current_collection(migration::ExportFormat::OpenCollection, cx);
-            }
-            AppAction::WorkspaceHome => {
-                self.nav.go(SidebarSection::Home);
-                cx.notify();
-            }
-            AppAction::GitStudio => {
-                self.nav.go(SidebarSection::Git);
-                cx.notify();
-            }
-            AppAction::ApiSpecs => {
-                self.nav.go(SidebarSection::Specs);
-                cx.notify();
-            }
-            AppAction::AiAssistant => {
-                self.nav.go(SidebarSection::Ai);
-                cx.notify();
-            }
-            AppAction::Devtools => {
-                self.nav.go(SidebarSection::Devtools);
-                cx.notify();
             }
             AppAction::About => {
                 self.overlays.toggle(Overlay::About);
@@ -533,7 +514,7 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
-        // D7: Ctrl+Shift+1..9 navigasi halaman/panel (registry).
+        // Ctrl+Shift+1..5 pindah panel drawer (registry).
         if modifiers.control && modifiers.shift && !modifiers.alt {
             if let Some(digit) = event
                 .keystroke
@@ -591,7 +572,7 @@ impl Shell {
             }
             return;
         }
-        // Field settings/terminal yang aktif ditangani
+        // Field pengaturan yang aktif ditangani
         // on_settings_key; chord modifier tetap global.
         let Some(chord) = chord_from_parts(
             modifiers.control,

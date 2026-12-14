@@ -239,7 +239,7 @@ impl Shell {
         let grpc = tab.grpc.clone();
         websocket.update(cx, |view, cx| view.load_request(&request, cx));
         grpc.update(cx, |view, cx| view.load_request(&request, cx));
-        self.status_left = format!("jenis request: {}", kind.label()).into();
+        self.status_left = format!("Jenis request: {}", kind.label()).into();
         cx.notify();
     }
     /// Substitusi environment + auth inherit untuk konfigurasi WS.
@@ -259,7 +259,7 @@ impl Shell {
         }
     }
     pub(crate) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.workbench.tabs.items.len() <= 1 || index >= self.workbench.tabs.items.len() {
+        if index >= self.workbench.tabs.items.len() {
             return;
         }
         let closed_request = self.workbench.tabs.items[index]
@@ -275,7 +275,7 @@ impl Shell {
             stop.store(true, Ordering::Relaxed);
         }
         if self.workbench.tabs.active >= self.workbench.tabs.items.len() {
-            self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
+            self.workbench.tabs.active = self.workbench.tabs.items.len().saturating_sub(1);
         }
         self.persist_session(cx);
         cx.notify();
@@ -420,7 +420,7 @@ impl Shell {
             return;
         };
         let Some(response) = tab.last_response.clone() else {
-            self.status_left = "belum ada response untuk disimpan".into();
+            self.status_left = "Belum ada response untuk disimpan".into();
             cx.notify();
             return;
         };
@@ -435,7 +435,7 @@ impl Shell {
         // selain itu ke collection Tersimpan (jalur save biasa).
         let persisted = self.persist_request_examples(&request);
         self.status_left = if persisted {
-            "example tersimpan ke collection".into()
+            "Contoh tersimpan ke koleksi".into()
         } else {
             "example tersimpan di tab (Ctrl+S untuk persist)".into()
         };
@@ -472,7 +472,7 @@ impl Shell {
             return;
         };
         let Some(response) = tab.last_response.clone() else {
-            self.status_left = "belum ada response untuk didownload".into();
+            self.status_left = "Belum ada response untuk diunduh".into();
             cx.notify();
             return;
         };
@@ -481,7 +481,7 @@ impl Shell {
                 .container
                 .storage
                 .as_ref()
-                .ok_or("storage tidak tersedia")?;
+                .ok_or("Penyimpanan tidak tersedia")?;
             let dir = storage.root().join("exports");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let extension = if response.is_json() { "json" } else { "txt" };
@@ -490,7 +490,7 @@ impl Shell {
             Ok(path.display().to_string())
         })();
         self.status_left = match result {
-            Ok(path) => format!("response ditulis ke {path}").into(),
+            Ok(path) => format!("Response ditulis ke {path}").into(),
             Err(error) => format!("download gagal: {error}").into(),
         };
         cx.notify();
@@ -509,7 +509,7 @@ impl Shell {
             self.save_tab_request(index, request, cx);
         }
         self.persist_session(cx);
-        self.status_left = format!("{count} tab tersimpan (save all)").into();
+        self.status_left = format!("{count} tab tersimpan").into();
         cx.notify();
     }
     pub(crate) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
@@ -519,10 +519,10 @@ impl Shell {
                 self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
                 self.load_into_active_tab(&request, cx);
                 self.persist_session(cx);
-                self.status_left = format!("tab {} dibuka lagi", request.name).into();
+                self.status_left = format!("Tab {} dibuka lagi", request.name).into();
             }
             None => {
-                self.status_left = "tidak ada tab tertutup".into();
+                self.status_left = "Tidak ada tab tertutup".into();
             }
         }
         cx.notify();

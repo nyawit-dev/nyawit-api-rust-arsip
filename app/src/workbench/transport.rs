@@ -19,7 +19,7 @@ impl Shell {
         }
         let websocket = tab.websocket.clone();
         websocket.update(cx, |view, cx| view.set_state(WsState::Connecting, cx));
-        self.status_left = format!("menghubungkan WebSocket {}...", config.url).into();
+        self.status_left = format!("Menghubungkan WebSocket {}…", config.url).into();
         cx.notify();
 
         let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<WsBridge>();
@@ -151,7 +151,7 @@ impl Shell {
             view.set_streaming(true, cx);
             view.append_stream_line(format!("stream SSE {}", prepared.url), cx);
         });
-        self.status_left = "stream SSE berjalan".into();
+        self.status_left = "Stream SSE berjalan".into();
         cx.notify();
 
         let (bridge_tx, bridge_rx) = std::sync::mpsc::channel::<SseBridge>();
@@ -206,7 +206,7 @@ impl Shell {
                                     }
                                 }
                             });
-                            this.status_left = "stream SSE selesai".into();
+                            this.status_left = "Stream SSE selesai".into();
                             cx.notify();
                         });
                         ended = true;
@@ -235,7 +235,7 @@ impl Shell {
             let response = tab.response.clone();
             response.update(cx, |view, cx| view.set_streaming(false, cx));
         }
-        self.status_left = "stream SSE dihentikan".into();
+        self.status_left = "Stream SSE dihentikan".into();
         cx.notify();
     }
     /// Ambil introspection GraphQL untuk editor tab.
@@ -251,7 +251,7 @@ impl Shell {
             Some(&self.workspace.collection_auth),
         );
         let settings = self.settings.clone();
-        self.status_left = "mengambil introspection GraphQL...".into();
+        self.status_left = "Mengambil introspection GraphQL…".into();
         cx.notify();
         let entity = cx.entity().clone();
         cx.spawn(async move |_, cx| {
@@ -265,13 +265,13 @@ impl Shell {
             entity.update(cx, |this, cx| {
                 match result {
                     Ok(schema) => {
-                        this.status_left = "skema GraphQL dimuat".into();
+                        this.status_left = "Skema GraphQL dimuat".into();
                         editor.update(cx, |editor, cx| {
                             editor.set_graphql_schema(schema, cx);
                         });
                     }
                     Err(error) => {
-                        this.status_left = format!("introspection gagal: {error}").into();
+                        this.status_left = format!("Introspection gagal: {error}").into();
                         editor.update(cx, |editor, cx| {
                             editor.set_graphql_status(format!("gagal: {error}"), cx);
                         });
@@ -318,7 +318,7 @@ impl Shell {
                 cx,
             );
         });
-        self.status_left = "gRPC berjalan...".into();
+        self.status_left = "gRPC berjalan…".into();
         cx.notify();
         let grpc_transport = self.container.grpc_transport;
         let settings = self.effective_settings();

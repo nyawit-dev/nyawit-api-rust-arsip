@@ -19,8 +19,6 @@ feature-cookies = { path = "../pkg/feature/cookies" }
 feature-websocket = { path = "../pkg/feature/websocket" }
 feature-grpc = { path = "../pkg/feature/grpc" }
 feature-runner = { path = "../pkg/feature/runner" }
-feature-mock = { path = "../pkg/feature/mock" }
-feature-git = { path = "../pkg/feature/git" }
 gpui = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 serde_json = "1"

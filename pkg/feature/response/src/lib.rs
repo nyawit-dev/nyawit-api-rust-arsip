@@ -1,14 +1,13 @@
 //! feature-response: panel response lengkap.
 //!
 //! Header status/waktu/ukuran, mode Pretty/Raw/Preview (HTML
-//! sebagai teks)/Hex/Base64-decode, pencarian di body, copy,
-//! download/save, bookmark, layout vertikal/horizontal, tab
-//! Tests/Preview(visualize)/Examples/Timeline, kartu error, log
+//! sebagai teks)/Hex/Base64-decode, pencarian di body, salin,
+//! unduh/simpan, penanda, tab Body/Headers/Tests/Visualize/
+//! Examples/Timeline (default Body), kartu error, log
 //! streaming SSE, dan catatan batas render.
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::DefaultHasher;
-use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -45,8 +44,9 @@ pub enum ResponseEvent {
 #[derive(Clone, Copy, PartialEq)]
 enum ResponseTab {
     Body,
+    Headers,
     Tests,
-    Preview,
+    Visualize,
     Examples,
     Timeline,
 }
@@ -105,7 +105,6 @@ pub struct ResponseView {
     /// frame) untuk hit-testing mouse.
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     search_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    horizontal: bool,
     bookmarked: bool,
     error: Option<String>,
     loading: bool,
@@ -143,7 +142,6 @@ impl ResponseView {
             drag: None,
             body_bounds: Rc::new(Cell::new(None)),
             search_bounds: Rc::new(Cell::new(None)),
-            horizontal: false,
             bookmarked: false,
             error: None,
             loading: false,
@@ -485,11 +483,15 @@ impl ResponseView {
 impl ResponseView {
     fn stream_panel(&self, theme: &Theme) -> gpui::Div {
         let mut log_panel = components::panel(theme)
+            .id("response-stream-scroll")
             .flex()
             .flex_col()
             .gap_1()
             .w_full()
-            .min_w_0();
+            .min_w_0()
+            .flex_none()
+            .max_h(px(160.))
+            .overflow_y_scroll();
         log_panel = log_panel.child(ui::section_title(
             theme,
             if self.streaming {
@@ -498,19 +500,32 @@ impl ResponseView {
                 "Stream SSE"
             },
         ));
+        if self.stream_log.len() > 50 {
+            log_panel = log_panel.child(
+                div()
+                    .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                    .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(format!(
+                        "Menampilkan 50 baris terakhir dari {} baris stream.",
+                        self.stream_log.len()
+                    ))),
+            );
+        }
         for line in self.stream_log.iter().rev().take(50).rev() {
             log_panel = log_panel.child(
                 div()
                     .w_full()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
+                    .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                    .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                     .font_family(::ui::theme::font::MONO)
                     .text_color(theme.success)
                     .child(SharedString::from(line.clone())),
             );
         }
-        log_panel
+        div().flex_none().w_full().min_w_0().child(log_panel)
     }
 
     #[allow(clippy::too_many_lines)] // panel body + seleksi + pencarian
@@ -523,16 +538,7 @@ impl ResponseView {
                 "Tekan Kirim (Ctrl+Enter) untuk menjalankan request.",
             );
         };
-        let mut headers = String::new();
-        for header in &response.headers {
-            let _ = writeln!(headers, "{}: {}", header.name, header.value);
-        }
-        let headers_panel = ui::response_viewer(
-            theme,
-            "response-headers-viewer",
-            SharedString::from(headers.trim_end().to_string()),
-            &self.known_vars,
-        );
+        let _ = response;
         let lines = self.body_lines();
         let total_lines = lines.len();
         // Seleksi read-only: offset global tiap token dihitung
@@ -597,10 +603,11 @@ impl ResponseView {
         if total_lines > RENDER_LINE_CAP {
             body_lines_column = body_lines_column.child(
                 div()
-                    .text_sm()
+                    .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                    .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                     .text_color(theme.error)
                     .child(SharedString::from(format!(
-                        "render dibatasi {RENDER_LINE_CAP} dari {total_lines} baris — download untuk isi penuh"
+                        "Render dibatasi {RENDER_LINE_CAP} dari {total_lines} baris — unduh untuk isi penuh."
                     ))),
             );
         }
@@ -610,20 +617,23 @@ impl ResponseView {
             let occurrences = count_occurrences(&self.body_text(), &self.search);
             let mut search_panel = components::panel(theme).flex().flex_col().gap_1().child(
                 div()
-                    .text_sm()
+                    .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                    .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                     .text_color(theme.text_muted)
                     .child(SharedString::from(format!(
-                        "{occurrences} kemunculan di {} baris",
+                        "{occurrences} kemunculan di {} baris.",
                         matches.len()
                     ))),
             );
+            let total_match_lines = matches.len();
             for (line_number, line) in matches.into_iter().take(20) {
                 search_panel = search_panel.child(
                     div()
                         .w_full()
                         .min_w_0()
                         .truncate()
-                        .text_sm()
+                        .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                        .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.success)
                         .child(::ui::highlighted_text(
@@ -633,45 +643,124 @@ impl ResponseView {
                         )),
                 );
             }
+            if total_match_lines > 20 {
+                search_panel = search_panel.child(
+                    div()
+                        .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                        .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(format!(
+                            "+{} baris lain tidak ditampilkan.",
+                            total_match_lines - 20
+                        ))),
+                );
+            }
             body_lines_column = body_lines_column.child(search_panel);
         }
-        let body = components::panel(theme)
-            .id("response-body-lines")
+        // Headers punya tab sendiri; body mengisi penuh panel.
+        div()
+            .flex()
+            .flex_col()
             .flex_1()
+            .min_h_0()
+            .w_full()
             .min_w_0()
-            .overflow_x_scroll()
-            .cursor_text()
-            .child(body_lines_column)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.on_body_mouse_down(event, window, cx);
-                }),
+            .child(
+                components::panel(theme)
+                    .id("response-body-lines")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .cursor_text()
+                    .child(body_lines_column)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.on_body_mouse_down(event, window, cx);
+                        }),
+                    ),
+            )
+    }
+
+    /// Tab Headers: baris nama/nilai (nama kolom tetap, nilai
+    /// truncate + tooltip utuh), scroll sendiri.
+    fn headers_panel(&self, theme: &Theme) -> gpui::Div {
+        let Some(response) = &self.response else {
+            return components::empty_state(
+                theme,
+                Icon::Send,
+                "Belum ada response",
+                "Tekan Kirim (Ctrl+Enter) untuk menjalankan request.",
             );
-        if self.horizontal {
-            // Sampingan bila muat; menumpuk (wrap) di panel
-            // sempit alih-alih saling menekan.
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_3()
-                .flex_1()
-                .w_full()
-                .min_w_0()
-                .child(div().flex_1().min_w(px(280.)).child(headers_panel))
-                .child(div().flex_1().min_w(px(280.)).child(body))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .flex_1()
-                .w_full()
-                .min_w_0()
-                .child(headers_panel)
-                .child(body)
+        };
+        if response.headers.is_empty() {
+            return components::empty_state_compact(
+                theme,
+                Icon::Layers,
+                "Tidak ada header",
+                "Response ini tidak membawa header.",
+            );
         }
+        let mut panel = components::panel(theme)
+            .id("response-headers-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .overflow_y_scroll();
+        for (index, header) in response.headers.iter().enumerate() {
+            panel = panel.child(components::with_tooltip(
+                div()
+                    .id(("response-header", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(22.))
+                    .px_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(160.))
+                            .truncate()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
+                            .text_color(theme.text_muted)
+                            .child(SharedString::from(header.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(::ui::theme::font::MONO)
+                            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
+                            .text_color(theme.on_surface)
+                            .child(::ui::highlighted_text(
+                                theme,
+                                header.value.clone(),
+                                &self.known_vars,
+                            )),
+                    ),
+                theme,
+                format!("{}: {}", header.name, header.value),
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .child(panel)
     }
 }
 
@@ -680,9 +769,16 @@ impl Render for ResponseView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let mode = self.mode;
-        // Toolbar satu baris ~34px ala Bruno: status/waktu/
-        // ukuran (truncate) + mode body + pencarian menyusut +
-        // aksi ikon ringkas; tidak pernah wrap ke baris kedua.
+        // Toolbar ala Bruno: status/waktu/ukuran (truncate) +
+        // mode body + pencarian + aksi ikon ringkas. Di panel
+        // sempit toolbar wrap ke baris berikutnya (semua aksi
+        // tetap terjangkau) alih-alih memotong ikon kanan.
+        let has_response = self.response.is_some();
+        let search_count = if has_response && !self.search.trim().is_empty() {
+            Some(count_occurrences(&self.body_text(), &self.search))
+        } else {
+            None
+        };
         let (status_text, status_color) = match &self.response {
             Some(response) => {
                 let size = if response.size_bytes >= 1024 {
@@ -710,13 +806,13 @@ impl Render for ResponseView {
         };
         let mut toolbar = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap_1()
             .w_full()
             .min_w_0()
             .flex_none()
-            .h(px(34.))
-            .overflow_hidden()
+            .min_h(px(34.))
             .child(
                 div()
                     .flex_shrink(1.)
@@ -743,10 +839,14 @@ impl Render for ResponseView {
                     format!("body-mode-{}", candidate.label()),
                     candidate.label(),
                     mode == candidate,
+                    !has_response,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
+                        if this.response.is_none() {
+                            return;
+                        }
                         this.mode = candidate;
                         this.tab = ResponseTab::Body;
                         this.body_cursor = TextCursor::default();
@@ -764,43 +864,63 @@ impl Render for ResponseView {
                     self.search_active,
                     self.search_active.then_some(self.search_cursor),
                     &self.search_bounds,
+                    !has_response,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        this.on_search_mouse_down(event, window, cx);
+                        if this.response.is_some() {
+                            this.on_search_mouse_down(event, window, cx);
+                        }
                     }),
                 ),
             )
+            .children(
+                search_count
+                    .map(|count| components::badge_neutral(&theme, format!("{count} hasil"))),
+            )
             .child(
-                ui::toolbar_icon(&theme, "response-copy", Icon::Copy, "Copy body", false)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            // Ada seleksi = salin seleksi, selain
-                            // itu salin seluruh body.
-                            let text = this.body_text();
-                            let copied = this
-                                .body_cursor
-                                .selected_text(&text)
-                                .map_or_else(|| (*text).clone(), str::to_string);
-                            cx.write_to_clipboard(ClipboardItem::new_string(copied));
-                            cx.notify();
-                        }),
-                    ),
+                ui::toolbar_icon(
+                    &theme,
+                    "response-copy",
+                    Icon::Copy,
+                    "Salin body",
+                    false,
+                    !has_response,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if this.response.is_none() {
+                            return;
+                        }
+                        // Ada seleksi = salin seleksi, selain
+                        // itu salin seluruh body.
+                        let text = this.body_text();
+                        let copied = this
+                            .body_cursor
+                            .selected_text(&text)
+                            .map_or_else(|| (*text).clone(), str::to_string);
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+                        cx.notify();
+                    }),
+                ),
             )
             .child(
                 ui::toolbar_icon(
                     &theme,
                     "response-download",
                     Icon::Download,
-                    "Download body",
+                    "Unduh body",
                     false,
+                    !has_response,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|_this, _, _, cx| {
-                        cx.emit(ResponseEvent::Download);
+                    cx.listener(|this, _, _, cx| {
+                        if this.response.is_some() {
+                            cx.emit(ResponseEvent::Download);
+                        }
                         cx.notify();
                     }),
                 ),
@@ -811,15 +931,19 @@ impl Render for ResponseView {
                     "response-bookmark",
                     Icon::Bookmark,
                     if self.bookmarked {
-                        "Bookmarked"
+                        "Sudah ditandai"
                     } else {
-                        "Bookmark"
+                        "Tandai response"
                     },
                     self.bookmarked,
+                    !has_response,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
+                        if this.response.is_none() {
+                            return;
+                        }
                         this.bookmarked = !this.bookmarked;
                         if this.bookmarked {
                             cx.emit(ResponseEvent::Bookmark);
@@ -833,37 +957,18 @@ impl Render for ResponseView {
                     &theme,
                     "response-save-example",
                     Icon::Save,
-                    "Simpan example",
+                    "Simpan sebagai contoh",
                     false,
+                    !has_response,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        let name = this.response.as_ref().map_or_else(
-                            || "example".to_string(),
-                            |response| format!("example {}", response.status),
-                        );
+                        let Some(response) = &this.response else {
+                            return;
+                        };
+                        let name = format!("contoh {}", response.status);
                         cx.emit(ResponseEvent::SaveExample(name));
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                ui::toolbar_icon(
-                    &theme,
-                    "response-layout",
-                    Icon::Layers,
-                    if self.horizontal {
-                        "Layout vertikal"
-                    } else {
-                        "Layout horizontal"
-                    },
-                    self.horizontal,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.horizontal = !this.horizontal;
                         cx.notify();
                     }),
                 ),
@@ -883,6 +988,7 @@ impl Render for ResponseView {
                         "SSE: Mulai stream"
                     },
                     self.streaming,
+                    false,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -897,14 +1003,21 @@ impl Render for ResponseView {
             );
         if self.streaming || !self.stream_log.is_empty() {
             toolbar = toolbar.child(
-                ui::toolbar_icon(&theme, "sse-clear", Icon::Trash, "Bersihkan log SSE", false)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.stream_log.clear();
-                            cx.notify();
-                        }),
-                    ),
+                ui::toolbar_icon(
+                    &theme,
+                    "sse-clear",
+                    Icon::Trash,
+                    "Bersihkan log SSE",
+                    false,
+                    false,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.stream_log.clear();
+                        cx.notify();
+                    }),
+                ),
             );
         }
 
@@ -931,43 +1044,34 @@ impl Render for ResponseView {
                 cx.listener(|this, _, _, cx| this.on_mouse_up(cx)),
             )
             .child(toolbar);
-        if self.loading {
-            column = column.child(components::loading_state(&theme, "Mengirim request..."));
-        }
-        if let Some(error) = &self.error {
-            column = column.child(
-                components::error_banner(
-                    &theme,
-                    "response-error-retry",
-                    &format!("Request gagal: {error}"),
-                    true,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Retry)),
-                ),
-            );
-        }
 
         let passed = self.tests.iter().filter(|test| test.passed).count();
         let tab = self.tab;
         let mut tab_row = div()
             .id("response-tabs")
             .flex()
-            .gap_2()
+            .gap_1()
             .pb_1()
             .overflow_x_scroll();
         for (id, label, candidate) in [
             ("response-tab-body", "Body".to_string(), ResponseTab::Body),
+            (
+                "response-tab-headers",
+                format!(
+                    "Headers {}",
+                    self.response.as_ref().map_or(0, |r| r.headers.len())
+                ),
+                ResponseTab::Headers,
+            ),
             (
                 "response-tab-tests",
                 format!("Tests {passed}/{}", self.tests.len()),
                 ResponseTab::Tests,
             ),
             (
-                "response-tab-preview",
-                "Preview".to_string(),
-                ResponseTab::Preview,
+                "response-tab-visualize",
+                "Visualize".to_string(),
+                ResponseTab::Visualize,
             ),
             (
                 "response-tab-examples",
@@ -981,54 +1085,54 @@ impl Render for ResponseView {
             ),
         ] {
             tab_row = tab_row.child(
-                components::filter_chip(&theme, id, label, tab == candidate).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
+                components::filter_chip(&theme, id, label, tab == candidate).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.tab = candidate;
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             );
         }
         column = column.child(div().w_full().min_w_0().child(tab_row));
-        column = match tab {
+        let content = match tab {
             ResponseTab::Tests => {
                 let mut panel = components::panel(&theme)
+                    .id("response-tests-scroll")
                     .flex()
                     .flex_col()
                     .gap_1()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .min_w_0();
+                    .min_w_0()
+                    .overflow_y_scroll();
                 if self.tests.is_empty() && self.script_logs.is_empty() {
-                    panel = panel.child(ui::response_viewer(
+                    panel = panel.child(components::empty_state_compact(
                         &theme,
-                        "response-tests-empty",
-                        SharedString::from(
-                            "(belum ada test — isi tab Tests/Assertions lalu Kirim)",
-                        ),
-                        &self.known_vars,
+                        Icon::Check,
+                        "Belum ada hasil test",
+                        "Isi tab Tests/Assertions lalu tekan Kirim.",
                     ));
                 }
                 for test in &self.tests {
                     let line = if test.detail.is_empty() {
                         format!(
                             "[{}] {}",
-                            if test.passed { "LULUS" } else { "GAGAL" },
+                            if test.passed { "Lulus" } else { "Gagal" },
                             test.name
                         )
                     } else {
                         format!(
                             "[{}] {} ({})",
-                            if test.passed { "LULUS" } else { "GAGAL" },
+                            if test.passed { "Lulus" } else { "Gagal" },
                             test.name,
                             test.detail
                         )
                     };
                     panel = panel.child(
                         div()
-                            .text_sm()
+                            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                             .font_family(::ui::theme::font::MONO)
                             .text_color(if test.passed {
                                 theme.success
@@ -1041,46 +1145,60 @@ impl Render for ResponseView {
                 for line in &self.script_logs {
                     panel = panel.child(
                         div()
-                            .text_sm()
+                            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                             .font_family(::ui::theme::font::MONO)
                             .text_color(theme.text_muted)
                             .child(SharedString::from(format!("[script] {line}"))),
                     );
                 }
-                column.child(panel)
-            }
-            ResponseTab::Preview => column.child(ui::response_viewer(
-                &theme,
-                "response-preview-viewer",
-                SharedString::from(match &self.visualize_html {
-                    Some(html) => html_to_text(html),
-                    None => "(belum ada bru.visualize(html))".to_string(),
-                }),
-                &self.known_vars,
-            )),
-            ResponseTab::Examples => {
-                let mut panel = components::panel(&theme)
+                div()
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .min_w_0();
+                    .min_w_0()
+                    .child(panel)
+            }
+            ResponseTab::Headers => self.headers_panel(&theme),
+            ResponseTab::Visualize => match &self.visualize_html {
+                Some(html) => ui::response_viewer(
+                    &theme,
+                    "response-visualize-viewer",
+                    SharedString::from(html_to_text(html)),
+                    &self.known_vars,
+                ),
+                None => components::empty_state_compact(
+                    &theme,
+                    Icon::Eye,
+                    "Belum ada visualisasi",
+                    "Panggil bru.visualize(html) dari script untuk mengisi tab ini.",
+                ),
+            },
+            ResponseTab::Examples => {
+                let mut panel = components::panel(&theme)
+                    .id("response-examples-scroll")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_y_scroll();
                 if self.examples.is_empty() {
-                    panel = panel.child(ui::response_viewer(
+                    panel = panel.child(components::empty_state_compact(
                         &theme,
-                        "response-examples-empty",
-                        SharedString::from(
-                            "(belum ada example — Kirim lalu Simpan example/Bookmark)",
-                        ),
-                        &self.known_vars,
+                        Icon::Bookmark,
+                        "Belum ada contoh tersimpan",
+                        "Kirim request lalu simpan sebagai contoh atau tandai response.",
                     ));
                 }
                 for (index, example) in self.examples.iter().enumerate() {
                     let example = example.clone();
                     panel = panel.child(
-                        components::button(
+                        components::button_sized(
                             &theme,
                             format!("example-{index}"),
                             ButtonVariant::Outlined,
@@ -1089,41 +1207,50 @@ impl Render for ResponseView {
                                 "{} · status {} · {}",
                                 example.name, example.status, example.saved_at
                             ),
+                            ::ui::ControlSize::Sm,
+                            false,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.response = Some(example.to_response());
-                                this.tab = ResponseTab::Body;
-                                this.body_cursor = TextCursor::default();
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.response = Some(example.to_response());
+                            this.tab = ResponseTab::Body;
+                            this.body_cursor = TextCursor::default();
+                            cx.notify();
+                        })),
                     );
                 }
-                column.child(panel)
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .min_w_0()
+                    .child(panel)
             }
             ResponseTab::Timeline => {
                 let mut panel = components::panel(&theme)
+                    .id("response-timeline-scroll")
                     .flex()
                     .flex_col()
                     .gap_1()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .min_w_0();
+                    .min_w_0()
+                    .overflow_y_scroll();
                 if self.timeline.is_empty() {
-                    panel = panel.child(ui::response_viewer(
+                    panel = panel.child(components::empty_state_compact(
                         &theme,
-                        "response-timeline-empty",
-                        SharedString::from("(timeline kosong — Kirim request)"),
-                        &self.known_vars,
+                        Icon::Clock,
+                        "Timeline kosong",
+                        "Kirim request untuk melihat urutan kejadiannya.",
                     ));
                 }
                 for entry in &self.timeline {
                     panel = panel.child(
                         div()
-                            .text_sm()
+                            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                             .font_family(::ui::theme::font::MONO)
                             .text_color(theme.text_muted)
                             .child(SharedString::from(format!(
@@ -1132,21 +1259,71 @@ impl Render for ResponseView {
                             ))),
                     );
                 }
-                column.child(panel)
-            }
-            ResponseTab::Body => column.child(
                 div()
-                    .id("response-body-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .w_full()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
-                    .child(self.body_panel(&theme, cx)),
-            ),
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .min_w_0()
+                    .child(panel)
+            }
+            ResponseTab::Body => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("response-body-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .child(self.body_panel(&theme, cx)),
+                ),
         };
+        // Loading/error sebagai overlay di atas konten: muncul/
+        // hilang tidak menggeser body (tanpa layout shift).
+        let mut content_wrap = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .child(content);
+        if self.loading {
+            content_wrap = content_wrap.child(
+                div().absolute().top_2().right_2().child(
+                    components::panel(&theme)
+                        .child(components::loading_state(&theme, "Mengirim request…")),
+                ),
+            );
+        }
+        if let Some(error) = &self.error {
+            content_wrap = content_wrap.child(
+                div().absolute().bottom_2().left_2().right_2().child(
+                    components::error_banner(
+                        &theme,
+                        "response-error-retry",
+                        &format!("Request gagal: {error}"),
+                        true,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Retry)),
+                    ),
+                ),
+            );
+        }
+        column = column.child(content_wrap);
         if self.streaming || !self.stream_log.is_empty() {
             column = column.child(self.stream_panel(&theme));
         }

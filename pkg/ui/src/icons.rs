@@ -16,7 +16,7 @@
 //!   (pusat kunci/cookie/palet, knob slider settings, pangkal
 //!   pelepah logo) — cukup satu-dua titik agar tetap terbaca
 //!   pada ukuran 16px.
-//! - Stroke konsisten 1.9, ujung membulat, grid 24 dengan
+//! - Stroke konsisten 1.6, ujung membulat, grid 24 dengan
 //!   padding optik ~3.5 di semua sisi.
 
 use gpui::{prelude::*, svg, Pixels, Rgba, Svg};
@@ -411,7 +411,7 @@ impl Icon {
     pub fn svg_document(self) -> String {
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" \
-             fill=\"none\" stroke=\"#000\" stroke-width=\"1.9\" \
+             fill=\"none\" stroke=\"#000\" stroke-width=\"1.6\" \
              stroke-linecap=\"round\" stroke-linejoin=\"round\">{}</svg>",
             self.markup()
         )
@@ -428,22 +428,25 @@ impl Icon {
     }
 }
 
-/// Komponen ikon: `icon(Icon::Send, px(18.), theme.primary)`.
+/// Komponen ikon: `icon(Icon::Send, icon_size::MEDIUM, theme.primary)`.
 pub fn icon(icon: Icon, size: Pixels, color: Rgba) -> Svg {
     icon.element(size, color)
 }
 
-/// Ukuran ikon baku M3 di dalam tombol/chip (18) dan FAB (24).
+/// Ukuran ikon desktop rapat: 12 chip/chevron, 14
+/// button/menu/tab, 16 nav/field, 20 rail/empty-state.
 pub mod icon_size {
     use gpui::{px, Pixels};
-    pub const SMALL: Pixels = px(16.);
-    pub const MEDIUM: Pixels = px(18.);
-    pub const LARGE: Pixels = px(24.);
+    pub const XS: Pixels = px(12.);
+    pub const SMALL: Pixels = px(14.);
+    pub const MEDIUM: Pixels = px(16.);
+    pub const LARGE: Pixels = px(20.);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Icon;
+    use super::{icon_size, Icon};
+    use gpui::px;
     use std::collections::BTreeSet;
 
     #[test]
@@ -480,5 +483,14 @@ mod tests {
             );
         }
         assert_eq!(names.len(), 47);
+    }
+
+    #[test]
+    fn icon_sizes_desktop_rapat() {
+        assert_eq!(icon_size::XS, px(12.));
+        assert_eq!(icon_size::SMALL, px(14.));
+        assert_eq!(icon_size::MEDIUM, px(16.));
+        assert_eq!(icon_size::LARGE, px(20.));
+        assert!(Icon::Send.svg_document().contains("stroke-width=\"1.6\""));
     }
 }

@@ -19,7 +19,7 @@ impl Shell {
             .into_iter()
             .find(|collection| collection.name == config.collection_name)
         else {
-            self.status_left = "collection runner tidak ditemukan".into();
+            self.status_left = "Koleksi runner tidak ditemukan".into();
             cx.notify();
             return;
         };
@@ -36,7 +36,7 @@ impl Shell {
                 }) {
                 Ok(rows) => rows,
                 Err(error) => {
-                    self.status_left = format!("data file gagal: {error}").into();
+                    self.status_left = format!("File data gagal: {error}").into();
                     cx.notify();
                     return;
                 }
@@ -44,7 +44,7 @@ impl Shell {
         };
         let plan = domain::plan_runs(&collection, config, &data_rows);
         if plan.is_empty() {
-            self.status_left = "runner: tidak ada request terpilih".into();
+            self.status_left = "Runner: tidak ada request terpilih".into();
             cx.notify();
             return;
         }
@@ -66,7 +66,7 @@ impl Shell {
             view.set_running(true, cx);
         });
         self.session.push_recent(&collection.name);
-        self.status_left = format!("runner {}: {} langkah", collection.name, plan.len()).into();
+        self.status_left = format!("Runner {}: {} langkah", collection.name, plan.len()).into();
         cx.notify();
 
         let (sender, receiver) = std::sync::mpsc::channel::<RunnerBridge>();
@@ -182,9 +182,7 @@ impl Shell {
         let view = self.panels.collections.clone();
         let runner_view = self.panels.runner.clone();
         view.update(cx, |view, cx| view.set_collections(collections.clone(), cx));
-        runner_view.update(cx, |view, cx| view.set_collections(collections.clone(), cx));
-        let mock_view = self.panels.mock.clone();
-        mock_view.update(cx, |view, cx| view.set_collections(collections, cx));
+        runner_view.update(cx, |view, cx| view.set_collections(collections, cx));
         self.sync_editor_variables(cx);
     }
     pub(crate) fn refresh_environments(&mut self, cx: &mut Context<Self>) {

@@ -74,6 +74,7 @@ impl CollectionsView {
             let Some(target) = self.active_text_mut() else {
                 if key == "escape" {
                     self.renaming = false;
+                    self.menu_for = None;
                     cx.notify();
                 }
                 return;
@@ -129,6 +130,8 @@ impl CollectionsView {
             None => String::new(),
         };
         self.renaming = true;
+        self.menu_for = None;
+        self.status.clear();
         self.active = ActiveField::Rename;
         self.cursor = TextCursor::at_end(&self.rename_text);
         window.focus(&self.focus, cx);
@@ -136,6 +139,7 @@ impl CollectionsView {
     }
     pub(crate) fn apply_rename(&mut self, cx: &mut Context<Self>) {
         let name = self.rename_text.clone();
+        let mut failed = false;
         match self.selected.clone() {
             Some(Node::Collection(index)) => {
                 let previous = self.collections.get(index).map(|c| c.name.clone());
@@ -144,7 +148,10 @@ impl CollectionsView {
                         self.status = format!("collection menjadi {new_name}");
                         self.emit_changed(index, previous, cx);
                     }
-                    Err(error) => self.status = error,
+                    Err(error) => {
+                        self.status = error;
+                        failed = true;
+                    }
                 }
             }
             Some(Node::Folder(index, path)) => {
@@ -154,7 +161,10 @@ impl CollectionsView {
                             self.selected = Some(Node::Folder(index, new_path));
                             self.emit_changed(index, None, cx);
                         }
-                        Err(error) => self.status = error,
+                        Err(error) => {
+                            self.status = error;
+                            failed = true;
+                        }
                     }
                 }
             }
@@ -162,14 +172,20 @@ impl CollectionsView {
                 if let Some(collection) = self.collections.get_mut(index) {
                     match collection.rename_request(request, &name) {
                         Ok(_) => self.emit_changed(index, None, cx),
-                        Err(error) => self.status = error,
+                        Err(error) => {
+                            self.status = error;
+                            failed = true;
+                        }
                     }
                 }
             }
             None => {}
         }
-        self.renaming = false;
-        self.active = ActiveField::None;
+        if !failed {
+            self.renaming = false;
+            self.active = ActiveField::None;
+            self.status.clear();
+        }
         cx.notify();
     }
 }

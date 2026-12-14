@@ -27,7 +27,6 @@ pub(crate) use domain::actions::{
     PaletteItem,
 };
 pub(crate) use domain::contract::{GrpcTransport, WebSocketTransport};
-pub(crate) use domain::mock::MockServerConfig;
 pub(crate) use domain::models::{
     ApiRequest, ApiResponse, Auth, ClientCert, Collection, Environment, RequestBody, RequestKind,
     ResponseExample, Settings, ThemeStyle,
@@ -41,17 +40,15 @@ pub(crate) use feature_collections::{CollectionsEvent, CollectionsView};
 pub(crate) use feature_cookies::{CookiesEvent, CookiesView};
 pub(crate) use feature_editor::{EditorEvent, EditorView};
 pub(crate) use feature_environments::{EnvironmentsEvent, EnvironmentsView};
-pub(crate) use feature_git::{GitCommand, GitEvent, GitView};
 pub(crate) use feature_grpc::{GrpcCallConfig, GrpcEvent, GrpcView};
 pub(crate) use feature_history::{HistoryEvent, HistoryView};
-pub(crate) use feature_mock::{MockEvent, MockView};
 pub(crate) use feature_response::{ResponseEvent, ResponseView};
 pub(crate) use feature_runner::{RunnerEvent, RunnerView};
 pub(crate) use feature_websocket::{WebSocketEvent, WebSocketView};
 pub(crate) use gpui::{
-    anchored, deferred, div, point, prelude::*, px, size, Anchor, Animation, AnimationExt, App,
-    Bounds, Context, Deferred, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString,
-    Subscription, Window, WindowBounds, WindowOptions,
+    anchored, canvas, deferred, div, point, prelude::*, px, size, Anchor, Animation, AnimationExt,
+    App, Bounds, Context, Deferred, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels,
+    ScrollHandle, SharedString, Subscription, Window, WindowBounds, WindowOptions,
 };
 pub(crate) use nyawit_core::WsSessionHandle;
 
@@ -67,11 +64,9 @@ mod shell;
 mod workbench;
 mod workspace;
 
-pub(crate) use navigation::route::{BetaGate, PanelRoute, Route, SidebarSection, Surface};
+pub(crate) use navigation::route::{PanelRoute, SidebarSection};
 #[allow(clippy::wildcard_imports)]
-pub(crate) use navigation::screen::{
-    page_screen, AiIntent, Navigator, OverlayHost, Screen, SettingsScreen, TabNavigator,
-};
+pub(crate) use navigation::screen::{Navigator, OverlayHost, Screen, SettingsScreen, TabNavigator};
 pub(crate) use panels::rail_drawer::OverlayAlign;
 #[allow(clippy::wildcard_imports)]
 pub(crate) use shell::state::*;

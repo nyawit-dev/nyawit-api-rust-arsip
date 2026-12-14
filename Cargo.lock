@@ -174,17 +174,15 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "feature-collections",
  "feature-cookies",
  "feature-editor",
  "feature-environments",
- "feature-git",
  "feature-grpc",
  "feature-history",
- "feature-mock",
  "feature-response",
  "feature-runner",
  "feature-websocket",
@@ -880,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "migration",
@@ -1293,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "hmac 0.13.0",
  "md-5",
@@ -1519,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "feature-collections"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1528,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "feature-cookies"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1537,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "feature-editor"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1547,16 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "feature-environments"
-version = "1.3.1"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-git"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1565,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "feature-grpc"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1574,16 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "feature-history"
-version = "1.3.1"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-mock"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1592,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "feature-response"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1601,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "feature-runner"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -1610,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "feature-websocket"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "gpui",
@@ -3497,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "domain",
  "flate2",
@@ -3838,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-core"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "aes",
  "cbc 0.2.1",
@@ -6337,7 +6317,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "gpui",
 ]

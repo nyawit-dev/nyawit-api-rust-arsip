@@ -28,6 +28,18 @@ pub struct Theme {
     pub divider: Rgba,
     pub text: Rgba,
     pub text_muted: Rgba,
+    /// Teks sekunder (hierarki #ccc/#bbb/#aaa/#999 di default).
+    pub text_secondary: Rgba,
+    /// Teks paling redup (hint, metadata).
+    pub text_faint: Rgba,
+    /// Placeholder field: visibly lighter than real text
+    /// (default #aaa @ 60%).
+    pub placeholder: Rgba,
+    /// Latar hover baris daftar/tree/menu (flat, satu langkah).
+    pub row_hover_bg: Rgba,
+    /// Latar terpilih baris/tab/chip: flat surface0, bukan
+    /// pill berwarna.
+    pub row_selected_bg: Rgba,
     pub accent: Rgba,
     pub accent_dim: Rgba,
     pub success: Rgba,
@@ -84,6 +96,11 @@ impl Theme {
             divider: rgb(0x48_4f_58),
             text: rgb(0xe6_ed_f3),
             text_muted: rgb(0x8b_94_9e),
+            text_secondary: rgb(0xb3_bc_c7),
+            text_faint: rgb(0x8b_94_9e),
+            placeholder: rgb(0x8b_94_9e).opacity(0.6),
+            row_hover_bg: rgb(0x16_1b_22),
+            row_selected_bg: rgb(0x21_26_2d),
             accent: rgb(0x00_f0_ff),
             accent_dim: rgb(0x06_b6_d4),
             success: rgb(0x10_b9_81),
@@ -124,56 +141,63 @@ impl Theme {
         }
     }
 
-    /// Palet default Material3: abu netral ala Bruno (surface
-    /// `#202020`-`#383838` tanpa hue), aksen cyan halus sebagai
-    /// primary, teks dasar 13px (skala 13/14 terhadap font
-    /// settings bawaan 14). Radius kecil diatur token style.
+    /// Palet default Material3: ramp abu netral Bruno terukur
+    /// (bg #1a1a1a, mantle #222224, surface0 #26292b, border
+    /// #2a/#333/#444/#555, teks #ccc/#bbb/#aaa/#999), aksen cyan
+    /// halus sebagai primary (identitas Nyawit), teks dasar
+    /// 13px langsung dari token tipografi (skala 1.0 pada font
+    /// settings bawaan 14/zoom 100, tanpa hack 13/14).
     pub fn neutral_gray() -> Self {
         Self {
             style_id: StyleId::Material3,
-            scale: 13.0 / 14.0,
-            bg: rgb(0x20_20_20),
-            mantle: rgb(0x26_26_26),
-            surface: rgb(0x2e_2e_2e),
-            border: rgb(0x3d_3d_3d),
-            divider: rgb(0x4a_4a_4a),
-            text: rgb(0xe8_e8_e8),
-            text_muted: rgb(0x9e_9e_9e),
+            scale: 1.0,
+            bg: rgb(0x1a_1a_1a),
+            mantle: rgb(0x22_22_24),
+            surface: rgb(0x26_29_2b),
+            border: rgb(0x44_44_44),
+            divider: rgb(0x2a_2a_2a),
+            text: rgb(0xcc_cc_cc),
+            text_muted: rgb(0xaa_aa_aa),
+            text_secondary: rgb(0xbb_bb_bb),
+            text_faint: rgb(0x99_99_99),
+            placeholder: rgb(0xaa_aa_aa).opacity(0.6),
+            row_hover_bg: rgb(0x22_22_24),
+            row_selected_bg: rgb(0x26_29_2b),
             accent: rgb(0x35_b6_c9),
             accent_dim: rgb(0x25_87_9a),
-            success: rgb(0x3f_b2_7f),
-            warning: rgb(0xd9_a1_3b),
-            danger: rgb(0xe0_5d_6f),
+            success: rgb(0x73_e8_9a),
+            warning: rgb(0xf6_ab_79),
+            danger: rgb(0xe2_6c_5a),
             primary: rgb(0x35_b6_c9),
             on_primary: rgb(0x0a_2e_35),
             primary_container: rgb(0x1d_3a_40),
             on_primary_container: rgb(0xa8_dd_e6),
-            secondary: rgb(0xa8_b8_ba),
-            on_secondary: rgb(0x23_2b_2c),
-            secondary_container: rgb(0x33_3a_3b),
-            on_secondary_container: rgb(0xd7_e2_e3),
+            secondary: rgb(0xaa_aa_aa),
+            on_secondary: rgb(0x1a_1a_1a),
+            secondary_container: rgb(0x26_29_2b),
+            on_secondary_container: rgb(0xcc_cc_cc),
             tertiary: rgb(0xb8_a8_c8),
             on_tertiary: rgb(0x2e_26_38),
             tertiary_container: rgb(0x3a_32_47),
             on_tertiary_container: rgb(0xe2_d9_ee),
-            surface_dim: rgb(0x20_20_20),
-            surface_bright: rgb(0x38_38_38),
-            surface_container_lowest: rgb(0x18_18_18),
-            surface_container_low: rgb(0x26_26_26),
-            surface_container: rgb(0x2a_2a_2a),
-            surface_container_high: rgb(0x30_30_30),
-            surface_container_highest: rgb(0x38_38_38),
-            surface_variant: rgb(0x3d_3d_3d),
-            on_surface: rgb(0xe8_e8_e8),
-            on_surface_variant: rgb(0xbd_bd_bd),
-            outline: rgb(0x8a_8a_8a),
-            outline_variant: rgb(0x3d_3d_3d),
-            error: rgb(0xe5_73_7f),
+            surface_dim: rgb(0x1a_1a_1a),
+            surface_bright: rgb(0x3a_3d_3f),
+            surface_container_lowest: rgb(0x14_14_14),
+            surface_container_low: rgb(0x22_22_24),
+            surface_container: rgb(0x26_29_2b),
+            surface_container_high: rgb(0x2a_2a_2a),
+            surface_container_highest: rgb(0x3a_3d_3f),
+            surface_variant: rgb(0x26_29_2b),
+            on_surface: rgb(0xcc_cc_cc),
+            on_surface_variant: rgb(0xbb_bb_bb),
+            outline: rgb(0x55_55_55),
+            outline_variant: rgb(0x33_33_33),
+            error: rgb(0xe2_6c_5a),
             on_error: rgb(0x3d_0f_14),
-            error_container: rgb(0x5c_22_29),
+            error_container: rgb(0xe2_6c_5a).opacity(0.15),
             on_error_container: rgb(0xf5_d7_db),
-            inverse_surface: rgb(0xe8_e8_e8),
-            inverse_on_surface: rgb(0x2a_2a_2a),
+            inverse_surface: rgb(0x22_22_24),
+            inverse_on_surface: rgb(0xcc_cc_cc),
             inverse_primary: rgb(0x1f_7d_8f),
             scrim: rgb(0x00_00_00),
         }
@@ -185,20 +209,15 @@ impl Theme {
     }
 
     /// Tema dengan skala teks dari Preferences: zoom persen +
-    /// ukuran font dasar (14 = 1.0). Khusus Material3 teks dasar
-    /// 13px ala Bruno: pada font settings bawaan 14, body/label
-    /// 14px terskala 13/14 menjadi 13px; lima style lain tetap
-    /// 14px pada settings yang sama.
+    /// ukuran font dasar (14 = 1.0). Token tipografi sendiri
+    /// sudah 11/12/13/14/16/18 (body 13px ala Bruno pada
+    /// settings bawaan), jadi tidak ada lagi faktor hack 13/14:
+    /// zoom/font mengalikan dari token apa adanya, sama untuk
+    /// keenam style.
     #[must_use]
     pub fn with_scale(mut self, font_size: u16, zoom_percent: u16) -> Self {
-        let style_factor = if self.style_id == StyleId::Material3 {
-            13.0 / 14.0
-        } else {
-            1.0
-        };
-        self.scale = (f32::from(zoom_percent) / 100.0 * f32::from(font_size.max(8)) / 14.0
-            * style_factor)
-            .clamp(0.5, 2.5);
+        self.scale =
+            (f32::from(zoom_percent) / 100.0 * f32::from(font_size.max(8)) / 14.0).clamp(0.5, 2.5);
         self
     }
 
@@ -223,14 +242,16 @@ impl Theme {
             self.primary_container = mix(self.surface, color, 0.22);
             self.on_primary_container = mix(color, rgb(0x11_18_27), 0.55);
             self.secondary = mix(color, self.on_surface, 0.25);
-            self.secondary_container = mix(self.surface, color, 0.16);
-            self.on_secondary_container = mix(color, rgb(0x11_18_27), 0.6);
+            // Selected tetap flat surface0, aksen hanya sentuhan
+            // tipis (bukan pill berwarna).
+            self.secondary_container = mix(self.row_selected_bg, color, 0.08);
+            self.on_secondary_container = self.text;
         } else {
             self.primary_container = mix(self.bg, color, 0.28);
             self.on_primary_container = mix(color, rgb(0xff_ff_ff), 0.65);
             self.secondary = mix(color, rgb(0xff_ff_ff), 0.35);
-            self.secondary_container = mix(self.surface, color, 0.24);
-            self.on_secondary_container = mix(color, rgb(0xff_ff_ff), 0.72);
+            self.secondary_container = mix(self.row_selected_bg, color, 0.08);
+            self.on_secondary_container = self.text;
         }
         self
     }
@@ -261,14 +282,19 @@ impl Theme {
         self.style().tokens()
     }
 
-    /// Warna badge per method HTTP (token DESIGN.md).
+    /// Warna method HTTP pastel ala Bruno (hsl terukur):
+    /// GET 140/72/68, POST 202/88/72, PUT+PATCH 24/88/72,
+    /// DELETE 8/70/62, OPTIONS 170/70/60, HEAD 190/82/72.
+    /// Dipakai sebagai teks polos (`components::method_label`),
+    /// bukan chip terisi.
     pub fn method_color(&self, method: &str) -> Rgba {
         match method {
-            "GET" => rgb(0x10_b9_81),
-            "POST" => rgb(0x06_b6_d4),
-            "PUT" => rgb(0xf5_9e_0b),
-            "PATCH" => rgb(0xa8_55_f7),
-            "DELETE" => rgb(0xf4_3f_5e),
+            "GET" => rgb(0x73_e8_9a),
+            "POST" => rgb(0x79_c8_f6),
+            "PUT" | "PATCH" => rgb(0xf6_ab_79),
+            "DELETE" => rgb(0xe2_6c_5a),
+            "OPTIONS" => rgb(0x52_e0_c9),
+            "HEAD" => rgb(0x7d_df_f2),
             _ => self.text_muted,
         }
     }
@@ -392,11 +418,15 @@ pub mod state_layer {
     pub const DRAGGED: f32 = 0.16;
 }
 
-/// Spacing rhythm 4px.
+/// Spacing desktop rapat: langkah kecil 2/4/6/8/10/12/16
+/// (tanpa 2/3/6/10 semua jarak membulat ke 8/12/16).
 pub mod space {
     use super::{px, Pixels};
+    pub const XXS: Pixels = px(2.);
     pub const XS: Pixels = px(4.);
+    pub const S6: Pixels = px(6.);
     pub const SM: Pixels = px(8.);
+    pub const M10: Pixels = px(10.);
     pub const MD: Pixels = px(12.);
     pub const LG: Pixels = px(16.);
     pub const XL: Pixels = px(24.);
@@ -418,14 +448,15 @@ pub mod motion {
     pub const PULSE_MS: u64 = 900;
 }
 
-/// Skala bentuk Material 3 (extra-small s/d extra-large + full).
+/// Skala radius desktop: 4/6/8/10/12 + full (6 = basis field/
+/// button/kartu, 4 = chip/menu-item/icon-button).
 pub mod radius {
     use super::{px, Pixels};
     pub const XS: Pixels = px(4.);
-    pub const SM: Pixels = px(8.);
-    pub const MD: Pixels = px(12.);
-    pub const LG: Pixels = px(16.);
-    pub const XL: Pixels = px(28.);
+    pub const SM: Pixels = px(6.);
+    pub const MD: Pixels = px(8.);
+    pub const LG: Pixels = px(10.);
+    pub const XL: Pixels = px(12.);
     pub const FULL: Pixels = px(999.);
 }
 
@@ -450,25 +481,41 @@ const fn style(size: f32, line_height: f32, weight: FontWeight) -> TypeStyle {
     }
 }
 
-/// Skala tipografi Material 3 (display/headline/title/body/label).
+/// Skala tipografi desktop terukur: 11/12/13/14/16/18, bobot
+/// 400 body / 500 label / 600 emphasis+method. Nama konstanta
+/// M3 lama dipertahankan (API kompatibel) tetapi ukuran
+/// efektifnya kini persis skala itu pada skala 1.0 — tidak ada
+/// lagi display 57px atau hack 13/14. Line-height kontrol ~1
+/// (label), body ~1.45.
 pub mod typography {
     use super::{style, FontWeight, TypeStyle};
 
-    pub const DISPLAY_LARGE: TypeStyle = style(57., 64., FontWeight::NORMAL);
-    pub const DISPLAY_MEDIUM: TypeStyle = style(45., 52., FontWeight::NORMAL);
-    pub const DISPLAY_SMALL: TypeStyle = style(36., 44., FontWeight::NORMAL);
-    pub const HEADLINE_LARGE: TypeStyle = style(32., 40., FontWeight::NORMAL);
-    pub const HEADLINE_MEDIUM: TypeStyle = style(28., 36., FontWeight::NORMAL);
-    pub const HEADLINE_SMALL: TypeStyle = style(24., 32., FontWeight::NORMAL);
-    pub const TITLE_LARGE: TypeStyle = style(22., 28., FontWeight::NORMAL);
-    pub const TITLE_MEDIUM: TypeStyle = style(16., 24., FontWeight::MEDIUM);
-    pub const TITLE_SMALL: TypeStyle = style(14., 20., FontWeight::MEDIUM);
-    pub const BODY_LARGE: TypeStyle = style(16., 24., FontWeight::NORMAL);
-    pub const BODY_MEDIUM: TypeStyle = style(14., 20., FontWeight::NORMAL);
-    pub const BODY_SMALL: TypeStyle = style(12., 16., FontWeight::NORMAL);
-    pub const LABEL_LARGE: TypeStyle = style(14., 20., FontWeight::MEDIUM);
+    pub const XS: TypeStyle = style(11., 14., FontWeight::NORMAL);
+    pub const SM: TypeStyle = style(12., 16., FontWeight::NORMAL);
+    pub const BASE: TypeStyle = style(13., 19., FontWeight::NORMAL);
+    pub const MD: TypeStyle = style(14., 20., FontWeight::NORMAL);
+    pub const LG: TypeStyle = style(16., 22., FontWeight::MEDIUM);
+    pub const XL: TypeStyle = style(18., 24., FontWeight::SEMIBOLD);
+
+    pub const WEIGHT_BODY: FontWeight = FontWeight::NORMAL;
+    pub const WEIGHT_LABEL: FontWeight = FontWeight::MEDIUM;
+    pub const WEIGHT_EMPHASIS: FontWeight = FontWeight::SEMIBOLD;
+
+    pub const DISPLAY_LARGE: TypeStyle = style(24., 30., FontWeight::SEMIBOLD);
+    pub const DISPLAY_MEDIUM: TypeStyle = style(20., 26., FontWeight::SEMIBOLD);
+    pub const DISPLAY_SMALL: TypeStyle = XL;
+    pub const HEADLINE_LARGE: TypeStyle = XL;
+    pub const HEADLINE_MEDIUM: TypeStyle = LG;
+    pub const HEADLINE_SMALL: TypeStyle = style(14., 20., FontWeight::SEMIBOLD);
+    pub const TITLE_LARGE: TypeStyle = XL;
+    pub const TITLE_MEDIUM: TypeStyle = style(14., 20., FontWeight::MEDIUM);
+    pub const TITLE_SMALL: TypeStyle = style(13., 18., FontWeight::MEDIUM);
+    pub const BODY_LARGE: TypeStyle = MD;
+    pub const BODY_MEDIUM: TypeStyle = BASE;
+    pub const BODY_SMALL: TypeStyle = SM;
+    pub const LABEL_LARGE: TypeStyle = style(12., 16., FontWeight::MEDIUM);
     pub const LABEL_MEDIUM: TypeStyle = style(12., 16., FontWeight::MEDIUM);
-    pub const LABEL_SMALL: TypeStyle = style(11., 16., FontWeight::MEDIUM);
+    pub const LABEL_SMALL: TypeStyle = style(11., 14., FontWeight::MEDIUM);
 }
 
 #[cfg(test)]
@@ -495,19 +542,24 @@ mod tests {
         assert_ne!(theme.surface_container_low, theme.surface_container_high);
         assert_ne!(theme.outline, theme.outline_variant);
         assert_ne!(theme.error, theme.on_error);
-        for gray in [
-            theme.bg,
-            theme.mantle,
-            theme.surface,
-            theme.border,
-            theme.surface_container,
-            theme.surface_container_highest,
-            theme.text,
-            theme.text_muted,
-        ] {
-            assert_eq!(gray.r, gray.g, "surface harus abu netral");
-            assert_eq!(gray.g, gray.b, "surface harus abu netral");
-        }
+        // Ramp Bruno terukur persis.
+        assert_eq!(theme.bg, rgb(0x1a_1a_1a));
+        assert_eq!(theme.mantle, rgb(0x22_22_24));
+        assert_eq!(theme.surface, rgb(0x26_29_2b));
+        assert_eq!(theme.divider, rgb(0x2a_2a_2a));
+        assert_eq!(theme.outline_variant, rgb(0x33_33_33));
+        assert_eq!(theme.border, rgb(0x44_44_44));
+        assert_eq!(theme.outline, rgb(0x55_55_55));
+        assert_eq!(theme.text, rgb(0xcc_cc_cc));
+        assert_eq!(theme.text_secondary, rgb(0xbb_bb_bb));
+        assert_eq!(theme.text_muted, rgb(0xaa_aa_aa));
+        assert_eq!(theme.text_faint, rgb(0x99_99_99));
+        assert!((theme.placeholder.a - 0.6).abs() < f32::EPSILON);
+        // Selected flat surface0, hover mantle: bukan pill tint.
+        assert_eq!(theme.row_selected_bg, theme.surface);
+        assert_eq!(theme.row_hover_bg, theme.mantle);
+        assert_eq!(theme.secondary_container, theme.row_selected_bg);
+        assert_eq!(theme.on_secondary_container, theme.text);
         assert!(theme.primary.b > theme.primary.g && theme.primary.g > theme.primary.r);
         assert!(theme.primary.g < 0.85, "cyan halus, bukan electric");
     }
@@ -515,10 +567,13 @@ mod tests {
     #[test]
     fn skala_teks_dari_zoom_dan_font() {
         let theme = Theme::neutral_gray().with_scale(14, 100);
+        assert_eq!(theme.scale, 1.0, "tanpa hack 13/14");
         assert_eq!(theme.text(typography::BODY_MEDIUM), px(13.));
-        assert_eq!(theme.text(typography::LABEL_LARGE), px(13.));
+        assert_eq!(theme.text(typography::LABEL_LARGE), px(12.));
+        assert_eq!(theme.text(typography::BODY_SMALL), px(12.));
+        assert_eq!(theme.text(typography::LABEL_SMALL), px(11.));
         let glass = Theme::for_style(StyleId::Glass).with_scale(14, 100);
-        assert_eq!(glass.scale, 1.0, "style lain tetap font dasar 14");
+        assert_eq!(glass.scale, 1.0, "skala sama untuk semua style");
         let big = Theme::neutral_gray().with_scale(16, 150);
         assert!(big.text(typography::BODY_MEDIUM) > theme.text(typography::BODY_MEDIUM));
         assert!(Theme::neutral_gray().with_scale(14, 1000).scale <= 2.5);
@@ -527,9 +582,26 @@ mod tests {
     #[test]
     fn typography_scale_is_ordered() {
         assert!(typography::DISPLAY_LARGE.size > typography::HEADLINE_LARGE.size);
-        assert!(typography::HEADLINE_LARGE.size > typography::TITLE_LARGE.size);
         assert!(typography::TITLE_LARGE.size > typography::BODY_LARGE.size);
+        assert_eq!(typography::XS.size, px(11.));
+        assert_eq!(typography::SM.size, px(12.));
+        assert_eq!(typography::BASE.size, px(13.));
+        assert_eq!(typography::MD.size, px(14.));
+        assert_eq!(typography::LG.size, px(16.));
+        assert_eq!(typography::XL.size, px(18.));
         assert!(typography::BODY_LARGE.size > typography::LABEL_SMALL.size);
+    }
+
+    #[test]
+    fn method_pastel_bruno() {
+        let theme = Theme::neutral_gray();
+        assert_eq!(theme.method_color("GET"), rgb(0x73_e8_9a));
+        assert_eq!(theme.method_color("POST"), rgb(0x79_c8_f6));
+        assert_eq!(theme.method_color("PUT"), theme.method_color("PATCH"));
+        assert_eq!(theme.method_color("PUT"), rgb(0xf6_ab_79));
+        assert_eq!(theme.method_color("DELETE"), rgb(0xe2_6c_5a));
+        assert_ne!(theme.method_color("OPTIONS"), theme.method_color("HEAD"));
+        assert_eq!(theme.method_color("GRAPHQL"), theme.text_muted);
     }
 
     #[test]

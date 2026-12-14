@@ -6,6 +6,7 @@
 //! state + event. Auth dari tab Auth editor.
 
 use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::theme::typography;
 use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::{ApiRequest, Auth, GrpcConfig, Header, RequestBody};
 use gpui::{
@@ -250,12 +251,12 @@ impl GrpcView {
         let method = self.method.clone();
         let mut methods_column = div().flex().flex_col().gap_1().w_full().min_w_0();
         if self.methods.is_empty() {
-            methods_column = methods_column.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Belum ada daftar method — tekan Daftar method (reflection/.proto)."),
-            );
+            methods_column = methods_column.child(components::empty_state_compact(
+                &theme,
+                Icon::Layers,
+                "Belum ada daftar method",
+                "Tekan Daftar method (reflection/.proto).",
+            ));
         }
         for (index, spec) in self.methods.iter().enumerate() {
             let spec_clone = spec.clone();
@@ -282,8 +283,7 @@ impl GrpcView {
             .flex_wrap()
             .gap_2()
             .child(
-                components::extended_fab(&theme, "grpc-call", Icon::Bolt, "Panggil").on_mouse_down(
-                    MouseButton::Left,
+                components::extended_fab(&theme, "grpc-call", Icon::Bolt, "Panggil").on_click(
                     cx.listener(|this, _, _, cx| {
                         cx.emit(GrpcEvent::Call(Box::new(this.config())));
                     }),
@@ -297,12 +297,9 @@ impl GrpcView {
                     Some(Icon::Layers),
                     "Daftar method",
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.emit(GrpcEvent::ListMethods(Box::new(this.config())));
-                    }),
-                ),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.emit(GrpcEvent::ListMethods(Box::new(this.config())));
+                })),
             )
     }
 }
@@ -325,6 +322,8 @@ impl Render for GrpcView {
             .flex_col()
             .gap_3()
             .flex_1()
+            .h_full()
+            .min_h_0()
             .w_full()
             .min_w_0()
             .track_focus(&self.focus)
@@ -342,7 +341,8 @@ impl Render for GrpcView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_sm()
+                            .text_size(theme.text(typography::BODY_SMALL))
+                            .line_height(theme.line(typography::BODY_SMALL))
                             .text_color(theme.text_muted)
                             .child(gpui::SharedString::from(self.status.clone())),
                     ),
@@ -377,10 +377,7 @@ impl Render for GrpcView {
                             Some(Icon::FolderOpen),
                             "Pilih .proto...",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.emit(GrpcEvent::PickProtoFile)),
-                        ),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(GrpcEvent::PickProtoFile))),
                     )
                     .child(
                         components::filter_chip(
@@ -393,13 +390,10 @@ impl Render for GrpcView {
                             },
                             self.use_reflection,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.use_reflection = !this.use_reflection;
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.use_reflection = !this.use_reflection;
+                            cx.notify();
+                        })),
                     ),
             )
             .child(self.text_area(
@@ -409,9 +403,8 @@ impl Render for GrpcView {
                 &self.method.clone(),
                 Field::Method,
             ))
-            .child(components::scroll_area(
+            .child(components::scroll_fill(
                 "grpc-methods-scroll",
-                240.,
                 methods_column,
             ))
             .child(self.text_area(

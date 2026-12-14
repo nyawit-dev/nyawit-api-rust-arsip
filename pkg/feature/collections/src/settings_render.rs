@@ -9,8 +9,8 @@ impl CollectionsView {
         let theme = self.theme;
         let state = self.settings.as_ref()?;
         let title = match &state.folder {
-            None => "Settings collection".to_string(),
-            Some(path) => format!("Settings folder {path}"),
+            None => "Pengaturan collection".to_string(),
+            Some(path) => format!("Pengaturan folder {path}"),
         };
         let mut panel = components::panel(&theme)
             .flex()
@@ -30,9 +30,8 @@ impl CollectionsView {
             ("set-tab-advanced", "Lanjutan", SettingsTab::Advanced),
         ] {
             tabs = tabs.child(
-                components::filter_chip(&theme, id, label, state.tab == tab).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
+                components::filter_chip(&theme, id, label, state.tab == tab).on_click(cx.listener(
+                    move |this, _, window, cx| {
                         if let Some(settings) = &mut this.settings {
                             settings.tab = tab;
                         }
@@ -47,8 +46,8 @@ impl CollectionsView {
                         };
                         window.focus(&this.focus, cx);
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             );
         }
         panel = panel.child(tabs);
@@ -127,8 +126,8 @@ impl CollectionsView {
             }
             SettingsTab::Advanced => {
                 if state.folder.is_some() {
-                    panel.child(div().text_sm().text_color(theme.text_muted).child(
-                        "Presets/protobuf/proxy/certs/OpenAPI/App hanya di settings collection.",
+                    panel.child(div().text_size(theme.text(::ui::theme::typography::BODY_SMALL)).line_height(theme.line(::ui::theme::typography::BODY_SMALL)).text_color(theme.text_muted).child(
+                        "Preset/protobuf/proxy/cert/OpenAPI/App hanya di pengaturan collection.",
                     ))
                 } else {
                     let collection_name = self
@@ -163,14 +162,15 @@ impl CollectionsView {
                             "Collection App HTML/JS (beta)",
                             &state.app_text.clone(),
                             ActiveField::SettingsApp,
-                            "Preview teks di bawah; buka penuh di browser sistem (GPUI tanpa webview)",
+                            "Pratinjau teks di bawah; buka penuh di browser sistem (GPUI tanpa webview)",
                         ))
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                                 .text_color(theme.text_muted)
                                 .child(SharedString::from(if app_preview.trim().is_empty() {
-                                    "(preview app kosong)".to_string()
+                                    "(pratinjau app kosong)".to_string()
                                 } else {
                                     app_preview.chars().take(600).collect::<String>()
                                 })),
@@ -188,9 +188,7 @@ impl CollectionsView {
                                         Some(Icon::Plus),
                                         "Pakai preset pertama",
                                     )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                             this.use_first_preset(cx);
                                         }),
                                     ),
@@ -203,9 +201,7 @@ impl CollectionsView {
                                         Some(Icon::Globe),
                                         "Buka app di browser",
                                     )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
+                                    .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(CollectionsEvent::OpenCollectionApp(
                                                 app_title.clone(),
                                                 app_html.clone(),
@@ -219,11 +215,9 @@ impl CollectionsView {
                                         "set-openapi-check",
                                         ButtonVariant::Outlined,
                                         Some(Icon::Search),
-                                        "Cek update OpenAPI",
+                                        "Periksa pembaruan OpenAPI",
                                     )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
+                                    .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(CollectionsEvent::OpenApiCheck(
                                                 check_name.clone(),
                                             ));
@@ -238,9 +232,7 @@ impl CollectionsView {
                                         Some(Icon::Refresh),
                                         "Sinkron OpenAPI",
                                     )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
+                                    .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(CollectionsEvent::OpenApiSync(
                                                 sync_name.clone(),
                                             ));
@@ -262,12 +254,9 @@ impl CollectionsView {
                         "set-save",
                         ButtonVariant::Filled,
                         Some(Icon::Save),
-                        "Simpan settings",
+                        "Simpan pengaturan",
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.save_settings(cx)),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))),
                 )
                 .child(
                     components::button(
@@ -277,14 +266,11 @@ impl CollectionsView {
                         Some(Icon::Close),
                         "Tutup",
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings = None;
-                            this.active = ActiveField::None;
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings = None;
+                        this.active = ActiveField::None;
+                        cx.notify();
+                    })),
                 ),
         );
         Some(panel)
@@ -296,18 +282,25 @@ pub fn render_md_block(theme: &Theme, block: &MdBlock) -> gpui::Div {
         MdBlock::Heading(level, text) => div()
             .text_color(theme.primary)
             .font_weight(gpui::FontWeight::BOLD)
-            .text_size(px(match level {
-                1 => 20.0,
-                2 => 17.0,
-                _ => 15.0,
+            .text_size(theme.text(match level {
+                1 => ::ui::theme::typography::TITLE_LARGE,
+                2 => ::ui::theme::typography::TITLE_MEDIUM,
+                _ => ::ui::theme::typography::TITLE_SMALL,
+            }))
+            .line_height(theme.line(match level {
+                1 => ::ui::theme::typography::TITLE_LARGE,
+                2 => ::ui::theme::typography::TITLE_MEDIUM,
+                _ => ::ui::theme::typography::TITLE_SMALL,
             }))
             .child(SharedString::from(text.clone())),
         MdBlock::Paragraph(text) => div()
-            .text_sm()
+            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
             .text_color(theme.text)
             .child(SharedString::from(text.clone())),
         MdBlock::ListItem(text) => div()
-            .text_sm()
+            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
             .text_color(theme.text)
             .child(SharedString::from(format!("• {text}"))),
         MdBlock::Code(text) => div().w_full().min_w_0().child(
@@ -316,12 +309,14 @@ pub fn render_md_block(theme: &Theme, block: &MdBlock) -> gpui::Div {
                 .overflow_x_scroll()
                 .whitespace_nowrap()
                 .font_family(::ui::theme::font::MONO)
-                .text_sm()
+                .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+                .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
                 .text_color(theme.success)
                 .child(SharedString::from(text.clone())),
         ),
         MdBlock::Quote(text) => div()
-            .text_sm()
+            .text_size(theme.text(::ui::theme::typography::BODY_SMALL))
+            .line_height(theme.line(::ui::theme::typography::BODY_SMALL))
             .text_color(theme.text_muted)
             .child(SharedString::from(format!("❝ {text}"))),
     }

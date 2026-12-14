@@ -2,6 +2,42 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.4.0] - 2026-12-14
+
+Ronde 5-6: overhaul UI/UX terukur vs Bruno + publish gate
+QA. Lihat `docs/UI-STANDARDS.md` (gate: 50 PASS / 20 FAIL,
+belum layak publish menurut gate) dan `docs/LOOP-REPORT.md`.
+
+### Changed
+- Densitas desktop rapat ala Bruno di semua style: token
+  `Density` (button 28/24/20, icon-button 24/22/20, chip 24,
+  field 30/24, menu 28, baris tree 26, tabel KV 35, status
+  bar 24) menggantikan ukuran Material mobile 40/56/32.
+- Token default persis Bruno: ramp abu netral, tipografi
+  11/12/13/14/16/18, teks #ccc/#bbb/#aaa/#999, placeholder
+  60%, method pastel teks polos, selected/hover flat,
+  tooltip gelap, splitter garis 1px, ikon 14/16/20.
+- State komponen lengkap di pkg/ui: focus-visible ring +
+  tab_index, disabled nyata, hover/active/selected seragam;
+  menu/tab/field satu sistem.
+- Navigasi drawer satu registry (Koleksi/Env/Cookie/
+  Riwayat/Runner); halaman mati dan UI mati dihapus;
+  satu bahasa Indonesia; teks token (zoom menskalakan
+  seluruh UI hidup).
+- Permukaan: folder-tab request, sub-tab chip, URL
+  caret-follow, KV grid inline-edit, editor mengisi panel,
+  Auth per jenis, secret dimask, response tab Headers,
+  collections menu konteks, settings sticky + stepper,
+  overlay tanpa clamp + anchor trigger.
+
+### Fixed
+- Ikon "geser naik" Runner sebelumnya ChevronDown (sama
+  dengan turun), kini ChevronUp.
+- `text_sm()` terakhir di permukaan hidup (gRPC, Runner)
+  diganti token tipografi; baris method gRPC, badge
+  WebSocket, baris Runner/tree/mode-tab mengikuti densitas
+  dan kontrak state bersama.
+
 ## [1.3.1] - 2026-12-14
 
 Ronde 4: bug menu navigasi + seleksi teks + highlight

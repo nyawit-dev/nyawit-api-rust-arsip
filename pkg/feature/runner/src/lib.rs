@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use ::ui::components::{self, ButtonVariant, TextField};
+use ::ui::theme::typography;
 use ::ui::{apply_text_key, Icon, TextCursor, TextKeyOutcome, Theme};
 use domain::models::Collection;
 use domain::response_tools::TimelineEntry;
@@ -299,16 +300,12 @@ impl Render for RunnerView {
             .on_key_down(cx.listener(Self::on_key))
             .child(components::section_title(&theme, Icon::Play, "Runner"));
         if self.collections.is_empty() {
-            return components::scroll_area(
-                "runner-scroll",
-                640.,
-                column.child(components::empty_state(
-                    &theme,
-                    Icon::Play,
-                    "Belum ada collection",
-                    "Runner menjalankan collection; buat/import dulu di sidebar.",
-                )),
-            );
+            return column.child(components::empty_state(
+                &theme,
+                Icon::Play,
+                "Belum ada collection",
+                "Runner menjalankan collection; buat/import dulu di sidebar.",
+            ));
         }
         // Pemilih collection.
         let mut collection_row = div().flex().flex_wrap().gap_1();
@@ -320,14 +317,11 @@ impl Render for RunnerView {
                     collection.name.clone(),
                     index == self.collection_index,
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.collection_index = index;
-                        this.reset_selection();
-                        cx.notify();
-                    }),
-                ),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.collection_index = index;
+                    this.reset_selection();
+                    cx.notify();
+                })),
             );
         }
         column = column.child(collection_row);
@@ -335,7 +329,8 @@ impl Render for RunnerView {
         if !self.saved_configs.is_empty() {
             let mut config_row = div().flex().flex_wrap().items_center().gap_1().child(
                 div()
-                    .text_sm()
+                    .text_size(theme.text(typography::BODY_SMALL))
+                    .line_height(theme.line(typography::BODY_SMALL))
                     .text_color(theme.text_muted)
                     .child("Konfigurasi:"),
             );
@@ -348,13 +343,10 @@ impl Render for RunnerView {
                         config.name.clone(),
                         self.config_name_text == config.name,
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.apply_config(&config);
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_config(&config);
+                        cx.notify();
+                    })),
                 );
             }
             column = column.child(config_row);
@@ -370,37 +362,39 @@ impl Render for RunnerView {
                 let request_index = *request_index;
                 list = list.child(
                     div()
+                        .id(format!("runner-row-{request_index}"))
                         .flex()
                         .gap_1()
                         .items_center()
                         .w_full()
                         .min_w_0()
+                        .min_h(gpui::px(theme.tokens().density.tree_row_h))
                         .px_2()
-                        .py_1()
-                        .rounded(gpui::px(theme.tokens().radius_chip))
-                        .hover(|style| style.bg(theme.surface_container_low))
+                        .rounded(gpui::px(theme.tokens().radius_chip.min(6.)))
+                        .hover(|style| style.bg(theme.row_hover_bg))
+                        .active(|style| style.bg(theme.row_selected_bg))
                         .child(
                             components::checkbox(
                                 &theme,
                                 format!("runner-check-{request_index}"),
                                 checked,
                             )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     if !this.selected.remove(&request_index) {
                                         this.selected.insert(request_index);
                                     }
                                     cx.notify();
-                                }),
-                            ),
+                                },
+                            )),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_sm()
+                                .text_size(theme.text(typography::BODY_SMALL))
+                                .line_height(theme.line(typography::BODY_SMALL))
                                 .text_color(theme.text)
                                 .child(SharedString::from(format!(
                                     "{}. {} {}{}",
@@ -418,18 +412,17 @@ impl Render for RunnerView {
                             components::icon_button_tooltip(
                                 &theme,
                                 format!("runner-up-{request_index}"),
-                                Icon::ChevronDown,
+                                Icon::ChevronUp,
                                 "Geser naik",
                             )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     if position > 0 {
                                         this.order.swap(position, position - 1);
                                     }
                                     cx.notify();
-                                }),
-                            ),
+                                },
+                            )),
                         )
                         .child(
                             components::icon_button_tooltip(
@@ -438,15 +431,14 @@ impl Render for RunnerView {
                                 Icon::ChevronDown,
                                 "Geser turun",
                             )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     if position + 1 < this.order.len() {
                                         this.order.swap(position, position + 1);
                                     }
                                     cx.notify();
-                                }),
-                            ),
+                                },
+                            )),
                         ),
                 );
             }
@@ -507,13 +499,10 @@ impl Render for RunnerView {
                             "Bail (stop saat gagal)",
                             self.bail,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.bail = !this.bail;
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.bail = !this.bail;
+                            cx.notify();
+                        })),
                     )
                     .child(
                         components::filter_chip(
@@ -522,13 +511,10 @@ impl Render for RunnerView {
                             "Tests saja",
                             self.tests_only,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.tests_only = !this.tests_only;
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tests_only = !this.tests_only;
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -548,15 +534,12 @@ impl Render for RunnerView {
                                 "Jalankan"
                             },
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                if !this.running {
-                                    cx.emit(RunnerEvent::Start(Box::new(this.build_config())));
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !this.running {
+                                cx.emit(RunnerEvent::Start(Box::new(this.build_config())));
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(
                         components::button(
@@ -566,14 +549,11 @@ impl Render for RunnerView {
                             Some(Icon::Stop),
                             "Stop",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.emit(RunnerEvent::Stop);
-                                this.running = false;
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.emit(RunnerEvent::Stop);
+                            this.running = false;
+                            cx.notify();
+                        })),
                     )
                     .child(
                         components::button(
@@ -583,18 +563,15 @@ impl Render for RunnerView {
                             Some(Icon::Save),
                             "Simpan config",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                let mut config = this.build_config();
-                                if config.name.is_empty() {
-                                    config.name = format!("runner {}", config.collection_name);
-                                    this.config_name_text.clone_from(&config.name);
-                                }
-                                cx.emit(RunnerEvent::SaveConfig(Box::new(config)));
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let mut config = this.build_config();
+                            if config.name.is_empty() {
+                                config.name = format!("runner {}", config.collection_name);
+                                this.config_name_text.clone_from(&config.name);
+                            }
+                            cx.emit(RunnerEvent::SaveConfig(Box::new(config)));
+                            cx.notify();
+                        })),
                     ),
             );
         if !self.results.is_empty() {
@@ -606,7 +583,8 @@ impl Render for RunnerView {
                 .min_w_0()
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(theme.text(typography::BODY_SMALL))
+                        .line_height(theme.line(typography::BODY_SMALL))
                         .text_color(theme.text_muted)
                         .child("Hasil live"),
                 );
@@ -616,7 +594,8 @@ impl Render for RunnerView {
                         .w_full()
                         .min_w_0()
                         .truncate()
-                        .text_sm()
+                        .text_size(theme.text(typography::BODY_SMALL))
+                        .line_height(theme.line(typography::BODY_SMALL))
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.text)
                         .child(SharedString::from(line.clone())),
@@ -633,7 +612,8 @@ impl Render for RunnerView {
                 .min_w_0()
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(theme.text(typography::BODY_SMALL))
+                        .line_height(theme.line(typography::BODY_SMALL))
                         .text_color(theme.text_muted)
                         .child("Timeline"),
                 );
@@ -643,7 +623,8 @@ impl Render for RunnerView {
                         .w_full()
                         .min_w_0()
                         .truncate()
-                        .text_sm()
+                        .text_size(theme.text(typography::BODY_SMALL))
+                        .line_height(theme.line(typography::BODY_SMALL))
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.text_muted)
                         .child(SharedString::from(format!(
@@ -654,7 +635,7 @@ impl Render for RunnerView {
             }
             column = column.child(panel);
         }
-        components::scroll_area("runner-scroll", 640., column)
+        column
     }
 }
 

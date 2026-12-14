@@ -12,24 +12,25 @@
 //! - lifecycle Voyager       -> `on_enter/on_exit/on_dispose`
 //! - `Content()` composable  -> `render(&self, shell, cx)`
 //!
-//! Setiap halaman = satu struct Screen yang terdaftar di
-//! registry route (`route::MODE_TABLE` + `page_screen` di sini).
-//! Menambah halaman: baris registry + struct Screen + render fn.
+//! Halaman penuh lama (Home/Mock/Git/Specs/AI/Devtools) sudah
+//! dihapus: area utama selalu workbench, drawer ber-tab panel
+//! (registry di `route::MODE_TABLE`). Kontrak Screen yang
+//! tersisa dipakai seksi Settings pada nested navigator-nya.
 
 #[allow(clippy::wildcard_imports)]
 use crate::*;
 
-/// Identitas screen untuk registry/rail/shortcut/gate.
+/// Identitas screen untuk registry/shortcut.
 pub(crate) struct ScreenIdentity {
-    pub id: &'static str,
     pub title: &'static str,
     pub icon: Icon,
-    pub shortcut: Option<char>,
-    pub gate: Option<BetaGate>,
 }
 
 /// Kontrak satu layar. `Model` = `ScreenModel` pemilik state
 /// layar; `Intent` = aksi yang bisa dikirim UI layar ini.
+/// Lifecycle/render adalah kontrak Voyager untuk layar
+/// berikutnya; sheet Pengaturan saat ini dirender shell.
+#[allow(dead_code)]
 pub(crate) trait Screen {
     type Model;
     type Intent;
@@ -177,116 +178,8 @@ impl<T: PartialEq> OverlayHost<T> {
     }
 }
 
-fn identity_of(mode: SidebarSection) -> ScreenIdentity {
-    let info = mode.info();
-    ScreenIdentity {
-        id: info.id,
-        title: info.label,
-        icon: info.icon,
-        shortcut: info.shortcut,
-        gate: info.gate,
-    }
-}
-
-/// Layar Home (model: workspace).
-pub(crate) struct HomeScreen;
-impl Screen for HomeScreen {
-    type Model = WorkspaceState;
-    type Intent = ();
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Home)
-    }
-    fn on_enter(&self, shell: &mut Shell, _cx: &mut Context<Shell>) {
-        shell.sync_workspace_texts();
-    }
-    fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
-        shell.render_home(cx)
-    }
-}
-
-/// Layar Mock (model: layanan mock; view entity feature-mock).
-pub(crate) struct MockScreen;
-impl Screen for MockScreen {
-    type Model = ServiceState;
-    type Intent = ();
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Mock)
-    }
-    fn render(&self, shell: &Shell, _cx: &mut Context<Shell>) -> gpui::Div {
-        div().flex_1().min_h_0().child(shell.panels.mock.clone())
-    }
-}
-
-/// Layar Git (view entity feature-git).
-pub(crate) struct GitScreen;
-impl Screen for GitScreen {
-    type Model = PanelViews;
-    type Intent = ();
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Git)
-    }
-    fn render(&self, shell: &Shell, _cx: &mut Context<Shell>) -> gpui::Div {
-        div().flex_1().min_h_0().child(shell.panels.git.clone())
-    }
-}
-
-/// Layar Specs (model: `SpecState`).
-pub(crate) struct SpecsScreen;
-impl Screen for SpecsScreen {
-    type Model = SpecState;
-    type Intent = ();
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Specs)
-    }
-    fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
-        shell.render_specs(cx)
-    }
-}
-
-/// Intent layar AI: satu pintu dispatch di shell.
-#[derive(Clone, Copy)]
-pub(crate) enum AiIntent {
-    Send(&'static str),
-    Test,
-    ApplyCode,
-}
-
-/// Layar AI (model: `AiState`).
-pub(crate) struct AiScreen;
-impl Screen for AiScreen {
-    type Model = AiState;
-    type Intent = AiIntent;
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Ai)
-    }
-    fn on_enter(&self, shell: &mut Shell, _cx: &mut Context<Shell>) {
-        if shell.ai.status.is_empty() {
-            shell.ai.status = "siap".to_string();
-        }
-    }
-    fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
-        shell.render_ai(cx)
-    }
-}
-
-/// Layar Devtools (model: `DevtoolsState`).
-pub(crate) struct DevtoolsScreen;
-impl Screen for DevtoolsScreen {
-    type Model = DevtoolsState;
-    type Intent = ();
-    fn identity(&self) -> ScreenIdentity {
-        identity_of(SidebarSection::Devtools)
-    }
-    fn on_enter(&self, shell: &mut Shell, _cx: &mut Context<Shell>) {
-        shell.refresh_monitor();
-    }
-    fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
-        shell.render_devtools(cx)
-    }
-}
-
-/// Satu seksi Settings = screen pada nested navigator
-/// (tahap 6); model bersama `SettingsUiState`.
+/// Satu seksi Settings = screen pada nested navigator;
+/// model bersama `SettingsUiState`.
 pub(crate) struct SettingsScreen {
     pub section: PrefSection,
 }
@@ -295,83 +188,13 @@ impl Screen for SettingsScreen {
     type Intent = ();
     fn identity(&self) -> ScreenIdentity {
         ScreenIdentity {
-            id: self.section.id(),
             title: self.section.label(),
-            icon: Icon::Settings,
-            shortcut: None,
-            gate: None,
+            icon: self.section.icon(),
         }
     }
     fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
         // Render sheet settings utuh; seksi aktif dari model.
         let _ = self.section;
         shell.render_settings(cx)
-    }
-}
-
-/// Screen halaman terdaftar untuk sebuah route (registry).
-pub(crate) enum PageScreen {
-    Home(HomeScreen),
-    Mock(MockScreen),
-    Git(GitScreen),
-    Specs(SpecsScreen),
-    Ai(AiScreen),
-    Devtools(DevtoolsScreen),
-}
-
-pub(crate) fn page_screen(route: Route) -> PageScreen {
-    match route {
-        Route::Home => PageScreen::Home(HomeScreen),
-        Route::Mock => PageScreen::Mock(MockScreen),
-        Route::Git => PageScreen::Git(GitScreen),
-        Route::Specs => PageScreen::Specs(SpecsScreen),
-        Route::Ai => PageScreen::Ai(AiScreen),
-        Route::Devtools => PageScreen::Devtools(DevtoolsScreen),
-    }
-}
-
-impl PageScreen {
-    pub(crate) fn identity(&self) -> ScreenIdentity {
-        match self {
-            PageScreen::Home(screen) => screen.identity(),
-            PageScreen::Mock(screen) => screen.identity(),
-            PageScreen::Git(screen) => screen.identity(),
-            PageScreen::Specs(screen) => screen.identity(),
-            PageScreen::Ai(screen) => screen.identity(),
-            PageScreen::Devtools(screen) => screen.identity(),
-        }
-    }
-
-    pub(crate) fn on_enter(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
-        match self {
-            PageScreen::Home(screen) => screen.on_enter(shell, cx),
-            PageScreen::Mock(screen) => screen.on_enter(shell, cx),
-            PageScreen::Git(screen) => screen.on_enter(shell, cx),
-            PageScreen::Specs(screen) => screen.on_enter(shell, cx),
-            PageScreen::Ai(screen) => screen.on_enter(shell, cx),
-            PageScreen::Devtools(screen) => screen.on_enter(shell, cx),
-        }
-    }
-
-    pub(crate) fn on_exit(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
-        match self {
-            PageScreen::Home(screen) => screen.on_exit(shell, cx),
-            PageScreen::Mock(screen) => screen.on_exit(shell, cx),
-            PageScreen::Git(screen) => screen.on_exit(shell, cx),
-            PageScreen::Specs(screen) => screen.on_exit(shell, cx),
-            PageScreen::Ai(screen) => screen.on_exit(shell, cx),
-            PageScreen::Devtools(screen) => screen.on_exit(shell, cx),
-        }
-    }
-
-    pub(crate) fn render(&self, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Div {
-        match self {
-            PageScreen::Home(screen) => screen.render(shell, cx),
-            PageScreen::Mock(screen) => screen.render(shell, cx),
-            PageScreen::Git(screen) => screen.render(shell, cx),
-            PageScreen::Specs(screen) => screen.render(shell, cx),
-            PageScreen::Ai(screen) => screen.render(shell, cx),
-            PageScreen::Devtools(screen) => screen.render(shell, cx),
-        }
     }
 }

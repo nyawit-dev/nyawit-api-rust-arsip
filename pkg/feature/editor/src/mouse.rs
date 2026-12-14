@@ -13,13 +13,14 @@ use crate::*;
 impl EditorView {
     /// Metrik teks field: (lebar char, tinggi baris, multibaris).
     /// Selaras renderer pkg/ui: multibaris + URL = `BODY_MEDIUM`,
-    /// field satu baris lain = `BODY_LARGE`, semua mono.
+    /// field satu baris lain (termasuk sel grid KV dan field
+    /// Auth ringkas) = `BODY_SMALL`, semua mono.
     fn field_metrics(&self, field: Field) -> (f32, f32, bool) {
         let multiline = Self::is_multiline(field);
         let style = if multiline || field == Field::Url {
             ::ui::theme::typography::BODY_MEDIUM
         } else {
-            ::ui::theme::typography::BODY_LARGE
+            ::ui::theme::typography::BODY_SMALL
         };
         (
             ::ui::mono_char_width(f32::from(style.size) * self.theme.scale),
@@ -33,9 +34,16 @@ impl EditorView {
     fn offset_for(&self, field: Field, position: gpui::Point<Pixels>) -> Option<usize> {
         let bounds = self.field_bounds[field.index()].get()?;
         let (char_width, line_height, multiline) = self.field_metrics(field);
+        // Field URL + sel grid bergeser mengikuti kursor:
+        // titik mouse dipetakan ke teks yang sudah ter-scroll.
+        let scroll = match field {
+            Field::Url => self.url_scroll.get(),
+            Field::RowEdit => self.row_scroll.get(),
+            _ => 0.,
+        };
         Some(::ui::offset_at_point(
             self.field_text(field),
-            f32::from(position.x - bounds.origin.x),
+            f32::from(position.x - bounds.origin.x) + scroll,
             f32::from(position.y - bounds.origin.y),
             char_width,
             line_height,
@@ -52,6 +60,14 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Klik field lain menyelesaikan edit sel grid (baris
+        // kosong baru ikut dibuang) dan memuat buffer Auth.
+        if field != Field::RowEdit && self.row_edit_target.is_some() {
+            self.finish_row_edit();
+        }
+        if let Field::AuthKey(index) = field {
+            self.load_auth_buffer(index);
+        }
         let was_active = self.active == field;
         self.active = field;
         let text = self.field_text(field).to_string();

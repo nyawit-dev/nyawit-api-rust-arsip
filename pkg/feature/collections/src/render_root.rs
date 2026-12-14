@@ -25,7 +25,7 @@ impl Render for CollectionsView {
                     .justify_between()
                     .items_center()
                     .gap_2()
-                    .child(ui::section_title(&theme, "Collections"))
+                    .child(ui::section_title(&theme, "Koleksi"))
                     .child(
                         components::button(
                             &theme,
@@ -34,21 +34,16 @@ impl Render for CollectionsView {
                             Some(Icon::Plus),
                             "Baru",
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                let name = tree::create_collection(
-                                    &mut this.collections,
-                                    "Collection baru",
-                                );
-                                let index = this.collections.len() - 1;
-                                this.expanded.insert(format!("{index}:"));
-                                this.selected = Some(Node::Collection(index));
-                                this.status = format!("collection {name} dibuat");
-                                this.emit_changed(index, None, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let name =
+                                tree::create_collection(&mut this.collections, "Collection baru");
+                            let index = this.collections.len() - 1;
+                            this.expanded.insert(format!("{index}:"));
+                            this.selected = Some(Node::Collection(index));
+                            this.status = format!("collection {name} dibuat");
+                            this.emit_changed(index, None, cx);
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -84,15 +79,17 @@ impl Render for CollectionsView {
         if !all_tags.is_empty() {
             let mut tag_row = div().flex().flex_wrap().gap_1().child(
                 components::filter_chip(&theme, "tag-all", "Semua tag", self.tag_filter.is_none())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.tag_filter = None;
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tag_filter = None;
+                        cx.notify();
+                    })),
             );
-            for (tag_index, tag) in all_tags.iter().enumerate() {
+            let tag_cap = if self.tags_expanded {
+                all_tags.len()
+            } else {
+                all_tags.len().min(8)
+            };
+            for (tag_index, tag) in all_tags.iter().take(tag_cap).enumerate() {
                 let selected = self
                     .tag_filter
                     .as_deref()
@@ -105,48 +102,32 @@ impl Render for CollectionsView {
                         format!("#{tag}"),
                         selected,
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.tag_filter = Some(tag_value.clone());
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tag_filter = Some(tag_value.clone());
+                        cx.notify();
+                    })),
+                );
+            }
+            if all_tags.len() > 8 {
+                let hidden = all_tags.len() - 8;
+                tag_row = tag_row.child(
+                    components::filter_chip(
+                        &theme,
+                        "tag-more",
+                        if self.tags_expanded {
+                            "Tampilkan lebih sedikit".to_string()
+                        } else {
+                            format!("+{hidden} tag lain")
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tags_expanded = !this.tags_expanded;
+                        cx.notify();
+                    })),
                 );
             }
             sidebar = sidebar.child(tag_row);
-        }
-        if !self.status.is_empty() {
-            sidebar = sidebar.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child(SharedString::from(self.status.clone())),
-            );
-        }
-        if self.renaming {
-            let shown_rename = self.display_value(ActiveField::Rename, &self.rename_text);
-            sidebar = sidebar
-                .child(components::outlined_text_field(&theme, "rename-field", &{
-                    let mut spec = TextField::new("Nama baru (Enter simpan)", &shown_rename, true);
-                    spec.leading = Some(Icon::Edit);
-                    spec
-                }))
-                .child(
-                    components::button(
-                        &theme,
-                        "rename-save",
-                        ButtonVariant::Filled,
-                        Some(Icon::Save),
-                        "Simpan nama",
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.apply_rename(cx)),
-                    ),
-                );
         }
         if self.collections.is_empty() {
             sidebar = sidebar.child(components::empty_state_compact(
@@ -157,60 +138,123 @@ impl Render for CollectionsView {
             ));
         }
         let filtering = self.filtering();
+        if filtering
+            && !self.collections.is_empty()
+            && self.collections.iter().all(|collection| {
+                !collection.requests.iter().any(|request| {
+                    request_matches(request, &self.search, self.tag_filter.as_deref())
+                })
+            })
+        {
+            sidebar = sidebar
+                .child(components::empty_state_compact(
+                    &theme,
+                    Icon::Search,
+                    "Tidak ada hasil",
+                    "Tidak ada request yang cocok dengan pencarian/filter tag ini.",
+                ))
+                .child(
+                    components::button_sized(
+                        &theme,
+                        "search-clear",
+                        ButtonVariant::Text,
+                        Some(Icon::Close),
+                        "Bersihkan pencarian dan filter",
+                        ::ui::ControlSize::Sm,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search.clear();
+                        this.tag_filter = None;
+                        if this.active == ActiveField::Search {
+                            this.cursor = TextCursor::default();
+                        }
+                        cx.notify();
+                    })),
+                );
+        }
         for index in 0..self.collections.len() {
             let collection = &self.collections[index];
             let key = format!("{index}:");
+            if filtering
+                && !collection.requests.iter().any(|request| {
+                    request_matches(request, &self.search, self.tag_filter.as_deref())
+                })
+            {
+                continue;
+            }
             let expanded = filtering || self.expanded.contains(&key);
-            let selected = self.selected == Some(Node::Collection(index));
-            sidebar = sidebar.child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .items_center()
-                    .child(
-                        components::icon_button_tooltip(
+            let node = Node::Collection(index);
+            let selected = self.selected == Some(node.clone());
+            let group = format!("row-collection-{index}");
+            let mut collection_row = div()
+                .relative()
+                .group(group.clone())
+                .flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        format!("toggle-collection-{index}"),
+                        if expanded {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        "Buka/tutup",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = format!("{index}:");
+                        if !this.expanded.remove(&key) {
+                            this.expanded.insert(key);
+                        }
+                        cx.notify();
+                    })),
+                );
+            if self.renaming && selected {
+                collection_row = collection_row.child(self.render_rename_row(cx));
+            } else {
+                let context_node = node.clone();
+                collection_row = collection_row.child(
+                    div().flex_1().min_w_0().child(
+                        ui::tree_item(
                             &theme,
-                            format!("toggle-collection-{index}"),
-                            if expanded {
-                                Icon::ChevronDown
-                            } else {
-                                Icon::ChevronRight
-                            },
-                            "Buka/tutup",
+                            format!("collection-{index}"),
+                            None,
+                            collection.name.clone(),
+                            None,
+                            Some(collection.requests.len()),
+                            selected,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                let key = format!("{index}:");
-                                if !this.expanded.remove(&key) {
-                                    this.expanded.insert(key);
-                                }
+                                this.selected = Some(Node::Collection(index));
+                                this.menu_for = None;
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, _, cx| {
+                                this.selected = Some(context_node.clone());
+                                this.menu_for = Some(context_node.clone());
                                 cx.notify();
                             }),
                         ),
-                    )
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            ui::tree_item(
-                                &theme,
-                                format!("collection-{index}"),
-                                None,
-                                format!(
-                                    "{} ({} request)",
-                                    collection.name,
-                                    collection.requests.len()
-                                ),
-                                selected,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.selected = Some(Node::Collection(index));
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
                     ),
+                );
+            }
+            sidebar = sidebar.child(
+                collection_row
+                    .child(self.row_menu_button(
+                        cx,
+                        node.clone(),
+                        &group,
+                        selected || self.menu_for.as_ref() == Some(&node),
+                    ))
+                    .children(self.row_menu_overlay(cx, &node)),
             );
             if expanded {
                 if filtering {
@@ -241,9 +285,6 @@ impl Render for CollectionsView {
                 }
             }
         }
-        if let Some(actions) = self.render_actions(cx) {
-            sidebar = sidebar.child(actions);
-        }
         if let Some(settings) = self.render_settings(cx) {
             sidebar = sidebar.child(settings);
         }
@@ -256,23 +297,20 @@ impl Render for CollectionsView {
                 ButtonVariant::Text,
                 Some(Icon::Import),
                 if self.import_open {
-                    "Import collection \u{25b2}"
+                    "Impor collection \u{25b2}"
                 } else {
-                    "Import collection \u{25bc}"
+                    "Impor collection \u{25bc}"
                 },
             )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.import_open = !this.import_open;
-                    if this.import_open {
-                        this.active = ActiveField::Import;
-                        this.cursor = TextCursor::at_end(&this.import_path);
-                        window.focus(&this.focus, cx);
-                    }
-                    cx.notify();
-                }),
-            ),
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.import_open = !this.import_open;
+                if this.import_open {
+                    this.active = ActiveField::Import;
+                    this.cursor = TextCursor::at_end(&this.import_path);
+                    window.focus(&this.focus, cx);
+                }
+                cx.notify();
+            })),
         );
         if self.import_open {
             let shown_import = self.display_value(ActiveField::Import, &self.import_path);
@@ -341,7 +379,7 @@ impl Render for CollectionsView {
                                 "import-button",
                                 ButtonVariant::Tonal,
                                 Some(Icon::Import),
-                                "Import",
+                                "Impor",
                             )
                             .px_3()
                             .on_mouse_down(

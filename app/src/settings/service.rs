@@ -16,15 +16,7 @@ impl Shell {
             SettingField::GlobalVars => &self.settings_ui.global_vars_text,
             SettingField::PromptVars => &self.settings_ui.prompt_vars_text,
             SettingField::Keybindings => &self.settings_ui.keybindings_text,
-            SettingField::AiEndpoint => &self.ai.endpoint_text,
-            SettingField::AiModel => &self.ai.model_text,
-            SettingField::AiApiKey => &self.ai.api_key_text,
-            SettingField::AiChat => &self.ai.input,
             SettingField::WorkspaceName => &self.workspace.name_text,
-            SettingField::WorkspaceDocs => &self.workspace.docs_text,
-            SettingField::WorkspaceVars => &self.workspace.vars_text,
-            SettingField::SpecSource => &self.specs.source_text,
-            SettingField::TerminalInput => &self.overlays.terminal_input,
         }
     }
 
@@ -35,8 +27,6 @@ impl Shell {
                 | SettingField::GlobalVars
                 | SettingField::PromptVars
                 | SettingField::Keybindings
-                | SettingField::WorkspaceDocs
-                | SettingField::WorkspaceVars
                 | SettingField::DotEnv
         )
     }
@@ -52,15 +42,7 @@ impl Shell {
             SettingField::GlobalVars => &mut self.settings_ui.global_vars_text,
             SettingField::PromptVars => &mut self.settings_ui.prompt_vars_text,
             SettingField::Keybindings => &mut self.settings_ui.keybindings_text,
-            SettingField::AiEndpoint => &mut self.ai.endpoint_text,
-            SettingField::AiModel => &mut self.ai.model_text,
-            SettingField::AiApiKey => &mut self.ai.api_key_text,
-            SettingField::AiChat => &mut self.ai.input,
             SettingField::WorkspaceName => &mut self.workspace.name_text,
-            SettingField::WorkspaceDocs => &mut self.workspace.docs_text,
-            SettingField::WorkspaceVars => &mut self.workspace.vars_text,
-            SettingField::SpecSource => &mut self.specs.source_text,
-            SettingField::TerminalInput => &mut self.overlays.terminal_input,
         }
     }
     pub(crate) fn on_settings_key(
@@ -84,18 +66,13 @@ impl Shell {
                 self.settings_ui.active_setting = None;
             }
             ::ui::TextKeyOutcome::Submit if !multiline => match field {
-                SettingField::TerminalInput => self.run_terminal(cx),
-                SettingField::AiChat => self.ai_send("chat", cx),
                 SettingField::WorkspaceName => self.create_workspace(cx),
-                SettingField::SpecSource => self.view_spec_source(cx),
                 _ => self.apply_settings_texts(),
             },
             _ => {}
         }
-        if matches!(
-            field,
-            SettingField::GlobalVars | SettingField::PromptVars | SettingField::WorkspaceVars
-        ) && outcome == ::ui::TextKeyOutcome::Changed
+        if matches!(field, SettingField::GlobalVars | SettingField::PromptVars)
+            && outcome == ::ui::TextKeyOutcome::Changed
         {
             self.apply_settings_texts();
             self.sync_editor_variables(cx);
@@ -150,9 +127,8 @@ impl Shell {
         };
         self.settings.global_variables = parse_variables(&self.settings_ui.global_vars_text);
         self.settings.prompt_variables = parse_variables(&self.settings_ui.prompt_vars_text);
-        self.settings.ai_endpoint = self.ai.endpoint_text.trim().to_string();
-        self.settings.ai_model = self.ai.model_text.trim().to_string();
-        self.settings.ai_api_key = self.ai.api_key_text.trim().to_string();
+        // Field AI lama di settings.yaml dibiarkan apa adanya;
+        // UI-nya sudah dihapus, nilainya tidak ditimpa.
         let mut has_warning = false;
         match parse_keybindings_text(&self.settings_ui.keybindings_text) {
             Ok(bindings) => {
@@ -171,17 +147,17 @@ impl Shell {
                 if !conflicts.is_empty() {
                     has_warning = true;
                     self.status_left =
-                        format!("peringatan konflik keybinding: {}", conflicts.join(", ")).into();
+                        format!("Peringatan konflik pintasan: {}", conflicts.join(", ")).into();
                 }
             }
             Err(error) => {
                 has_warning = true;
-                self.status_left = format!("keybinding tidak valid: {error}").into();
+                self.status_left = format!("Pintasan tidak valid: {error}").into();
             }
         }
         self.persist_settings();
         if !has_warning {
-            self.status_left = "settings tersimpan".into();
+            self.status_left = "Pengaturan tersimpan".into();
         }
     }
     /// Ganti style tema live: shell + semua fitur (termasuk tab)
@@ -193,7 +169,7 @@ impl Shell {
             .with_scale(self.settings.font_size, self.settings.zoom_percent);
         self.propagate_theme(cx);
         self.persist_settings();
-        self.status_left = format!("style tema: {}", id.label()).into();
+        self.status_left = format!("Gaya tema: {}", id.label()).into();
         cx.notify();
     }
     /// Ganti aksen color palette aplikasi (None = bawaan style).
@@ -209,8 +185,8 @@ impl Shell {
             .settings
             .accent_palette
             .as_deref()
-            .unwrap_or("Bawaan style");
-        self.status_left = format!("palet aksen: {label}").into();
+            .unwrap_or("Bawaan gaya");
+        self.status_left = format!("Palet aksen: {label}").into();
         cx.notify();
     }
     /// Satu pintu propagasi tema ke semua panel + tab.
@@ -221,12 +197,6 @@ impl Shell {
             .update(cx, |view, cx| view.apply_theme(theme, cx));
         self.panels
             .runner
-            .update(cx, |view, cx| view.apply_theme(theme, cx));
-        self.panels
-            .mock
-            .update(cx, |view, cx| view.apply_theme(theme, cx));
-        self.panels
-            .git
             .update(cx, |view, cx| view.apply_theme(theme, cx));
         self.panels
             .environments
@@ -251,7 +221,7 @@ impl Shell {
     pub(crate) fn persist_settings(&mut self) {
         if let Some(uc) = &self.container.manage_settings {
             if let Err(error) = uc.execute_save(&self.settings) {
-                self.status_left = format!("gagal simpan settings: {error}").into();
+                self.status_left = format!("Gagal simpan pengaturan: {error}").into();
             }
         }
     }
@@ -292,11 +262,11 @@ impl Shell {
                     }
                 }
                 Ok(Ok(None)) => {
-                    this.status_left = "pemilihan file dibatalkan".into();
+                    this.status_left = "Pemilihan file dibatalkan".into();
                     cx.notify();
                 }
                 Ok(Err(error)) => {
-                    this.status_left = format!("pemilih file gagal: {error}").into();
+                    this.status_left = format!("Pemilih file gagal: {error}").into();
                     cx.notify();
                 }
                 Err(_) => {}
@@ -308,7 +278,7 @@ impl Shell {
         Self::pick_path(
             true,
             false,
-            "Pilih file import collection",
+            "Pilih file import koleksi",
             cx,
             |this, path, cx| {
                 this.import_collection(&path, cx);
@@ -319,24 +289,10 @@ impl Shell {
         Self::pick_path(
             false,
             true,
-            "Pilih folder collection (Bruno/OpenCollection)",
+            "Pilih folder koleksi (Bruno/OpenCollection)",
             cx,
             |this, path, cx| {
                 this.import_collection(&path, cx);
-            },
-        );
-    }
-    pub(crate) fn pick_git_dir(cx: &mut Context<Self>) {
-        Self::pick_path(
-            false,
-            true,
-            "Pilih folder repo Git",
-            cx,
-            |this, path, cx| {
-                let git = this.panels.git.clone();
-                git.update(cx, |view, cx| view.set_dir(path.clone(), cx));
-                this.status_left = format!("folder git: {path}").into();
-                cx.notify();
             },
         );
     }
@@ -370,7 +326,7 @@ impl Shell {
             },
         );
     }
-    /// Pilih file CA kustom / sertifikat klien dari Preferences.
+    /// Pilih file CA kustom / sertifikat klien dari Pengaturan.
     pub(crate) fn pick_cert_file(ca: bool, cx: &mut Context<Self>) {
         Self::pick_path(
             true,
@@ -396,7 +352,7 @@ impl Shell {
         let document = domain::DotEnvDocument::parse(&self.settings_ui.dotenv_text);
         let problems = document.problems();
         let Some(storage) = &self.container.storage else {
-            self.status_left = "storage tidak tersedia untuk .env".into();
+            self.status_left = "Penyimpanan tidak tersedia untuk .env".into();
             cx.notify();
             return;
         };
@@ -411,7 +367,7 @@ impl Shell {
                 };
             }
             Err(error) => {
-                self.status_left = format!("gagal menulis .env: {error}").into();
+                self.status_left = format!("Gagal menulis .env: {error}").into();
             }
         }
         cx.notify();

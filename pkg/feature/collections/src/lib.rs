@@ -24,8 +24,8 @@ pub(crate) use domain::response_tools::{
 pub(crate) use domain::scripting::Variable;
 pub(crate) use domain::tree::{self, request_matches, TreeClipboard};
 pub(crate) use gpui::{
-    div, prelude::*, px, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    SharedString, Window,
+    div, point, prelude::*, px, Anchor, Context, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, SharedString, Window,
 };
 
 mod ui;
@@ -121,6 +121,10 @@ pub struct CollectionsView {
     pub(crate) import_open: bool,
     pub(crate) rename_text: String,
     pub(crate) renaming: bool,
+    /// Node yang menu aksinya (…/klik kanan) sedang terbuka.
+    pub(crate) menu_for: Option<Node>,
+    /// Baris chip tag diperluas melewati batas tampil.
+    pub(crate) tags_expanded: bool,
     pub(crate) settings: Option<SettingsState>,
     pub(crate) active: ActiveField,
     pub(crate) cursor: TextCursor,

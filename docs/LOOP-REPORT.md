@@ -689,3 +689,152 @@ rantai flex/scroll + pola komponen; QA verifikasi build/tes.
 - Ronde 5 dari tes v1.3.1 Tuan: scroll menu, seleksi teks,
   warna variabel, densitas; ulangi sampai gap kosong/batas
   platform.
+
+## Ronde 5 — Overhaul UI/UX terukur vs Bruno (skill ui-ux-perfection)
+Peran: UI/UX mengaudit token terukur dari sumber Bruno +
+state komponen + semua permukaan (tiga laporan audit);
+Development menutup kegagalan; Review memeriksa kontrak
+komponen/token; QA di Ronde 6. Skill baru dibuat untuk loop
+ini: `~/workspace/custom-skills/ui-ux-perfection` (playbook
+audit token terukur, matriks state, densitas, aksesibilitas,
+checklist per permukaan, publish gate). Skill itu kandidat
+untuk nyawit-skill nanti, **belum** ditambahkan ke
+nyawit-skill.
+### Dikerjakan
+- Densitas desktop: token `Density::DESKTOP` satu geometri
+  keenam style (button 28/24/20, icon-button 24/22/20, chip
+  24, field 30/24, menu 28, tree 26, tabel 35, status bar
+  24); tidak ada lagi 40/56/32 hard-code di renderer.
+- Token Bruno: ramp abu netral persis (bg #1a1a1a, mantle
+  #222224, surface0 #26292b, border #2a/#333/#444/#555, teks
+  #ccc/#bbb/#aaa/#999), tipografi 11/12/13/14/16/18 tanpa
+  hack skala, placeholder 60%, method pastel teks polos
+  lebar 52, selected/hover flat, tooltip gelap rapat,
+  splitter garis 1px, ikon 14/16/20.
+- State komponen: kontrak `focusable()` (tab_index +
+  focus-visible ring 1px) + `apply_disabled()` di pkg/ui;
+  disabled nyata di facade dan dipakai; menu/tab/field satu
+  sistem (duplikat editor dihapus); helper lokal mengikuti
+  kontrak yang sama.
+- Navigasi jujur: registry drawer satu tabel (Koleksi/Env/
+  Cookie/Riwayat/Runner, Ctrl+Shift+1..5), `go()`
+  menyinkronkan tab drawer; halaman mati Home/Mock/Git/
+  Specs/AI/Devtools, StyleMenu, Terminal, onboarding, seksi
+  Settings AI/Beta dihapus; pintasan lama memberi pesan.
+- Permukaan: tab request folder-tab, sub-tab chip terisi,
+  URL caret-follow scroll, KV grid inline-edit, editor
+  mengisi panel, Auth field per jenis, secret preview
+  dimask, response tab Headers + toolbar wrap + panel
+  scroll, collections menu konteks per baris + rename
+  inline + empty-state pencarian, drawer tanpa scroll
+  bersarang (env/cookie/riwayat), settings header/footer
+  sticky + stepper, overlay dialog tanpa clamp 360 +
+  anchor trigger, palette scroll-to-selected, satu bahasa
+  Indonesia, teks token di permukaan hidup.
+### Kendala
+- Visual tidak terverifikasi (headless); aktivasi keyboard
+  Enter/Space belum umum; scrollbar GPUI tidak bisa
+  distyling; titlebar tetap native; tema terang beda bahasa
+  komponen; crate mock/git masih di workspace. Semua
+  tercatat sebagai FAIL di `docs/UI-STANDARDS.md`.
+### Berikutnya
+- Ronde 6 QA + Review: audit ulang checklist, perbaiki sisa
+  kecil, tulis publish gate, bump versi.
+
+## Ronde 6 — QA + Review publish gate (v1.4.0)
+### Dikerjakan
+- Audit ulang checklist Ronde 5 vs kode (grep bukti per
+  baris): token 29 PASS / 7 FAIL, state komponen 7/3,
+  permukaan 14/10, total 50 PASS / 20 FAIL. Vonis jujur di
+  `docs/UI-STANDARDS.md`: **belum layak publish** menurut
+  gate (FAIL di luar batas platform masih ada).
+- Perbaikan sisa kecil: `text_sm()` terakhir di permukaan
+  hidup (gRPC 3, Runner 6) diganti token tipografi;
+  method_row gRPC jadi baris rapat `tree_row_h` + hover/
+  active/focus-visible + empty-state method; badge state
+  WebSocket setinggi chip + baris log rapat; baris Runner
+  rapat + hover/active dan ikon "geser naik" diperbaiki
+  (sebelumnya ChevronDown untuk dua arah); tree_item
+  collections hover memakai `row_hover_bg` + active/focus;
+  mode_tab response active/focus/disabled kontrak penuh.
+- `docs/UI-STANDARDS.md` ditulis sebagai publish gate:
+  tabel token Bruno vs sekarang, matriks state, checklist
+  per permukaan, kegagalan tersisa/batas platform
+  (scrollbar GPUI, titlebar native, visual headless, tema
+  terang, Enter/Space).
+- Versi bump 1.4.0 (workspace Cargo.toml + Cargo.lock),
+  entri CHANGELOG.
+- Verifikasi: `cargo fmt --check` bersih, `cargo clippy
+  --workspace --all-targets -D warnings` bersih (tanpa
+  warning), `cargo test --workspace --exclude app` 187
+  lulus / 1 ignored, `cargo check -p app` bersih.
+### Kendala
+- Sama seperti Ronde 5: visual belum dilihat mata manusia;
+  20 baris FAIL gate tersisa (rincian di UI-STANDARDS),
+  termasuk aktivasi Enter/Space umum, cap scroll
+  WebSocket/gRPC/Runner, env blob teks, cookie
+  format-string, crate mati mock/git.
+- Working tree Ronde 5+6 belum commit; rilis/push menunggu
+  keputusan Tuan.
+### Berikutnya
+- Tes visual Tuan (drawer/tree, tab, URL bar, KV, response,
+  settings, menu/dialog, tema terang, zoom), lalu ronde
+  berikutnya menutup FAIL gate: wrapper aktivasi keyboard,
+  hapus crate mock/git, panel WebSocket/gRPC/Runner mengisi
+  ruang, form env/cookie terstruktur, tema terang satu
+  bahasa. Publish hanya bila gate bersih di luar batas
+  platform tercatat.
+
+## Ronde 7 — Perbaikan FAIL gate Ronde 6 (v1.4.0, belum commit)
+### Dikerjakan
+- URL bar: latar `theme.bg` (bg halaman), ikon globe dihapus.
+- Crate mati `feature-mock`/`feature-git` dikeluarkan dari
+  workspace members (+ `exclude`, direktori tetap ada);
+  `cargo metadata` bersih, 10 `text_sm` di sana keluar build.
+- Environments: editor ternyata sudah terstruktur nama+scope+
+  baris KV (audit Ronde 6 keliru menyebut blob); validasi
+  diekstrak jadi fungsi murni `build_environment` + 2 tes
+  (valid+secret, invalid nama/kunci kosong/duplikat), format
+  simpan/event Save tidak berubah.
+- Cookies: form tambah field terpisah Domain/Nama/Nilai/Path
+  + tombol Tambah/Enter, validasi `build_cookie` + 2 tes,
+  galat tampil, event Changed sama.
+- Cap scroll dihapus: helper baru `components::scroll_fill`
+  (flex_1/min_h_0); log WebSocket dan daftar method gRPC
+  mengisi pane, panel hasil gRPC flex penuh, Runner tinggi
+  natural di scroll drawer (tanpa scroll bersarang).
+- Editor Docs: toggle Edit/Pratinjau satu pane penuh,
+  tidak lagi bertumpuk.
+- Aktivasi keyboard: renderer pkg/ui tidak bisa memasang
+  `on_key_down` sendiri (aksi milik pemanggil), tetapi GPUI
+  `Stateful::on_click` memetakan Enter/Space elemen terfokus
+  ke `ClickEvent::Keyboard`. Kontrak baru: kontrol baku wajib
+  `on_click`; 116 situs button/chip/icon-button/menu-item/
+  switch/checkbox/select/tab dimigrasi dari `on_mouse_down`,
+  stepper ikut (handler jadi ClickEvent), helper
+  `components::on_activate` + trait
+  `ActivatableComponent::render_activate` untuk struct
+  Button/IconButton/Chip/NavRailItem. Sisa mouse-only: baris
+  kustom + segmen URL (tercatat FAIL).
+- Spacing: token `space::` dipakai 42x di pkg/ui
+  (components+style, nilai identik grid 4px lama);
+  feature/app masih utility — baris standar tetap FAIL jujur.
+- `docs/UI-STANDARDS.md` diperbarui: 61 PASS / 9 FAIL
+  (dari 50/20), tetap belum layak publish (visual, tema
+  terang, scrollbar/titlebar platform, spacing/motion,
+  keyboard baris kustom, hit target, satu sistem).
+- Verifikasi: `cargo fmt --check` bersih, `cargo clippy
+  --workspace --all-targets -D warnings` bersih,
+  `cargo test --workspace --exclude app` 191 lulus /
+  1 ignored (+4 tes baru), `cargo check -p app` bersih.
+### Kendala
+- Visual tetap belum terverifikasi (headless): form cookie,
+  toggle Docs, pane penuh WS/gRPC, dan klik yang kini aktif
+  saat mouse dilepas (on_click, bukan mouse-down) perlu
+  dirasakan Tuan.
+- Working tree Ronde 5+6+7 belum commit.
+### Berikutnya
+- Tes visual Tuan, lalu sisa gate: tema terang satu bahasa,
+  spacing token feature/app, aktivasi baris kustom, hit
+  target. Publish hanya bila gate bersih di luar batas
+  platform tercatat.

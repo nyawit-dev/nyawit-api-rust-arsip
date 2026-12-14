@@ -255,6 +255,131 @@ pub(crate) fn settings_from_text(text: &str) -> RequestSettings {
     settings
 }
 
+/// Daftar field berlabel per jenis auth: (kunci baris
+/// `kunci=nilai` di `auth_text`, label Indonesia, rahasia).
+/// Urutan sama dengan `auth_to_lines` domain, jadi field
+/// berlabel dan format teks yang dipersist tidak pernah
+/// berbeda model.
+pub(crate) fn auth_keys(kind: AuthKind) -> &'static [(&'static str, &'static str, bool)] {
+    match kind {
+        AuthKind::None | AuthKind::Inherit => &[],
+        AuthKind::Bearer => &[("token", "Token", true)],
+        AuthKind::Basic | AuthKind::Digest | AuthKind::Wsse => &[
+            ("username", "Nama pengguna", false),
+            ("password", "Kata sandi", true),
+        ],
+        AuthKind::ApiKey => &[
+            ("key", "Nama kunci", false),
+            ("value", "Nilai", true),
+            ("placement", "Penempatan (header/query)", false),
+        ],
+        AuthKind::OAuth1 => &[
+            ("consumer_key", "Consumer key", false),
+            ("consumer_secret", "Consumer secret", true),
+            ("token", "Token", true),
+            ("token_secret", "Token secret", true),
+        ],
+        AuthKind::OAuth2 => &[
+            (
+                "grant",
+                "Grant (client_credentials/password/authorization_code/implicit)",
+                false,
+            ),
+            ("token_url", "URL token", false),
+            ("auth_url", "URL otorisasi", false),
+            ("client_id", "Client ID", false),
+            ("client_secret", "Client secret", true),
+            ("username", "Nama pengguna", false),
+            ("password", "Kata sandi", true),
+            ("scope", "Scope", false),
+            ("redirect_uri", "Redirect URI", false),
+            ("access_token", "Access token", true),
+            ("refresh_token", "Refresh token", true),
+            ("authorization_code", "Authorization code", true),
+        ],
+        AuthKind::AwsSigV4 => &[
+            ("access_key", "Access key", false),
+            ("secret_key", "Secret key", true),
+            ("region", "Region", false),
+            ("service", "Service", false),
+            ("session_token", "Session token", true),
+        ],
+        AuthKind::EdgeGrid => &[
+            ("client_token", "Client token", true),
+            ("client_secret", "Client secret", true),
+            ("access_token", "Access token", true),
+        ],
+        AuthKind::Ntlm => &[
+            ("username", "Nama pengguna", false),
+            ("password", "Kata sandi", true),
+            ("domain", "Domain", false),
+        ],
+    }
+}
+
+impl EditorView {
+    /// Nilai satu kunci auth dari `auth_text` (baris
+    /// `kunci=nilai`); Bearer tanpa `=` berarti seluruh teks
+    /// adalah token, sama seperti `auth_from_lines`.
+    pub(crate) fn auth_value(&self, key: &str) -> String {
+        let rows = parse_key_value_lines(&self.auth_text);
+        if let Some(row) = rows.iter().find(|row| row.key == key) {
+            return row.value.clone();
+        }
+        if key == "token" && !self.auth_text.contains('=') {
+            return self.auth_text.trim().to_string();
+        }
+        String::new()
+    }
+
+    /// Tulis nilai satu kunci auth balik ke barisnya di
+    /// `auth_text`, mempertahankan baris lain apa adanya.
+    pub(crate) fn set_auth_value(&mut self, key: &str, value: &str) {
+        if key == "token" && !self.auth_text.contains('=') {
+            self.auth_text = format!("token={value}");
+            return;
+        }
+        let mut lines: Vec<String> = self.auth_text.lines().map(str::to_string).collect();
+        let mut replaced = false;
+        for line in &mut lines {
+            let trimmed = line.trim_start().trim_start_matches('#').trim_start();
+            if trimmed
+                .split_once('=')
+                .is_some_and(|(name, _)| name.trim() == key)
+            {
+                *line = format!("{key}={value}");
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            lines.push(format!("{key}={value}"));
+        }
+        self.auth_text = lines.join("\n");
+    }
+
+    /// Muat buffer field Auth aktif dari `auth_text` bila
+    /// kuncinya berganti (klik/Tab ke field lain, ganti jenis).
+    pub(crate) fn load_auth_buffer(&mut self, index: usize) {
+        let Some((key, _, _)) = auth_keys(self.auth_kind).get(index) else {
+            return;
+        };
+        if self.auth_edit_key != Some(key) {
+            self.auth_edit = self.auth_value(key);
+            self.auth_edit_key = Some(key);
+        }
+    }
+
+    /// Tulis buffer field Auth aktif balik ke `auth_text`
+    /// (dipanggil tiap perubahan teks buffer).
+    pub(crate) fn sync_auth_buffer(&mut self) {
+        if let Some(key) = self.auth_edit_key {
+            let value = self.auth_edit.clone();
+            self.set_auth_value(key, &value);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{compose_pre_request_script, split_pre_request_script};

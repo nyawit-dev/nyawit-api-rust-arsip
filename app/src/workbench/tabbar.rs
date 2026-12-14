@@ -1,22 +1,25 @@
-//! Modul: `tabbar` (pecahan main.rs tahap 2, mekanis).
+//! Tab bar workbench + aksi atas (pemilih environment, menu
+//! overflow) + field teks pengaturan bersama.
 
-#[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
+#[allow(clippy::wildcard_imports)] // modul internal satu crate
 use crate::*;
 use ::ui::Component as _;
 
 impl Shell {
     pub(crate) fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let can_close = self.workbench.tabs.items.len() > 1;
-        // Strip tab: scroll horizontal, tab tidak menyusut;
-        // tombol aksi di kanan selalu terlihat (flex_none).
+        // Strip tab h32: scroll horizontal, tab tidak menyusut;
+        // aksi kanan selalu terlihat (flex_none). Tab aktif
+        // menyatu ke panel di bawah (folder-tab), jadi strip
+        // tanpa padding bawah.
         let mut tabs = div()
             .id("tab-strip")
             .flex()
             .gap_1()
-            .items_center()
+            .items_end()
             .flex_1()
             .min_w_0()
+            .h(px(32.))
             .overflow_x_scroll();
         if self.sidebar_collapsed() {
             tabs = tabs.child(
@@ -26,22 +29,32 @@ impl Shell {
                     Icon::ChevronRight,
                     "Buka sidebar",
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.nav.viewport.0 < 1100. {
+                        this.overlays.toggle(Overlay::Panel);
+                    } else {
                         this.nav.sidebar_pref = Some(false);
-                        cx.notify();
-                    }),
-                ),
+                    }
+                    cx.notify();
+                })),
             );
         }
         for (index, tab) in self.workbench.tabs.items.iter().enumerate() {
-            let (title, dirty) = {
+            let (title, dirty, method_label) = {
                 let editor = tab.editor.read(cx);
-                (editor.title(), editor.is_dirty())
+                let method_label = match tab.kind {
+                    RequestKind::WebSocket => "WS".to_string(),
+                    RequestKind::Grpc => "gRPC".to_string(),
+                    RequestKind::Http | RequestKind::GraphQl => {
+                        format!("{:?}", editor.build_request().method).to_uppercase()
+                    }
+                };
+                (editor.title(), editor.is_dirty(), method_label)
             };
             let active = index == self.workbench.tabs.active;
-            let close_button = can_close.then(|| {
+            // Tombol tutup selalu ada (tab terakhir pun bisa
+            // ditutup; keadaan kosong punya aksinya sendiri).
+            let close_button =
                 widgets::request_tab_close_button(&theme, ("tab-close", index), active)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -49,38 +62,42 @@ impl Shell {
                             cx.stop_propagation();
                             this.close_tab(index, cx);
                         }),
-                    )
-            });
+                    );
             tabs = tabs.child(
-                widgets::request_tab(&theme, ("tab", index), &title, active, dirty, close_button)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.workbench.tabs.active = index;
-                            cx.notify();
-                        }),
-                    ),
+                widgets::request_tab(
+                    &theme,
+                    ("tab", index),
+                    &title,
+                    &method_label,
+                    active,
+                    dirty,
+                    Some(close_button),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.workbench.tabs.active = index;
+                        cx.notify();
+                    }),
+                ),
             );
         }
-        let new_tab =
-            components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)");
-        tabs = tabs.child(new_tab.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                this.add_tab(cx);
-                this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
-                cx.notify();
-            }),
-        ));
+        tabs = tabs.child(
+            components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.add_tab(cx);
+                    this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
+                    cx.notify();
+                })),
+        );
         ::ui::style::bordered_bottom(
             div()
                 .flex()
                 .gap_2()
-                .items_center()
+                .items_end()
                 .w_full()
                 .min_w_0()
                 .flex_none()
-                .pb_2()
                 .child(tabs)
                 .child(self.render_top_actions(cx)),
             theme.tokens().border_width.max(1.),
@@ -88,89 +105,84 @@ impl Shell {
         )
     }
 
-    /// Top bar minimal ala Bruno: pemilih environment +
-    /// menu overflow saja. Style/palette tidak ditampilkan
-    /// (style di Settings > Display, palette tetap Ctrl+K).
+    /// Bungkus trigger popover: canvas tak terlihat mencatat
+    /// bounds trigger tiap frame agar popover menempel tepat
+    /// di bawahnya. Wrapper tidak mengubah layout.
+    fn popover_trigger(
+        cell: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+        trigger: gpui::Stateful<gpui::Div>,
+    ) -> gpui::Div {
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(trigger)
+    }
+
+    /// Aksi atas minimal ala Bruno: pemilih environment +
+    /// menu overflow. Di jendela sempit label environment
+    /// dipersingkat; tooltip selalu nama penuh.
     pub(crate) fn render_top_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        let env_full = self
+            .settings
+            .active_environment
+            .clone()
+            .unwrap_or_else(|| "Tanpa environment".to_string());
         let env_label = match &self.settings.active_environment {
-            Some(name) => format!("{} ▾", short_label(name, 16)),
-            None => "Environment ▾".to_string(),
+            Some(name) => short_label(name, if self.compact() { 10 } else { 20 }),
+            None => "Environment".to_string(),
         };
+        let env_button = components::with_tooltip(
+            components::button_sized(
+                &theme,
+                "env-selector",
+                if self.overlays.is_open(Overlay::EnvMenu) {
+                    ButtonVariant::Tonal
+                } else {
+                    ButtonVariant::Outlined
+                },
+                Some(Icon::Globe),
+                env_label,
+                components::ControlSize::Sm,
+                false,
+            ),
+            &theme,
+            format!("Environment aktif: {env_full}"),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.overlays.toggle(Overlay::EnvMenu);
+                this.overlays.close(Overlay::Overflow);
+                cx.notify();
+            }),
+        );
+        let overflow_button =
+            components::icon_button_tooltip(&theme, "overflow-open", Icon::More, "Menu lainnya")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.overlays.toggle(Overlay::Overflow);
+                    this.overlays.close(Overlay::EnvMenu);
+                    cx.notify();
+                }));
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
-            .child(
-                components::button(
-                    &theme,
-                    "env-selector",
-                    if self.overlays.is_open(Overlay::EnvMenu) {
-                        ButtonVariant::Tonal
-                    } else {
-                        ButtonVariant::Outlined
-                    },
-                    None,
-                    env_label,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.overlays.toggle(Overlay::EnvMenu);
-                        this.overlays.close(Overlay::StyleMenu);
-                        this.overlays.close(Overlay::Overflow);
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                components::icon_button_tooltip(
-                    &theme,
-                    "overflow-open",
-                    Icon::More,
-                    "Menu lainnya",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.overlays.toggle(Overlay::Overflow);
-                        this.overlays.close(Overlay::EnvMenu);
-                        this.overlays.close(Overlay::StyleMenu);
-                        cx.notify();
-                    }),
-                ),
-            )
-    }
-
-    /// Header halaman non-workbench (pengganti tab bar, D4):
-    /// ikon+judul screen dari identity + aksi top bar.
-    pub(crate) fn render_page_header(&self, route: Route, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        let identity = page_screen(route).identity();
-        ::ui::style::bordered_bottom(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .w_full()
-                .min_w_0()
-                .flex_none()
-                .pb_2()
-                .child(icon(identity.icon, icon_size::LARGE, theme.primary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_lg()
-                        .text_color(theme.on_surface)
-                        .child(identity.title),
-                )
-                .child(self.render_top_actions(cx)),
-            theme.tokens().border_width.max(1.),
-            theme.outline_variant,
-        )
+            .pb_1()
+            .child(Self::popover_trigger(
+                self.overlays.env_anchor.clone(),
+                env_button,
+            ))
+            .child(Self::popover_trigger(
+                self.overlays.overflow_anchor.clone(),
+                overflow_button,
+            ))
     }
 
     pub(crate) fn setting_field(
@@ -183,23 +195,15 @@ impl Shell {
     ) -> gpui::Div {
         let theme = self.theme;
         let leading = match field {
-            SettingField::ProxyUrl
-            | SettingField::ProxyBypass
-            | SettingField::ProxyPac
-            | SettingField::SpecSource => Icon::Globe,
-            SettingField::DotEnv => Icon::Code,
-            SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
-            SettingField::GlobalVars | SettingField::PromptVars | SettingField::Keybindings => {
-                Icon::Code
+            SettingField::ProxyUrl | SettingField::ProxyBypass | SettingField::ProxyPac => {
+                Icon::Globe
             }
-            SettingField::AiEndpoint
-            | SettingField::AiModel
-            | SettingField::AiApiKey
-            | SettingField::AiChat => Icon::Bolt,
-            SettingField::WorkspaceName
-            | SettingField::WorkspaceDocs
-            | SettingField::WorkspaceVars => Icon::Layers,
-            SettingField::TerminalInput => Icon::Terminal,
+            SettingField::DotEnv
+            | SettingField::GlobalVars
+            | SettingField::PromptVars
+            | SettingField::Keybindings => Icon::Code,
+            SettingField::CustomCa | SettingField::ClientCerts => Icon::Key,
+            SettingField::WorkspaceName => Icon::Layers,
         };
         let is_active = self.settings_ui.active_setting == Some(field);
         let display = if is_active {

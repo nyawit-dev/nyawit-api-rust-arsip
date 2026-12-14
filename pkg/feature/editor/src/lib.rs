@@ -30,9 +30,9 @@ pub(crate) use domain::response_tools::{
 };
 pub(crate) use domain::tree::normalize_tags;
 pub(crate) use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, Bounds, Context,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Stateful, Window,
+    canvas, div, prelude::*, px, AnyElement, Bounds, ClipboardItem, Context, EventEmitter,
+    FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Stateful,
+    Window,
 };
 
 mod ui;
@@ -70,6 +70,11 @@ pub(crate) enum Field {
     SettingsText,
     RowEdit,
     RawContentType,
+    /// Satu field berlabel tab Auth; indeks ke daftar kunci
+    /// jenis auth aktif (`auth_keys`). Nilai diedit lewat
+    /// buffer `auth_edit` lalu ditulis balik ke baris
+    /// `kunci=nilai` di `auth_text` (model data tidak berubah).
+    AuthKey(usize),
 }
 
 impl Field {
@@ -92,6 +97,8 @@ impl Field {
             Field::SettingsText => 13,
             Field::RowEdit => 14,
             Field::RawContentType => 15,
+            // Maks 12 kunci (OAuth2): slot 16..=27.
+            Field::AuthKey(index) => 16 + index.min(11),
         }
     }
 }
@@ -119,7 +126,14 @@ pub(crate) enum RequestTab {
     Settings,
 }
 
-/// Jenis tab key/value (tabel + bulk edit teks yang sama).
+/// Sel grid key/value yang sedang diedit di tempat.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KvCell {
+    Key,
+    Value,
+}
+
+/// Jenis tab key/value (tabel + edit teks massal yang sama).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KvKind {
     Params,
@@ -174,7 +188,7 @@ impl AuthKind {
     pub(crate) fn label(self) -> &'static str {
         match self {
             AuthKind::None => "Tanpa auth",
-            AuthKind::Inherit => "Inherit (collection)",
+            AuthKind::Inherit => "Ikuti collection",
             AuthKind::Bearer => "Bearer",
             AuthKind::Basic => "Basic",
             AuthKind::ApiKey => "API Key",
@@ -342,13 +356,32 @@ pub struct EditorView {
     pub(crate) tests_script_text: String,
     pub(crate) assertions_text: String,
     pub(crate) docs_text: String,
+    /// Tab Docs: false = editor Markdown, true = pratinjau
+    /// (toggle, bukan bertumpuk).
+    pub(crate) docs_preview: bool,
     pub(crate) tags_text: String,
     pub(crate) settings_text: String,
     pub(crate) examples: Vec<ResponseExample>,
     pub(crate) raw_content_type: String,
     pub(crate) table_mode: bool,
+    /// Buffer sel grid KV yang sedang diedit; tiap perubahan
+    /// langsung ditulis balik ke barisnya (edit di tempat,
+    /// tanpa tombol simpan terpisah).
     pub(crate) row_edit_text: String,
     pub(crate) row_edit_target: Option<(KvKind, usize)>,
+    pub(crate) row_edit_cell: KvCell,
+    /// Baris asli sebelum edit sel dimulai (Escape memulihkan).
+    pub(crate) row_edit_original: String,
+    /// Buffer field Auth berlabel yang sedang aktif + kunci
+    /// `auth_text` yang diwakilinya.
+    pub(crate) auth_edit: String,
+    pub(crate) auth_edit_key: Option<&'static str>,
+    /// Offset scroll horizontal field URL (px) yang mengikuti
+    /// kursor; dicatat renderer tiap frame (interior mutability
+    /// karena render `&self`), dipakai juga pemetaan mouse.
+    pub(crate) url_scroll: Cell<f32>,
+    /// Offset scroll horizontal sel grid KV yang sedang diedit.
+    pub(crate) row_scroll: Cell<f32>,
     pub(crate) folder: Option<String>,
     pub(crate) gql_schema: Option<GqlSchema>,
     pub(crate) gql_status: String,
@@ -361,7 +394,7 @@ pub struct EditorView {
     pub(crate) cursor: TextCursor,
     /// Bounds area teks tiap field (diisi renderer pkg/ui tiap
     /// frame) untuk hit-testing klik/seret seleksi.
-    pub(crate) field_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 16],
+    pub(crate) field_bounds: [Rc<Cell<Option<Bounds<Pixels>>>>; 28],
     pub(crate) drag: Option<DragState>,
     pub(crate) dirty: bool,
     pub(crate) focus: FocusHandle,
@@ -376,5 +409,5 @@ mod mouse;
 mod render_root;
 mod tabs_render;
 mod view;
-pub(crate) use codec::{settings_to_text, split_pre_request_script};
+pub(crate) use codec::{auth_keys, settings_to_text, split_pre_request_script};
 pub(crate) use graphql_render::feature_collections_docs_block;
