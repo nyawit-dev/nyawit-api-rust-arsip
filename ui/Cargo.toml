@@ -1,0 +1,12 @@
+[package]
+name = "ui"
+description = "Komponen UI GPUI Nyawit API: token tema Hutan Malam dan primitif Voyager-like"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui = "0.3"
+
+[lints]
+workspace = true

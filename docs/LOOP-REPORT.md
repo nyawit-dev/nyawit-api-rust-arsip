@@ -838,3 +838,21 @@ nyawit-skill.
   spacing token feature/app, aktivasi baris kustom, hit
   target. Publish hanya bila gate bersih di luar batas
   platform tercatat.
+
+## Ronde Reset v2 — 2.0.0-alpha.1 (2026-12-14)
+Peran: UI/UX (token Hutan Malam + DESIGN-V2 + publish gate),
+Development (crate ui baru, state store, shell/panel/workbench),
+Review (grouping, satu tema, komponen lama tidak dipakai),
+QA (fmt/clippy pedantic/test/check).
+### Dikerjakan
+- 6 crate: domain/core/migration/ui/app/cli; pkg/ dihapus.
+- Komponen baru dari nol dengan state lengkap; satu tema.
+- Workspace + collections management lengkap dengan aksi wajib.
+- Layout title 36 / sidebar 272 / tab 34 / status 28.
+### Kendala
+- Visual belum terverifikasi headless; auth editor lengkap,
+  WS/gRPC/runner/cookies UI belum dibangun ulang di alpha ini.
+- Publish gate UI-STANDARDS belum lulus.
+### Next
+- Vonis visual Tuan dari tangkapan layar alpha; ronde berikut
+  menutup gate + auth/cookies/runner.

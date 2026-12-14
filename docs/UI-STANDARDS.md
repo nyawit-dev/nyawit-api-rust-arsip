@@ -1,184 +1,143 @@
-# UI Standards — publish gate
+# UI Standards — publish gate (v2 reset)
 
-Standar tampilan Nyawit API, diukur dari Bruno (referensi yang
-dipakai Tuan) dan diaudit per permukaan. Dokumen ini adalah
-**publish gate**: aplikasi hanya boleh diklaim layak publish
-bila semua baris checklist PASS atau tercatat sebagai batas
-platform. Baris yang belum terbukti ditandai **FAIL**, bukan
-dianggap lulus.
+Standar tampilan Nyawit API untuk rebuild v2. Dokumen ini adalah
+**publish gate**: aplikasi hanya boleh diklaim layak publish bila semua
+baris checklist PASS atau tercatat sebagai batas platform. Baris yang
+belum terbukti ditandai **FAIL**, bukan dianggap lulus.
 
-- Terakhir diaudit: Ronde 7 (perbaikan FAIL Ronde 6), v1.4.0,
-  working tree Ronde 5/6/7 (belum commit saat audit).
-- Metode: audit kode + grep bukti (`file:line`), token
-  terukur dari sumber Bruno, kontras dihitung dari nilai hex.
-- **Visual belum terverifikasi**: VM headless, tidak ada
-  tangkapan layar. Semua PASS di bawah adalah PASS kode;
-  rasa visual akhir menunggu tes Tuan di mesin sendiri.
+- Kontrak desain: `docs/DESIGN-V2.md` (satu tema Hutan Malam, token
+  terukur, pembagian layar, matriks aksi, matriks state). Dokumen ini
+  tidak mendefinisikan ulang token; ia mencatat status buktinya.
+- Arsitektur: `docs/ARCHITECTURE-V2.md`. Paritas fungsi:
+  `docs/PARITY.md`.
+- **Reset v2:** audit Ronde 1–7 v1.x (61 PASS / 9 FAIL di v1.4.0)
+  **tidak berlaku lagi** untuk UI v2 — lapisan UI ditulis ulang, jadi
+  semua baris di bawah mulai dari FAIL/belum terbukti dan hanya naik
+  jadi PASS dengan bukti baru (`file:line`, tes, atau tangkapan layar
+  yang dinilai). Token Bruno v1 digantikan token Hutan Malam
+  DESIGN-V2 §2; tema terang dan multi-style keluar dari cakupan v2
+  alpha (satu tema), jadi barisnya dihapus, bukan ditandai PASS.
+- Metode tiap ronde: audit kode + grep bukti, kontras dihitung dari
+  hex, galeri komponen, tangkapan layar per permukaan. Headless =
+  visual belum terverifikasi, dinyatakan apa adanya.
 
 ## Vonis gate
 
-**BELUM layak publish** menurut gate ini: masih ada baris
-FAIL (lihat hitungan di bawah) — scrollbar belum bisa
-distyling di GPUI, tema terang belum satu bahasa komponen
-dengan default, spacing/motion token belum menyeluruh,
-aktivasi keyboard baris kustom belum umum, dan visual belum
-terverifikasi. Ronde 7 menutup URL bar, crate mati mock/git,
-form env/cookie, cap scroll, Docs bertumpuk, dan aktivasi
-Enter/Space komponen baku.
+**BELUM layak publish** — v2 masih tahap reset/desain; belum ada
+permukaan v2 yang terbukti. Hitungan di bawah adalah titik awal gate,
+bukan hasil audit implementasi.
 
 | Kelompok checklist | PASS | FAIL |
 |---|---|---|
-| Token (Bruno vs sekarang) | 31 | 5 |
-| State komponen | 8 | 2 |
-| Permukaan | 22 | 2 |
-| **Total** | **61** | **9** |
+| Token Hutan Malam (DESIGN-V2 §2) | 0 | 8 |
+| Layout & permukaan (DESIGN-V2 §3, §6) | 0 | 18 |
+| Matriks aksi per entitas (DESIGN-V2 §5) | 0 | 5 |
+| Matriks state komponen (DESIGN-V2 §7) | 0 | 6 |
+| Data/paritas/kinerja/visual (DESIGN-V2 §8) | 0 | 6 |
+| **Total** | **0** | **43** |
 
-## Tabel token (Bruno vs sekarang)
+## Checklist token (DESIGN-V2 §2)
 
-Default style `Material3` / palet `neutral_gray`
-(`pkg/ui/src/theme.rs`), densitas `Density::DESKTOP`
-(`pkg/ui/src/style.rs:197-248`, satu geometri untuk keenam
-style). Satuan px.
+Nilai persis ada di DESIGN-V2 §2.1–2.2; di sini hanya vonis buktinya.
 
-| Token | Bruno | Sekarang | Vonis |
-|---|---|---|---|
-| Font UI / mono | Inter / Fira Code | Inter / JetBrains Mono | PASS |
-| Skala font xs/sm/base/md/lg/xl | 11/12/13/14/16/18 | 11/12/13/14/16/18 (`typography`, tes `theme.rs:586-591`) | PASS |
-| Bobot body/label/emphasis | 400/500/600 | 400/500/600; tab/nav/menu 400 di style label-medium | PASS |
-| Line-height kontrol/body | 1 / ~1,45 | token berpasangan `text()`+`line()`; body 18/13≈1,38 | PASS |
-| Skala spacing | empiris 2/3/4/6/8/10/12/16 | token `space::` dipakai 42x di pkg/ui (`components.rs`+`style.rs`, nilai identik grid 4px); feature/app masih utility gap_*/px_* dengan nilai sama, langkah 2/3/6/10 belum dipakai | FAIL |
-| Radius sm/base/md/lg/xl | 4/6/8/10/12 | button/card/field 6, chip/nav 4 (`style.rs:799-803`); modul `radius` 4/6/8/10/12 | PASS |
-| Border width | 1; fokus tetap 1 | 1; fokus ring 1px di atas border transparan cadangan, tidak menggeser layout | PASS |
-| Ramp border gelap | #2a2a2a/#333/#444/#555 | divider #2a2a2a, outline_variant #333, border #444, outline #555 | PASS |
-| Ramp latar gelap | bg #1a1a1a, mantle #222224, surface0 #26292b | sama persis (`neutral_gray`) | PASS |
-| Teks gelap + kontras di bg | #ccc/#bbb/#aaa/#999 | sama; kontras terhitung 10,8 / 9,1 / 7,5 / 6,1 : 1 | PASS |
-| Primary | amber #e2a93d | cyan #35b6c9 (identitas Nyawit, disengaja), kontras 7,2:1 di bg | PASS |
-| Selected/hover | flat, satu langkah lebih terang | `row_hover_bg` #222224, `row_selected_bg` #26292b, tanpa pill bertint | PASS |
-| Placeholder | subtext @ 60% | `placeholder` = #aaa @ 0,6 | PASS |
-| Warna method | pastel; PUT=PATCH oranye, POST indigo | pastel; GET #73e89a, POST #79c8f6, PUT=PATCH #f6ab79, DELETE #e26c5a (tes `theme.rs:598-604`); label teks polos lebar 52, 11/600, tanpa chip | PASS |
-| Shadow dropdown | none + border 1px | panel menu flat + border; dialog shadow level 2 | PASS |
-| Titlebar | h36 kustom | token `title_bar_h: 36` ada, komponen tidak ada; chrome native OS | FAIL |
-| Status bar | h24, font 12 | h24, font 12, env tidak ikut terpotong (`shell/widgets.rs:20-60`) | PASS |
-| Tab request | folder-tab menyatu, min 80 max 180, font 13/400, close 22 | h32 folder-tab menyatu, min 80 max 200, method dot+label 9px, slot close 22 selalu dipesan | PASS |
-| Sub-tab (Params/Headers/…) | chip terisi abu, font 12, tanpa underline | chip terisi `row_selected_bg`, font 12/400, tanpa underline/cyan, h28, badge count/dot | PASS |
-| URL bar | h33,6 satu grup, radius 6 | h34 satu grup radius 6, latar `theme.bg` (bg halaman), ikon globe dihapus (Ronde 7) | PASS |
-| Button xs/sm/base | ~19/24/28 | 20/24/28 (`button_xs/sm_h`, `button_h`) | PASS |
-| Icon-button | 20/22/24/28/32 | 20/22/24 (xs/sm/md), ikon 12-14, tooltip wajib di pola baku | PASS |
-| Chip/segmented | ~18-24 | 20/24 | PASS |
-| Input/select | ~19/30, radius 6, border #444 | field 30, compact 24, radius 6, border #444, fokus 1px | PASS |
-| Baris tree | h25,6, tanpa gap, method teks | token `tree_row_h` 26; baris collections h28, method teks polos, tanpa chevron/send di request | PASS |
-| Tabel KV | grid, baris 35, border sel #2a | grid dua kolom inline-edit, `table_row_h` 35, header sejajar | PASS |
-| Menu item | ~27, font 12 | `menu_item_h` 28, font 12, panel pad 4 | PASS |
-| Checkbox / switch | 14 r2 / 32x16-36x20 thumb 12 | 14 / 36x20 thumb 12, radius penuh | PASS |
-| Count badge | 16, font 11 | `badge_h` 16, badge netral (bukan selalu merah) | PASS |
-| Tooltip | font 11, pad 4/8, bg mantle + border | font 11, pad 4/8, mantle + border #333, max-w 320 | PASS |
-| Scrollbar | lebar 5, thumb #343331, hover | tidak ada styling; scrollbar overlay bawaan GPUI | FAIL |
-| Splitter | garis 1px, area tangkap lebar | garis 1px di area 8px, hover #444 (`components.rs:921`) | PASS |
-| Tema terang | palet terang satu bahasa komponen | palet `MinimalLight` sudah Bruno (#fff/#f8f8f8/#f1f1f1, teks #343434, border #efefef/#e5e5e5/#ccc/#b3b3b3) tapi bahasa komponen beda (tab/field underline) dan primary biru; default tidak punya varian terang | FAIL |
-| Motion | transisi 0,1-0,2 dtk | token `motion` dipakai di loading/enter; hover instan (GPUI) | FAIL |
-| Varian ukuran per komponen | button 5, icon 5, input 2, checkbox 4, toggle 3 | button/icon/chip 3, field 2; checkbox/switch 1 | PASS |
-| Bypass token teks | — | `text_sm/xs/lg` = 0 di kode hidup (hanya komentar); crate mock/git keluar workspace (Ronde 7) | PASS |
-
-
-## Matriks state komponen
-
-Kontrak bersama di `pkg/ui`: `focusable()` (tab_index 0 +
-focus-visible ring primary 1px + tint) dan `apply_disabled()`
-(opacity 0,45 + tab_index -1 + kursor panah) di
-`style.rs:474-512`; renderer melewatkan hover/active saat
-disabled. Handler klik pemanggil tetap wajib memeriksa
-kondisi disabled yang sama (GPUI tidak memblokir klik) —
-pola ini diikuti, mis. mode tab response.
-
-| State | Status | Bukti / catatan |
+| Baris | Vonis | Bukti yang dituntut |
 |---|---|---|
-| Default | PASS | semua renderer style |
-| Hover | PASS | state-layer di renderer + helper lokal (tree, method gRPC, mode tab, baris runner) |
-| Pressed/active | PASS | `.active(` di renderer dan helper lokal |
-| Focus-visible (keyboard) | PASS | `focusable()` tab_index 0 + ring 1px; tab request/close/toggle/url segment/sub-tab/KV ikut |
-| Disabled | PASS | parameter disabled di facade (`button_disabled`, `icon_button_disabled`, chip/menu/tab/switch/checkbox); dipakai nyata mis. response tanpa data, GraphQL |
-| Selected | PASS | flat satu langkah lebih terang, bukan pill bertint |
-| Kursor pointer + tooltip ikon | PASS | `icon_button_tooltip` pola baku; tidak ada icon-button tanpa tooltip di permukaan hidup |
-| Aktivasi keyboard Enter/Space | PASS | kontrak `on_click` (GPUI memetakan Enter/Space elemen terfokus ke `ClickEvent::Keyboard`): 116 situs button/chip/icon-button/menu/switch/checkbox/select/tab dimigrasi dari `on_mouse_down`, helper `components::on_activate` + `ActivatableComponent::render_activate` untuk struct wrapper, stepper ikut; `on_click` 124 di kode hidup |
-| Hit target | FAIL | close tab 22 dan checkbox 14 di bawah 24; disengaja demi densitas Bruno tapi tetap risiko misclick |
-| Satu sistem komponen | FAIL | menu/tab/field sudah satu sistem; helper lokal masih ada (tree_item, method_row, mode_tab, log_row) walau sekarang mengikuti kontrak state yang sama |
+| Satu tema Hutan Malam; tidak ada pemilih tema/varian terang/style setengah jadi | FAIL | registry style satu implementasi + grep permukaan tema |
+| Palet §2.1 persis di token Global (canvas/sidebar/editor/response/surface/raised/hover/selected/border/text/accent/sap/method/status/syntax) | FAIL | definisi token + tes nilai token |
+| Kontras: teks utama ≥ 7:1, redup ≥ 4,5:1, placeholder lebih ringan (terhitung: 13,4 / 9,1 / 5,5 / 3,7 : 1 di `editor`) | FAIL | hitungan ulang dari hex akhir di kode |
+| Tipografi Inter/JetBrains Mono, skala 11/12/13/14/16/18, bobot 400/500/600, zoom menskalakan semua teks | FAIL | token tipografi + grep nol utility teks tetap |
+| Spacing 2/3/4/6/8/10/12/16, radius leaf `6/8/12` + sudut 3, border 1px fokus tidak menebal | FAIL | token spacing/radius dipakai di `ui/`+`app/`, grep guard |
+| Tiga permukaan tanda tangan §2.3 (frond spine, leaf-tip Kirim, tapered underline); tanpa glow/foto/dekorasi lain | FAIL | galeri + tangkapan layar |
+| Ikon vektor satu set 15 (11–13 kecil) stroke 1,6; kbd mono 10,5 hanya untuk shortcut bekerja | FAIL | katalog ikon + audit tooltip/kbd |
+| Nol bypass token: hex mentah/px ajaib di `app/` dan `ui/` di luar definisi token | FAIL | grep guard di CI/review |
 
-## Checklist per permukaan
+## Checklist layout & permukaan (DESIGN-V2 §3, §6)
 
-| Permukaan | Vonis | Bukti / sisa |
+| Permukaan | Vonis | Spesifikasi yang diuji |
 |---|---|---|
-| Shell + status bar | PASS | kosong tanpa tab ada empty-state; banner melayang tidak mencuri tinggi; status bar h24 |
-| Drawer (Koleksi/Env/Cookie/Riwayat/Runner) | PASS | tab dari `MODE_TABLE` satu sumber, `go()` menyinkronkan tab; workspace satu baris dropdown; terakhir dibuka bisa diklik; Runner tab hidup |
-| Tab bar request | PASS | folder-tab, method berwarna, slot close tetap, env selector tooltip |
-| Overlay (env/palette/notifikasi/changelog/overflow) | PASS | `dialog_panel` tanpa clamp 360; anchor ke trigger; palette scroll-to-selected + footer hint; changelog heading; notifikasi severity+waktu |
-| Settings | PASS | header+footer Simpan sticky, ikon per seksi, stepper ringkas, seksi AI/Beta mati dihapus |
-| Navigasi / UI mati | PASS | halaman mati sudah dihapus; crate `feature-mock`/`feature-git` dikeluarkan dari workspace members + `exclude` (direktori tetap, tidak ter-compile; `cargo metadata` bersih) Ronde 7 |
-| Editor: URL bar | PASS | grup h34 bg halaman tanpa ikon globe + caret-follow scroll (tes `caret_scroll_offset`) |
-| Editor: sub-tab + KV | PASS | urutan Bruno, GraphQL Docs hanya untuk GraphQL, KV grid inline-edit, secret preview dimask (`masked_preview` + tes) |
-| Editor: Body/Auth/Script/Docs | PASS | editor mengisi panel, Auth field per jenis, kontrol Body kontekstual; Docs toggle Edit/Pratinjau satu pane penuh (Ronde 7); clutter Body masuk baris visual |
-| Response | PASS | tab Body/Headers/Tests/Visualize/Examples/Timeline, toolbar wrap (tidak memotong aksi), panel scroll sendiri, stream dibatasi+scroll, aksi disabled tanpa response |
-| Collections | PASS | baris h28 method teks, menu konteks klik-kanan + tombol menu per baris, rename inline, empty-state pencarian "Tidak ada hasil", badge hitungan kanan |
-| Environments | PASS | editor terstruktur nama+scope+baris KV kunci/nilai/secret (sudah ada, audit Ronde 6 keliru menyebut blob); validasi murni `build_environment` + 2 tes invalid/valid Ronde 7, event Save sama |
-| Cookies | PASS | tambah cookie field terpisah Domain/Nama/Nilai/Path + tombol Tambah/Enter, validasi `build_cookie` + 2 tes, galat tampil, event Changed sama (Ronde 7) |
-| History | PASS | waktu+durasi+status, catatan "15 terakhir", empty-state ringkas, Enter memuat |
-| WebSocket | PASS | log `scroll_fill` mengisi pane (cap 320 dihapus), root h_full/min_h_0 |
-| gRPC | PASS | daftar method `scroll_fill` (cap 240 dihapus), panel hasil flex_1/h_full (cap 360 dihapus) |
-| Runner | PASS | tinggi natural di scroll drawer, cap 640 + scroll bersarang dihapus |
-| Menu/dialog | PASS | satu sistem menu pkg/ui, item h28, dialog selebar permintaan |
-| Empty state | PASS | satu komponen + varian ringkas drawer; pencarian tanpa hasil ikut |
-| Bahasa UI | PASS | Indonesia satu bahasa, istilah teknis Bruno dipertahankan (Params/Headers/Body/Auth/Vars/Tests); judul panel lama berbahasa Inggris sudah hilang |
-| Tipografi/zoom | PASS | teks token di semua permukaan hidup; zoom/font-size menskalakan seluruh UI hidup |
-| Aksesibilitas kontras | PASS | teks utama 10,8:1, muted 7,5:1, faint 6,1:1 di bg gelap; placeholder 60% |
-| Keyboard menyeluruh | FAIL | komponen baku Enter/Space lulus (matriks state); baris kustom (tree/env/cookie/method/mode-tab/segmen URL) masih mouse-only di luar sub-tab/menu/KV/riwayat/palette |
-| Visual terverifikasi | FAIL | headless; belum ada tangkapan layar Ronde 5/6 yang dinilai |
+| Kerangka akar | FAIL | baris 36/1fr/28, kolom 272/1fr; editor+response berbagi tinggi penuh, satu scroll per daerah |
+| Titlebar 36 | FAIL | brand+crumb, palette tengah 430×26 `Ctrl K`, Pengaturan, kontrol jendela, area drag; atau batas platform + toolbar pengganti |
+| Sidebar/drawer 272 collapsible | FAIL | tarik 220–380, ciut 0 (`Ctrl+B`), lebar+tab terakhir tersimpan, overlay < 760 |
+| Tab drawer 30 | FAIL | Koleksi/Env/Cookie/Riwayat/Runner, tapered underline, `Ctrl+Shift+1..5`, panah |
+| Panel Koleksi + tree | FAIL | kepala+filter 28 `Ctrl P`, baris 27, method mono 10/600 lebar 36, frond spine, scroll sampai baris terakhir, empty-state saring |
+| Panel Env/Cookie/Riwayat/Runner | FAIL | pola kepala sama, editor env terstruktur + `.env`, form cookie terpisah, riwayat Enter memuat, runner hasil live + Stop |
+| Kaki lingkungan (tab Koleksi) | FAIL | kartu env aktif satu sumber dengan chip URL + status bar |
+| Tab dokumen 34 | FAIL | folder-tab menyatu, maks 230/min 80, slot tutup 18 tetap, dot dirty `sap`, overflow, menu tab, konfirmasi tutup dirty, empty-state tanpa tab |
+| Baris URL grup 36 | FAIL | method+URL satu grup, highlight `{{var}}` `sap`, chip env, Kirim leaf-tip/`Ctrl+Enter`, Stop saat berjalan, tempel cURL |
+| Sub-tab editor/response 30 | FAIL | urutan Params/Headers/Body/Auth/Vars/Script/Tests/Docs (+Settings), response Body/Headers/Cookies/Tests/Timeline/Examples, badge/dot, Simpan `Ctrl S` |
+| Split editor/response | FAIL | 54/46 kanan, 55/45 bawah, splitter 1px/area 8, min pane, rasio tersimpan, responsif < 1100 |
+| Kepala pane + tabel KV + kode | FAIL | kepala 36, chip status + metrik, toolbar satu baris + overflow, KV grid baris 32 edit inline, kode mono 12,5/1,62 nomor baris 44 |
+| Status bar 28 | FAIL | env/workspace/simpan/spacer/posisi response/zoom/`Ctrl K`; env tidak terpotong; galat simpan tampil |
+| Settings (nested navigator) | FAIL | Umum/Tampilan/Pintasan/Proxy/Sertifikat/Cache/Tentang, kepala+kaki Simpan sticky, kustomisasi shortcut, tanpa AI/Beta/tema |
+| WebSocket/SSE/gRPC | FAIL | sub-screen dokumen, log/hasil flex penuh tanpa cap, Connect/Stop, tutup tab membatalkan sesi |
+| Overlay/menu/dialog/palette/notifikasi | FAIL | satu host, stack=Esc, fokus simpan/kembali, menu item 28 satu sistem, dialog lebar diminta, palette kelompok hasil, notifikasi tidak menggeser layout |
+| Empty/loading/galat | FAIL | satu komponen empty-state semua daftar §6.4, loading/galat tidak menggeser layout, import file rusak = peringatan per file |
+| Bahasa UI | FAIL | Bahasa Indonesia satu bahasa, istilah Bruno dipertahankan, sentence case |
 
+## Checklist matriks aksi (DESIGN-V2 §5)
 
-## Kegagalan tersisa & batas platform
+Setiap entitas PASS hanya bila **seluruh** baris matriksnya ada di menu
+konteks, toolbar, dan shortcut yang ditandai, dari satu `AppAction`
+yang sama, dan teruji (tes model + uji manual tercatat).
 
-1. **Aktivasi keyboard baris kustom** — komponen baku
-   (button/chip/icon-button/menu/switch/checkbox/select/tab/
-   stepper) sudah Enter/Space lewat kontrak `on_click`
-   (Ronde 7; renderer tidak bisa memasang `on_key_down`
-   sendiri karena aksi milik pemanggil, GPUI memetakan
-   Enter/Space terfokus ke `ClickEvent::Keyboard`). Sisa
-   mouse-only: baris kustom tree/env/cookie/method/mode-tab
-   dan segmen URL bar.
-2. **Scrollbar tidak bisa distyling** — GPUI 0.3 tidak
-   menyediakan styling scrollbar (lebar/thumb/hover ala Bruno
-   5px #343331). Batas platform saat ini; scrollbar overlay
-   bawaan dipakai apa adanya.
-3. **Titlebar native** — tidak ada chrome kustom h36 ala
-   Bruno; jendela memakai titlebar OS. Token `title_bar_h`
-   disiapkan bila nanti diputuskan kustom. Keputusan produk,
-   bukan bug.
-4. **Visual belum terverifikasi headless** — densitas/warna/
-   state terbukti di kode dan tes token, rasa visual (jarak,
-   kesejajaran, animasi) belum. Yang perlu dilihat Tuan:
-   drawer+tree, tab request, URL bar, sub-tab, tabel KV,
-   response, settings, menu, dialog, tema terang, zoom,
-   form cookie baru, toggle Docs, log WebSocket/gRPC penuh.
-5. **Tema terang beda bahasa komponen** — `MinimalLight`
-   paletnya sudah Bruno tapi tab/field underline dan primary
-   biru; style default tidak punya varian terang satu bahasa.
-   Kontras muted terang #838383 di putih 3,8:1 (di bawah
-   4,5:1) — sama seperti Bruno, tapi tetap dicatat.
-6. **Spacing/motion token belum menyeluruh** — token
-   `space::` kini dipakai di pkg/ui (42x, nilai sama dengan
-   utility lama), feature/app masih gap_*/px_*; hover instan
-   tanpa transisi.
-7. **Hit target kecil** — close tab 22, checkbox 14.
-8. **Satu sistem komponen belum tuntas** — helper lokal
-   (tree_item, method_row, mode_tab, log_row) mengikuti
-   kontrak state yang sama tapi belum jadi komponen pkg/ui.
+| Entitas | Vonis | Cakupan |
+|---|---|---|
+| Workspace | FAIL | beralih/baru/rename/overview+variabel/docs/pindah collection/buka folder/hapus |
+| Collection | FAIL | request+folder baru, impor, expand/collapse(+semua), runner, pengaturan, docs, rename, duplikat, salin/tempel, geser, pindah workspace, ekspor, sinkron OpenAPI, hapus |
+| Folder | FAIL | request+subfolder baru, expand/collapse, runner, pengaturan warisan, docs, rename, duplikat, salin/tempel, geser, pindah, ekspor, hapus (isi ke induk) |
+| Request | FAIL | buka idempoten, kirim/stop, simpan(+sebagai/semua), rename, duplikat, salin/tempel, salin cURL/kode, geser, pindah, tag, example, ekspor, tab (tutup/lainnya/kanan/baru/reopen/siklus), hapus |
+| Environment | FAIL | aktifkan/baru/edit/rename/duplikat/intip secret/impor/ekspor/nonaktifkan/hapus, sama di 4 permukaan pemilih |
 
-Ditutup Ronde 7: URL bar bg halaman tanpa globe, crate
-mock/git keluar workspace, editor env terstruktur terverifikasi
-tes, form cookie terpisah, cap scroll WebSocket/gRPC/Runner,
-Docs toggle Edit/Pratinjau, aktivasi Enter/Space komponen baku.
+Aturan §4 ikut diuji bersama matriks: menu konteks = tombol `…`,
+toolbar bertooltip, shortcut hanya saat fokus entitas (global
+bertanda †), konfirmasi destruktif menyebut nama+isi+akibat, rename
+inline, nonaktif bertooltip alasan, shortcut kustom tercermin di
+menu/tooltip/palette.
+
+## Checklist matriks state komponen (DESIGN-V2 §7)
+
+| Baris | Vonis | Bukti yang dituntut |
+|---|---|---|
+| Default/hover/pressed di komponen bersama | FAIL | renderer `ui/` + galeri komponen |
+| Focus-visible: `tab_index` + ring aksen, urutan tab logis | FAIL | audit fokus per permukaan + galeri |
+| Disabled: opacity 0,45, tanpa hover/klik, tooltip alasan | FAIL | parameter disabled di semua komponen + tes aktivasi |
+| Selected flat + bentuk/bobot (bukan hanya warna) | FAIL | tree/tab/segmented di galeri |
+| Aktivasi keyboard Enter/Space + panah, termasuk baris kustom tree/env/cookie/method/tab | FAIL | tes komponen/screen + uji keyboard tercatat |
+| Kursor pointer, tooltip ikon-saja, hit target ≥ 24 (pengecualian tercatat × tab 18, checkbox 14 dalam sel 32) | FAIL | audit ikon/tooltip + ukuran |
+
+Satu sistem komponen: helper lokal yang melewati `ui/` adalah FAIL
+baris terkait sampai dipromosikan atau dihapus.
+
+## Checklist data, paritas, kinerja, visual (DESIGN-V2 §8)
+
+| Baris | Vonis | Bukti yang dituntut |
+|---|---|---|
+| Data v1 terbuka apa adanya; kontrak CLI tidak berubah | FAIL | fixture kompatibilitas Fase 0 + tes round-trip YAML + integrasi CLI |
+| Paritas: tidak ada baris `PARITY.md` berstatus tidak jelas | FAIL | audit paritas baris demi baris (sudah di v2 / dibuang+alasan / batas platform) |
+| Tidak ada UI mati (termasuk sisa AI/Git/Mock/tema) | FAIL | grep + audit permukaan |
+| Budget kinerja terukur di mesin Tuan | FAIL | angka di `docs/PERFORMANCE.md` (startup, collection besar, response besar, scroll) |
+| Gate kode hijau | FAIL | `cargo fmt --check`, clippy `-D warnings`, `cargo test`, build 3 platform |
+| Visual terverifikasi Tuan | FAIL | tangkapan layar per permukaan dinilai di mesin sendiri; headless tidak bisa PASS baris ini |
+
+## Batas platform yang diantisipasi (dicatat, bukan FAIL diam-diam)
+
+Baris berikut hanya boleh keluar dari hitungan FAIL bila terbukti
+batas GPUI/OS saat implementasi dan penggantinya bekerja; sampai
+terbukti, statusnya tetap FAIL di checklist di atas.
+
+1. **Styling scrollbar** — GPUI 0.3 mungkin tidak menyediakan
+   lebar/thumb/hover; pengganti: scrollbar overlay bawaan.
+2. **Chrome titlebar kustom 36 per OS** — bila tidak diizinkan,
+   titlebar native + toolbar 36 berisi palette/crumb/pengaturan.
+3. **Drag-drop tree** — bila tidak matang, geser naik/turun + menu
+   "Pindah ke…" + panah keyboard yang setara fungsi.
 
 ## Cara memperbarui gate ini
 
-Setiap ronde: audit ulang baris FAIL, ubah vonis hanya
-dengan bukti `file:line`/tes/tangkapan layar, perbarui
-hitungan, dan jangan klaim publishable selama FAIL > 0 di
-luar batas platform yang tercatat (butir 2-3 di atas).
+Setiap ronde (UI/UX → Development → Review → QA): audit ulang baris
+FAIL, ubah vonis hanya dengan bukti `file:line`/tes/tangkapan layar,
+perbarui hitungan di tabel vonis, laporkan **dikerjakan / kendala /
+next**, dan jangan klaim publishable selama FAIL > 0 di luar batas
+platform yang tercatat di atas. Perubahan token/layout/aksi/state
+diubah dulu di `docs/DESIGN-V2.md`, baru statusnya dinilai di sini —
+kedua dokumen tidak boleh berbeda spesifikasi.

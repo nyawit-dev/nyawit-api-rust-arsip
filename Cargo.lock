@@ -174,18 +174,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "domain",
- "feature-collections",
- "feature-cookies",
- "feature-editor",
- "feature-environments",
- "feature-grpc",
- "feature-history",
- "feature-response",
- "feature-runner",
- "feature-websocket",
  "gpui",
  "gpui_platform",
  "migration",
@@ -878,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "domain",
  "migration",
@@ -1291,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "hmac 0.13.0",
  "md-5",
@@ -1513,88 +1504,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "feature-collections"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-cookies"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-editor"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "serde_json",
- "ui",
-]
-
-[[package]]
-name = "feature-environments"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-grpc"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-history"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-response"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-runner"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
-]
-
-[[package]]
-name = "feature-websocket"
-version = "1.4.0"
-dependencies = [
- "domain",
- "gpui",
- "ui",
 ]
 
 [[package]]
@@ -3477,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "domain",
  "flate2",
@@ -3818,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-core"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "aes",
  "cbc 0.2.1",
@@ -6317,7 +6226,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "gpui",
 ]

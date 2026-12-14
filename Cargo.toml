@@ -2,30 +2,18 @@
 resolver = "2"
 members = [
     "app",
+    "cli",
     "core",
     "domain",
-    "pkg/ui",
-    "pkg/cli",
-    "pkg/migration",
-    "pkg/feature/collections",
-    "pkg/feature/editor",
-    "pkg/feature/response",
-    "pkg/feature/history",
-    "pkg/feature/environments",
-    "pkg/feature/cookies",
-    "pkg/feature/websocket",
-    "pkg/feature/grpc",
-    "pkg/feature/runner",
+    "migration",
+    "ui",
 ]
-exclude = [
-    "pkg/feature/mock",
-    "pkg/feature/git",
-]
+exclude = []
 
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

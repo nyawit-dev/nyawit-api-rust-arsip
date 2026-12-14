@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(storage.load_history().expect("muat history").len(), 1);
         storage
             .save_settings(&Settings {
-                theme_style: ThemeStyle::Terminal,
+                theme_style: ThemeStyle::HutanMalam,
                 ..Settings::default()
             })
             .expect("settings");
@@ -785,10 +785,10 @@ mod tests {
         // Style tema tersimpan sebagai slug di settings.yaml dan
         // terbaca kembali persis (switch live di Settings).
         let yaml = fs::read_to_string(dir.join("settings.yaml")).expect("baca settings.yaml");
-        assert!(yaml.contains("theme_style: terminal"), "{yaml}");
+        assert!(yaml.contains("theme_style: hutan-malam"), "{yaml}");
         assert_eq!(
             storage.load_settings().expect("muat settings").theme_style,
-            ThemeStyle::Terminal
+            ThemeStyle::HutanMalam
         );
         storage
             .save_cookies(&CookieJar::default())

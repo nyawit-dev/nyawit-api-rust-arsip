@@ -1,0 +1,251 @@
+//! Fondasi bersama semua komponen: keadaan (state) builder dan penerapan
+//! hover/active/focus/disabled/selected/cursor/tooltip ke elemen GPUI.
+
+use gpui::{
+    div, prelude::*, px, App, ClickEvent, Div, Hsla, Render, SharedString, Stateful, Window,
+};
+
+use crate::theme::Theme;
+
+/// Penangan klik komponen.
+pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Bentuk kursor di atas komponen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    /// Kursor standar aplikasi; bawaan untuk kontrol nonaktif.
+    #[default]
+    Default,
+    /// Tangan penunjuk untuk elemen yang bisa diklik.
+    Pointer,
+    /// I-beam untuk teks yang bisa disunting/dipilih.
+    Text,
+    /// Kursor geser untuk elemen yang bisa diseret.
+    Move,
+}
+
+/// Keadaan bersama setiap komponen interaktif. Setiap komponen membungkus
+/// struct ini dan mengekspos builder-nya lewat makro `base_builder!`.
+pub struct Base {
+    /// Identitas elemen GPUI, wajib unik di antara saudara kandungnya.
+    pub id: SharedString,
+    /// Tema token yang dipakai menggambar.
+    pub theme: Theme,
+    /// Nonaktif: redup, tidak bisa difokus, klik diabaikan.
+    pub disabled: bool,
+    /// Terpilih/aktif secara semantik (tab aktif, chip aktif, baris aktif).
+    pub selected: bool,
+    /// Urutan fokus Tab; negatif berarti keluar dari urutan Tab.
+    pub tab_index: isize,
+    /// Teks tooltip saat kursor berhenti di atas komponen.
+    pub tooltip: Option<SharedString>,
+    /// Kursor khusus; `None` memakai kursor bawaan komponen.
+    pub cursor: Option<Cursor>,
+    /// Penangan klik.
+    pub on_click: Option<ClickHandler>,
+}
+
+impl Base {
+    /// Keadaan awal untuk komponen ber-id `id` dengan tema Hutan Malam.
+    #[must_use]
+    pub fn new(id: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            theme: Theme::hutan_malam(),
+            disabled: false,
+            selected: false,
+            tab_index: 0,
+            tooltip: None,
+            cursor: None,
+            on_click: None,
+        }
+    }
+}
+
+/// Versi transparan penuh dari sebuah warna token, untuk latar ghost
+/// yang harus menyatu dengan permukaan apa pun di belakangnya.
+pub fn transparent(color: Hsla) -> Hsla {
+    Hsla { a: 0.0, ..color }
+}
+
+/// Hasilkan builder keadaan bersama untuk satu komponen yang memiliki
+/// field `base: Base`. Dipakai semua komponen agar API-nya seragam:
+/// `.theme() .disabled() .selected() .tab_index() .tooltip() .cursor()
+/// .on_click()`.
+macro_rules! base_builder {
+    () => {
+        /// Pakai tema token lain selain Hutan Malam bawaan.
+        #[must_use]
+        pub fn theme(mut self, theme: $crate::Theme) -> Self {
+            self.base.theme = theme;
+            self
+        }
+
+        /// Tandai komponen nonaktif (redup, tanpa fokus dan klik).
+        #[must_use]
+        pub fn disabled(mut self, disabled: bool) -> Self {
+            self.base.disabled = disabled;
+            self
+        }
+
+        /// Tandai komponen terpilih/aktif secara semantik.
+        #[must_use]
+        pub fn selected(mut self, selected: bool) -> Self {
+            self.base.selected = selected;
+            self
+        }
+
+        /// Atur urutan fokus Tab komponen ini.
+        #[must_use]
+        pub fn tab_index(mut self, tab_index: isize) -> Self {
+            self.base.tab_index = tab_index;
+            self
+        }
+
+        /// Tampilkan tooltip berisi `text` saat kursor berhenti di atasnya.
+        #[must_use]
+        pub fn tooltip(mut self, text: impl Into<gpui::SharedString>) -> Self {
+            self.base.tooltip = Some(text.into());
+            self
+        }
+
+        /// Paksa bentuk kursor di atas komponen ini.
+        #[must_use]
+        pub fn cursor(mut self, cursor: $crate::components::Cursor) -> Self {
+            self.base.cursor = Some(cursor);
+            self
+        }
+
+        /// Pasang penangan klik.
+        #[must_use]
+        pub fn on_click(
+            mut self,
+            handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+        ) -> Self {
+            self.base.on_click = Some(Box::new(handler));
+            self
+        }
+    };
+}
+
+pub(crate) use base_builder;
+
+/// Nada semantik untuk chip, badge, dan nilai key-value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    /// Netral mengikuti permukaan tema.
+    #[default]
+    Neutral,
+    /// Aksen cyan-green.
+    Accent,
+    /// Berhasil.
+    Success,
+    /// Peringatan amber.
+    Warning,
+    /// Berbahaya.
+    Danger,
+    /// Informasi.
+    Info,
+    /// Variabel amber.
+    Variable,
+}
+
+impl Tone {
+    /// Warna teks/ikon nada ini pada tema `theme`.
+    pub fn foreground(&self, theme: &Theme) -> Hsla {
+        let c = &theme.colors;
+        match self {
+            Self::Neutral => c.text_secondary,
+            Self::Accent => c.accent,
+            Self::Success => c.success,
+            Self::Warning => c.warning,
+            Self::Danger => c.danger,
+            Self::Info => c.info,
+            Self::Variable => c.variable,
+        }
+    }
+
+    /// Warna latar lembut nada ini pada tema `theme`.
+    pub fn background(&self, theme: &Theme) -> Hsla {
+        let c = &theme.colors;
+        match self {
+            Self::Neutral => c.surface,
+            Self::Accent | Self::Success | Self::Info => c.accent_bg,
+            Self::Warning | Self::Variable => c.variable_bg,
+            Self::Danger => c.danger_bg,
+        }
+    }
+}
+
+/// View kecil yang digambar GPUI sebagai isi tooltip.
+struct TooltipView {
+    text: SharedString,
+    theme: Theme,
+}
+
+impl Render for TooltipView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let c = &t.colors;
+        div()
+            .px(px(t.spacing.lg))
+            .py(px(t.spacing.sm))
+            .rounded(px(t.radius.md))
+            .bg(c.surface_raised)
+            .border_1()
+            .border_color(c.border_strong)
+            .text_size(px(t.type_scale.small))
+            .text_color(c.text)
+            .font_family(t.ui_font.clone())
+            .child(self.text.clone())
+    }
+}
+
+/// Terapkan keadaan bersama ke elemen: `tab_index` + cincin fokus, hover,
+/// active, kursor, tooltip, klik, dan peredupan saat nonaktif.
+///
+/// `hover_bg`/`active_bg` adalah latar keadaan tersebut; komponen yang
+/// tidak ingin latarnya berubah mengoper warna latar diamnya sendiri.
+pub fn interactive(
+    base: Base,
+    el: Stateful<Div>,
+    default_cursor: Cursor,
+    hover_bg: Hsla,
+    active_bg: Hsla,
+) -> Stateful<Div> {
+    let theme = base.theme.clone();
+    let c = theme.colors;
+    let cursor = if base.disabled {
+        Cursor::Default
+    } else {
+        base.cursor.unwrap_or(default_cursor)
+    };
+    let mut el = el;
+    el = match cursor {
+        Cursor::Default => el.cursor_default(),
+        Cursor::Pointer => el.cursor_pointer(),
+        Cursor::Text => el.cursor_text(),
+        Cursor::Move => el.cursor_move(),
+    };
+    if base.disabled {
+        return el.opacity(0.45);
+    }
+    el = el
+        .tab_index(base.tab_index)
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(active_bg))
+        .focus(move |s| s.border_color(c.accent));
+    if let Some(handler) = base.on_click {
+        el = el.on_click(move |event, window, cx| handler(event, window, cx));
+    }
+    if let Some(text) = base.tooltip {
+        el = el.tooltip(move |_window, cx| {
+            cx.new(|_| TooltipView {
+                text: text.clone(),
+                theme: theme.clone(),
+            })
+            .into()
+        });
+    }
+    el
+}

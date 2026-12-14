@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 domain = { path = "../domain" }
-migration = { path = "../pkg/migration" }
+migration = { path = "../migration" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks", "stream"] }

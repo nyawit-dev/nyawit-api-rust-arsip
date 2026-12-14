@@ -2,6 +2,29 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [2.0.0-alpha.1] - 2026-12-14
+
+Reset total UI: arsitektur 6 crate (domain/core/migration/ui/app/cli,
+`pkg/` dihapus), komponen `ui` dibangun dari nol (tidak memakai
+komponen lama), satu tema Hutan Malam (style lain dihapus, nilai
+settings lama diterima sebagai alias), shell/screen/panel/workbench
+baru grouped-by-function dengan kontrak Screen Voyager.
+
+### Added
+- Manage workspace lengkap: buat, buka/ganti, import, ganti nama,
+  hapus, terakhir dipakai (recent).
+- Manage collections menyeluruh: buat/import (Bruno/Postman/OpenAPI/
+  YAML)/export YAML, folder bersarang, request CRUD + duplikat +
+  pindah, environment CRUD + aktif, pencarian.
+- Aksi wajib tiap entitas lewat menu konteks ⋯, toolbar, shortcut
+  (Ctrl+K/B/T/W/S/Enter).
+- Editor Params/Headers/Body/Auth/Docs, highlight {{variabel}},
+  response status/waktu/ukuran, riwayat.
+
+### Removed
+- UI lama seluruhnya (app lama, pkg/feature/*, pkg/ui lama) dan
+  lima style tema selain Hutan Malam.
+
 ## [1.4.0] - 2026-12-14
 
 Ronde 5-6: overhaul UI/UX terukur vs Bruno + publish gate

@@ -1,8 +1,34 @@
-//! Layar shell yang tersisa: navigasi panel, Tentang, dan
-//! layanan cek pembaruan/monitor. Halaman penuh lama
-//! (Home/Specs/AI/Devtools/Mock/Git) sudah dihapus; area
-//! utama selalu workbench request.
+//! Layar Settings sebagai class Screen Voyager.
+use crate::navigation::{Screen, ScreenIdentity};
 
-pub(crate) mod about;
-pub(crate) mod devtools_service;
-pub(crate) mod navigation;
+#[derive(Default)]
+pub(crate) struct SettingsModel {
+    pub(crate) section: &'static str,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SettingsIntent {
+    OpenSection(&'static str),
+}
+
+pub(crate) struct SettingsScreen;
+
+impl Screen for SettingsScreen {
+    type Model = SettingsModel;
+    type Intent = SettingsIntent;
+    fn identity() -> ScreenIdentity {
+        ScreenIdentity {
+            route: "settings",
+            title: "Pengaturan",
+            glyph: "⚙",
+        }
+    }
+}
+
+impl SettingsModel {
+    pub(crate) fn update(&mut self, intent: SettingsIntent) {
+        match intent {
+            SettingsIntent::OpenSection(section) => self.section = section,
+        }
+    }
+}

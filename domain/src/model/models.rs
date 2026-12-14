@@ -1519,67 +1519,38 @@ impl ClientCert {
     }
 }
 
-/// Style tema UI: bukan sekadar warna — tiap style punya bahasa
-/// komponen sendiri (bentuk, border, shadow, tipografi, backdrop)
-/// di balik kontrak `ThemeStyle` pkg/ui, seperti launcher-tv.
-/// Nilai tersimpan di `settings.yaml` sebagai slug kebab-case.
+/// Satu-satunya style tema v2: Hutan Malam. Nilai lama di
+/// settings.yaml diterima sebagai alias agar data v1 tetap terbuka.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeStyle {
-    /// Material 3 obsidian/cyan (bawaan sejak v0.5.0).
     #[default]
-    Material3,
-    /// Lapisan translusen, radius besar, border lembut.
-    Glass,
-    /// Sudut keras, border tebal, shadow offset, label uppercase.
-    Brutalist,
-    /// Neumorphic: pill, shadow lembut luar/dalam.
-    Soft,
-    /// Mono di mana-mana, kotak, scanline, hijau/amber di hitam.
-    Terminal,
-    /// Permukaan terang, border hairline, radius kecil.
-    MinimalLight,
+    #[serde(
+        alias = "material3",
+        alias = "glass",
+        alias = "brutalist",
+        alias = "soft",
+        alias = "terminal",
+        alias = "minimal-light"
+    )]
+    HutanMalam,
 }
 
 impl ThemeStyle {
-    pub fn all() -> [ThemeStyle; 6] {
-        [
-            ThemeStyle::Material3,
-            ThemeStyle::Glass,
-            ThemeStyle::Brutalist,
-            ThemeStyle::Soft,
-            ThemeStyle::Terminal,
-            ThemeStyle::MinimalLight,
-        ]
+    pub fn all() -> [ThemeStyle; 1] {
+        [ThemeStyle::HutanMalam]
     }
 
-    /// Slug yang tersimpan di settings.yaml.
     pub fn slug(self) -> &'static str {
-        match self {
-            ThemeStyle::Material3 => "material3",
-            ThemeStyle::Glass => "glass",
-            ThemeStyle::Brutalist => "brutalist",
-            ThemeStyle::Soft => "soft",
-            ThemeStyle::Terminal => "terminal",
-            ThemeStyle::MinimalLight => "minimal-light",
-        }
+        "hutan-malam"
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            ThemeStyle::Material3 => "Material 3",
-            ThemeStyle::Glass => "Glass",
-            ThemeStyle::Brutalist => "Brutalist",
-            ThemeStyle::Soft => "Soft",
-            ThemeStyle::Terminal => "Terminal",
-            ThemeStyle::MinimalLight => "Minimal Light",
-        }
+        "Hutan Malam"
     }
 
-    pub fn from_slug(text: &str) -> Option<ThemeStyle> {
-        ThemeStyle::all()
-            .into_iter()
-            .find(|style| style.slug() == text.trim().to_ascii_lowercase())
+    pub fn from_slug(_text: &str) -> Option<ThemeStyle> {
+        Some(ThemeStyle::HutanMalam)
     }
 }
 
@@ -1748,7 +1719,7 @@ impl Default for Settings {
             script_timeout_secs: default_script_timeout(),
             global_variables: Vec::new(),
             prompt_variables: Vec::new(),
-            theme_style: ThemeStyle::Material3,
+            theme_style: ThemeStyle::HutanMalam,
             accent_palette: None,
             keybindings: Vec::new(),
             auto_save: false,
@@ -1881,7 +1852,10 @@ mod tests {
         }
         // settings.yaml lama tanpa theme_style -> Material 3.
         let lama: Settings = serde_json::from_str("{}").expect("settings kosong");
-        assert_eq!(lama.theme_style, ThemeStyle::Material3);
-        assert_eq!(ThemeStyle::from_slug("tidak-ada"), None);
+        assert_eq!(lama.theme_style, ThemeStyle::HutanMalam);
+        assert_eq!(
+            ThemeStyle::from_slug("tidak-ada"),
+            Some(ThemeStyle::HutanMalam)
+        );
     }
 }
