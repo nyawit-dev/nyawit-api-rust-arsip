@@ -612,3 +612,34 @@ crate::* rendah); QA mengulang fmt/clippy/tes/check.
 - Ronde 3 setelah tangkapan layar Tuan: bandingkan sidebar,
   tab, editor, response, env, settings vs fork asli;
   tutup gap; ulangi sampai gap kosong/batas platform.
+
+## Putaran perbandingan Bruno — Ronde 3 (gap list UI/UX)
+Peran: UI/UX memberi gap list terukur dari fork asli
+(title bar 36px, sidebar tunggal 220-600, baris 25.6px,
+tab 13px, URL bar 33.6px satu grup, sub-tab 12px underline,
+status bar 24px, font base 13, radius 4-6, palet abu netral);
+Development menutup gap yang aman; QA verifikasi ulang.
+### Yang dikerjakan
+- Urutan sub-tab editor persis Bruno: Params, Body, Headers,
+  Auth, Script, Assert (bukan "Assertions"), Tests, Docs,
+  GraphQL Docs, Settings.
+- Env selector label polos nama env + chevron (tanpa prefiks
+  "Env:"/ikon globe); tab baru ikon saja.
+- Sidebar collapse ke 0 (bukan strip 44px); tombol buka di
+  tab bar saat ciut.
+- Header response: judul kecil + status · ms · ukuran KB
+  teks polos berwarna (badge "sukses" dibuang); Copy/Download
+  jadi ikon tooltip.
+- QA: fmt/clippy pedantic bersih, 168 tes lulus.
+### Kendala
+- Gap tersisa (butuh tangkapan layar/keputusan visual):
+  tab Vars + indikator count/dot sub-tab, URL bar satu grup
+  border 34px tanpa kind picker, toolbar response satu baris
+  penuh (chip mode + tombol lain masih ada), palet abu netral
+  + font base 13 + radius 4-6 (token tema), title bar 36px
+  terpisah. Semua tercatat, belum dikerjakan ronde ini agar
+  perubahan token tidak menebak rasa visual.
+### Berikutnya
+- Ronde 4 dari tangkapan layar v1.3.0 Tuan: tutup gap token
+  (palet/font/radius) dan URL bar/toolbar response; ulangi
+  perbandingan sampai gap kosong/batas platform.

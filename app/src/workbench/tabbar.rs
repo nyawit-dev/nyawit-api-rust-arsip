@@ -18,6 +18,23 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .overflow_x_scroll();
+        if self.sidebar_collapsed() {
+            tabs = tabs.child(
+                components::icon_button_tooltip(
+                    &theme,
+                    "sidebar-expand",
+                    Icon::ChevronRight,
+                    "Buka sidebar",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.nav.sidebar_pref = Some(false);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
         for (index, tab) in self.workbench.tabs.items.iter().enumerate() {
             let (title, dirty) = {
                 let editor = tab.editor.read(cx);
@@ -45,17 +62,8 @@ impl Shell {
                     ),
             );
         }
-        let new_tab = if self.compact() {
-            components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)")
-        } else {
-            components::button(
-                &theme,
-                "tab-new",
-                ButtonVariant::Text,
-                Some(Icon::Plus),
-                "Tab baru",
-            )
-        };
+        let new_tab =
+            components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)");
         tabs = tabs.child(new_tab.on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -86,8 +94,8 @@ impl Shell {
     pub(crate) fn render_top_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let env_label = match &self.settings.active_environment {
-            Some(name) => format!("Env: {} ▾", short_label(name, 16)),
-            None => "Env: — ▾".to_string(),
+            Some(name) => format!("{} ▾", short_label(name, 16)),
+            None => "Environment ▾".to_string(),
         };
         div()
             .flex()
@@ -103,7 +111,7 @@ impl Shell {
                     } else {
                         ButtonVariant::Outlined
                     },
-                    Some(Icon::Globe),
+                    None,
                     env_label,
                 )
                 .on_mouse_down(

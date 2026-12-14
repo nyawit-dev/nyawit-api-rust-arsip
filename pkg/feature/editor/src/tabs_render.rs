@@ -15,23 +15,23 @@ impl EditorView {
             .overflow_x_scroll();
         for (id, label, candidate, field) in [
             ("tab-params", "Params", RequestTab::Params, Field::Params),
+            ("tab-body", "Body", RequestTab::Body, Field::Body),
             (
                 "tab-headers",
                 "Headers",
                 RequestTab::Headers,
                 Field::Headers,
             ),
-            ("tab-body", "Body", RequestTab::Body, Field::Body),
             ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
             ("tab-script", "Script", RequestTab::Script, Field::PreScript),
-            ("tab-tests", "Tests", RequestTab::Tests, Field::TestsScript),
-            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
             (
                 "tab-assertions",
-                "Assertions",
+                "Assert",
                 RequestTab::Assertions,
                 Field::Assertions,
             ),
+            ("tab-tests", "Tests", RequestTab::Tests, Field::TestsScript),
+            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
             (
                 "tab-graphql",
                 "GraphQL Docs",

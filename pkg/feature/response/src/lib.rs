@@ -466,29 +466,22 @@ impl Render for ResponseView {
         }
         toolbar = toolbar
             .child(
-                components::button(
-                    &theme,
-                    "response-copy",
-                    ButtonVariant::Text,
-                    Some(Icon::Copy),
-                    "Copy",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            (*this.body_text()).clone(),
-                        ));
-                        cx.notify();
-                    }),
-                ),
+                components::icon_button_tooltip(&theme, "response-copy", Icon::Copy, "Copy")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                (*this.body_text()).clone(),
+                            ));
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
-                components::button(
+                components::icon_button_tooltip(
                     &theme,
                     "response-download",
-                    ButtonVariant::Text,
-                    Some(Icon::Download),
+                    Icon::Download,
                     "Download",
                 )
                 .on_mouse_down(
@@ -612,33 +605,34 @@ impl Render for ResponseView {
             .items_center()
             .justify_between()
             .gap_2()
-            .child(ui::section_title(&theme, "Response"));
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.on_surface_variant)
+                    .child("Response"),
+            );
         if let Some(response) = &self.response {
+            let size = if response.size_bytes >= 1024 {
+                format!(
+                    "{}.{} KB",
+                    response.size_bytes / 1024,
+                    (response.size_bytes % 1024) * 10 / 1024
+                )
+            } else {
+                format!("{} B", response.size_bytes)
+            };
             header = header.child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(components::badge(
-                        &theme,
-                        format!("status {}", response.status),
-                    ))
-                    .child(components::badge(
-                        &theme,
-                        format!("{} ms", response.duration_ms),
-                    ))
-                    .child(components::badge(
-                        &theme,
-                        format!("{} byte", response.size_bytes),
-                    ))
-                    .child(components::badge(
-                        &theme,
-                        if response.is_success() {
-                            "sukses"
-                        } else {
-                            "bukan 2xx"
-                        },
-                    )),
+                    .text_sm()
+                    .text_color(if response.is_success() {
+                        theme.success
+                    } else {
+                        theme.error
+                    })
+                    .child(SharedString::from(format!(
+                        "{} · {} ms · {}",
+                        response.status, response.duration_ms, size
+                    ))),
             );
         }
         let mut column = div()

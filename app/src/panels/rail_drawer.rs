@@ -384,53 +384,8 @@ impl Shell {
     /// strip ikon buka + Settings.
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         if self.sidebar_collapsed() {
-            let theme = self.theme;
-            return bordered_right(
-                div()
-                    .w(px(44.))
-                    .flex_none()
-                    .h_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .py_3()
-                    .bg(theme.surface_container_low)
-                    .child(
-                        components::icon_button_tooltip(
-                            &theme,
-                            "sidebar-expand",
-                            Icon::ChevronRight,
-                            "Buka sidebar",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.nav.sidebar_pref = Some(false);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        components::icon_button_tooltip(
-                            &theme,
-                            "sidebar-settings",
-                            Icon::Settings,
-                            "Settings",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.overlays.toggle(Overlay::Settings);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-                theme.tokens().border_width.max(1.),
-                theme.outline_variant,
-            );
+            // Ala Bruno: collapse ke 0; tombol buka ada di tab bar.
+            return div().flex_none().w(px(0.)).h_full();
         }
         div()
             .flex()
