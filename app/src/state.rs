@@ -171,6 +171,10 @@ pub(crate) struct NavState {
     pub(crate) viewport: (f32, f32),
     pub(crate) focus_cycle: usize,
     pub(crate) split_drag: Option<(SplitDrag, f32, u16)>,
+    /// Sub-tab aktif panel "Semua" (Koleksi pertama).
+    pub(crate) all_tab: PanelRoute,
+    /// Panel overlay sementara saat drawer ciut (D2).
+    pub(crate) panel_overlay_open: bool,
 }
 
 /// Dokumen tab workbench (`TabNavigator` ala Voyager).
@@ -255,6 +259,7 @@ pub(crate) struct OverlayUiState {
     pub(crate) terminal_output: Vec<String>,
     pub(crate) terminal_rx: Option<Receiver<nyawit_core::TerminalResult>>,
     pub(crate) settings_open: bool,
+    pub(crate) overflow_open: bool,
     pub(crate) env_menu_open: bool,
     pub(crate) style_menu_open: bool,
 }

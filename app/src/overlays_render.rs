@@ -397,4 +397,90 @@ impl Shell {
         }
         column.child(list)
     }
+
+    /// Satu baris menu overflow: tutup menu lalu jalankan aksi.
+    fn overflow_item(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        icon_kind: Icon,
+        label: impl Into<SharedString>,
+        selected: bool,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        components::menu_item(&self.theme, id, Some(icon_kind), label, selected).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| {
+                this.overlays.overflow_open = false;
+                action(this, window, cx);
+            }),
+        )
+    }
+
+    /// Menu overflow top bar (primitif menu pkg/ui).
+    pub(crate) fn render_overflow_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        components::menu_panel(&theme)
+            .child(self.overflow_item(
+                cx,
+                "overflow-save-all",
+                Icon::Save,
+                "Save all",
+                false,
+                |this, _, cx| this.save_all_tabs(cx),
+            ))
+            .child(self.overflow_item(
+                cx,
+                "overflow-reopen",
+                Icon::History,
+                "Buka tab tertutup",
+                false,
+                |this, _, cx| this.reopen_closed_tab(cx),
+            ))
+            .child(components::menu_separator(&theme))
+            .child(self.overflow_item(
+                cx,
+                "overflow-style",
+                Icon::Palette,
+                format!("Style: {} ▾", theme.style_id.label()),
+                self.overlays.style_menu_open,
+                |this, _, cx| {
+                    this.overlays.style_menu_open = true;
+                    cx.notify();
+                },
+            ))
+            .child(self.overflow_item(
+                cx,
+                "overflow-terminal",
+                Icon::Terminal,
+                "Terminal",
+                self.overlays.terminal_open,
+                |this, window, cx| {
+                    this.execute_action(AppAction::Terminal, window, cx);
+                },
+            ))
+            .child(self.overflow_item(
+                cx,
+                "overflow-notifications",
+                Icon::Star,
+                format!("Notifikasi ({})", self.overlays.notifications.len()),
+                self.overlays.notifications_open,
+                |this, _, cx| {
+                    this.overlays.notifications_open = !this.overlays.notifications_open;
+                    cx.notify();
+                },
+            ))
+            .child(components::menu_separator(&theme))
+            .child(self.overflow_item(
+                cx,
+                "overflow-settings",
+                Icon::Settings,
+                "Settings",
+                self.overlays.settings_open,
+                |this, _, cx| {
+                    this.overlays.settings_open = !this.overlays.settings_open;
+                    cx.notify();
+                },
+            ))
+    }
 }

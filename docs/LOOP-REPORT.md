@@ -430,3 +430,20 @@ tab_index 0), dipakai rail + halaman beta. Pemetaan Voyager->
 Rust didokumentasikan di docs/UI-MAP.md §13 + README arsitektur,
 komentar belajar Bahasa Indonesia di definisi kontrak.
 Berikutnya: tahap 3 drawer/top bar/konten penuh.
+
+## Refactor tahap 3: drawer/top bar/konten penuh
+Diubah: drawer mengikuti rail saja (satu PanelRoute); panel
+"Semua" ber-tab Koleksi/Env/Cookie/Riwayat (Koleksi pertama,
+default) tidak lagi menumpuk 5 panel; switcher workspace hanya
+di panel Koleksi; panel konteks Home/Git/Specs/AI/Mock/Devtools
+berisi penjelasan (tidak kosong). Drawer ciut (<1100/manual):
+klik rail/toggle membuka panel sebagai overlay sementara (D2,
+klik luar/Esc/tombol tutup), layout tidak bergeser. Top bar
+ramping: Env + Palette + overflow saja; Save all/reopen/style/
+terminal/notifikasi/settings pindah menu overflow (primitif
+menu_panel/menu_item pkg/ui), Settings juga tetap di rail.
+Halaman non-workbench: header ikon+judul screen + aksi yang
+sama (tab bar tetap sembunyi D4). Konten mengisi jendela:
+workbench editor flex_1 scroll sendiri + splitter + response,
+halaman flex_1 scroll wrapper min_h_full, panel drawer flex_1.
+Berikutnya: tahap 4 overlay stack.

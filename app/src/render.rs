@@ -14,17 +14,19 @@ impl Render for Shell {
         let compact = self.compact();
         // Konten utama di-scroll vertikal: panel panjang tidak
         // lagi terpotong/terdorong keluar jendela pendek.
+        // Konten mengisi jendela: workbench split flex_1,
+        // halaman scroll di wrapper-nya sendiri, tanpa ruang
+        // kosong mati di bawah/samping.
         let mut content = div()
-            .id("main-scroll")
+            .id("main-content")
             .flex_1()
             .min_h_0()
             .min_w_0()
             .w_full()
-            .overflow_y_scroll()
+            .h_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .pr_1();
+            .gap_3();
         if self.services.import_loading {
             content = content.child(components::loading_state(
                 &theme,
@@ -57,14 +59,45 @@ impl Render for Shell {
                 .filter(|gate| !self.gate_enabled(*gate))
             {
                 let _ = gate;
-                content = content.child(self.render_beta_disabled(route, cx));
+                content = content.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.render_beta_disabled(route, cx)),
+                );
             } else {
                 // Render lewat struct Screen terdaftar (Voyager).
-                content = content.child(page_screen(route).render(self, cx));
+                content = content.child(
+                    div()
+                        .id("page-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_h_full()
+                                .flex()
+                                .flex_col()
+                                .child(page_screen(route).render(self, cx)),
+                        ),
+                );
             }
         } else if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             content = content
-                .child(div().w_full().min_w_0().child(tab.editor.clone()))
+                .child(
+                    div()
+                        .id("editor-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .child(tab.editor.clone()),
+                )
                 .child(
                     components::splitter(&theme, "response-splitter", false).on_mouse_down(
                         MouseButton::Left,
@@ -102,8 +135,13 @@ impl Render for Shell {
             .p(if compact { px(12.) } else { px(16.) });
         // D4: tab bar hanya di workbench; halaman penuh tanpa
         // strip tab inert.
-        if surface == Surface::Workbench {
-            main_column = main_column.child(self.render_tab_bar(cx));
+        match surface {
+            Surface::Workbench => {
+                main_column = main_column.child(self.render_tab_bar(cx));
+            }
+            Surface::Page(route) => {
+                main_column = main_column.child(self.render_page_header(route, cx));
+            }
         }
         main_column = main_column.child(content);
         if self.overlays.terminal_open {
@@ -121,6 +159,40 @@ impl Render for Shell {
         // settings, notifikasi, changelog, about, onboarding.
         // Semuanya melayang di atas layout, tidak menggesernya.
         let mut overlays: Vec<Deferred> = Vec::new();
+        if self.sidebar_collapsed() && self.nav.panel_overlay_open {
+            // D2: drawer ciut -> panel overlay sementara di
+            // atas konten (klik luar/Esc menutup), bukan hilang.
+            let panel = div()
+                .h(px((self.nav.viewport.1 - 32.).max(240.)))
+                .flex()
+                .child(self.render_drawer(true, cx));
+            overlays.push(self.overlay(
+                "panel-overlay",
+                false,
+                false,
+                16.,
+                panel,
+                |this, cx| {
+                    this.nav.panel_overlay_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.overlays.overflow_open {
+            overlays.push(self.overlay(
+                "overflow-overlay",
+                false,
+                true,
+                60.,
+                self.render_overflow_menu(cx),
+                |this, cx| {
+                    this.overlays.overflow_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
         if self.overlays.env_menu_open {
             overlays.push(self.overlay(
                 "env-menu-overlay",

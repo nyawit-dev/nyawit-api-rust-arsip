@@ -250,6 +250,8 @@ impl Shell {
                 viewport: (1280., 820.),
                 focus_cycle: 0,
                 split_drag: None,
+                all_tab: PanelRoute::Collections,
+                panel_overlay_open: false,
             },
             workbench: WorkbenchState {
                 tabs: TabNavigator::new(),
@@ -311,6 +313,7 @@ impl Shell {
                 terminal_output: Vec::new(),
                 terminal_rx: None,
                 settings_open: false,
+                overflow_open: false,
                 env_menu_open: false,
                 style_menu_open: false,
             },

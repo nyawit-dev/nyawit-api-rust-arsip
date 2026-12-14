@@ -508,7 +508,11 @@ impl Shell {
         }
         // Esc menutup dialog/panel teratas (putaran poles A).
         if event.keystroke.key == "escape" && !modifiers.control && !modifiers.platform {
-            if self.overlays.env_menu_open {
+            if self.overlays.overflow_open {
+                self.overlays.overflow_open = false;
+            } else if self.nav.panel_overlay_open {
+                self.nav.panel_overlay_open = false;
+            } else if self.overlays.env_menu_open {
                 self.overlays.env_menu_open = false;
             } else if self.overlays.style_menu_open {
                 self.overlays.style_menu_open = false;

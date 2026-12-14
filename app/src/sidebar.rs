@@ -91,16 +91,12 @@ impl Shell {
         )
         .with_priority(10)
     }
-    /// Navigation rail M3 (kiri) + drawer (seksi terpilih).
-    /// Rail "Semua" menampilkan seluruh seksi seperti sebelumnya.
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
+    /// Rail saja: pilihan rail menentukan panel drawer +
+    /// surface (registry), drawer tidak menumpuk panel lain.
+    pub(crate) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
         let section = self.nav.current();
-        let panel = section.panel();
         let collapsed = self.sidebar_collapsed();
-        // Rail: sempit + bisa di-scroll vertikal, jadi 13 item
-        // tetap terjangkau di jendela 600px tingginya.
         let mut rail = div()
             .id("nav-rail")
             .w(px(if self.compact() { 64. } else { 76. }))
@@ -135,7 +131,7 @@ impl Shell {
                     "sidebar-toggle",
                     Icon::ChevronRight,
                     if collapsed {
-                        "Tampilkan sidebar"
+                        "Tampilkan panel"
                     } else {
                         "Ciutkan sidebar"
                     },
@@ -143,7 +139,12 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.nav.sidebar_pref = Some(!collapsed);
+                        if this.sidebar_collapsed() {
+                            // D2: panel overlay sementara.
+                            this.nav.panel_overlay_open = !this.nav.panel_overlay_open;
+                        } else {
+                            this.nav.sidebar_pref = Some(true);
+                        }
                         cx.notify();
                     }),
                 ),
@@ -164,47 +165,75 @@ impl Shell {
                         cx.listener(move |this, _, _, cx| {
                             this.navigate(candidate, cx);
                             if this.sidebar_collapsed() {
-                                this.nav.sidebar_pref = Some(false);
+                                this.nav.panel_overlay_open = true;
                                 cx.notify();
                             }
                         }),
                     ),
             );
         }
-        rail = rail.child(components::divider(&theme)).child(
-            components::navigation_rail_item(
-                &theme,
-                "rail-settings",
-                Icon::Settings,
-                "Settings",
-                self.overlays.settings_open,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.overlays.settings_open = !this.overlays.settings_open;
-                    cx.notify();
-                }),
-            ),
-        );
-        if collapsed {
-            return div().flex().flex_none().h_full().child(rail);
-        }
-        // Drawer: header tetap, isi di-scroll; lebar dibatasi
-        // proporsi viewport (lihat `drawer_width`).
+        rail.child(components::divider(&theme)).child(
+            ::ui::NavRailItem::new("rail-settings", Icon::Settings, "Settings")
+                .active(self.overlays.settings_open)
+                .render(&theme)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.overlays.settings_open = !this.overlays.settings_open;
+                        cx.notify();
+                    }),
+                ),
+        )
+    }
+
+    /// Isi drawer untuk satu `PanelRoute` saja. Panel "Semua"
+    /// ber-tab (Koleksi/Env/Cookie/Riwayat), tidak menumpuk.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn render_drawer_body(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let theme = self.theme;
+        let section = self.nav.current();
+        let panel = section.panel();
+        let effective = if panel == PanelRoute::All {
+            self.nav.all_tab
+        } else {
+            panel
+        };
         let mut body = div()
             .id("sidebar-drawer-scroll")
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .w_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_4()
-            .pr_1();
-        // Switcher multi-workspace + buat workspace baru.
-        {
-            let mut switcher = div().flex().flex_col().gap_1().min_w_0().child(
+            .gap_3();
+        if panel == PanelRoute::All {
+            let mut tabs = div().flex().flex_wrap().gap_1().flex_none();
+            for (id, label, candidate) in [
+                ("all-collections", "Koleksi", PanelRoute::Collections),
+                ("all-env", "Env", PanelRoute::Environments),
+                ("all-cookies", "Cookie", PanelRoute::Cookies),
+                ("all-history", "Riwayat", PanelRoute::History),
+            ] {
+                tabs = tabs.child(
+                    ::ui::Chip::new(id, label)
+                        .selected(effective == candidate)
+                        .render(&theme)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.nav.all_tab = candidate;
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            body = body.child(tabs).child(components::divider(&theme));
+        }
+        if effective == PanelRoute::Collections {
+            // Switcher workspace hanya di panel Koleksi.
+            let mut switcher = div().flex().flex_col().gap_1().min_w_0().flex_none().child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -222,9 +251,7 @@ impl Shell {
                     )
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.switch_workspace(&name, cx);
-                        }),
+                        cx.listener(move |this, _, _, cx| this.switch_workspace(&name, cx)),
                     ),
                 );
             }
@@ -236,92 +263,126 @@ impl Shell {
                 SettingField::WorkspaceName,
             ));
             body = body.child(switcher).child(components::divider(&theme));
-        }
-        if matches!(section, SidebarSection::Git) {
             body = body.child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Git Studio di panel utama. Token push/pull: env NYAWIT_GIT_TOKEN."),
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.panels.collections.clone()),
             );
+            if !self.session.recent_collections.is_empty() {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(format!(
+                            "Terakhir dibuka: {}",
+                            short_label(&self.session.recent_collections.join(", "), 90)
+                        ))),
+                );
+            }
         }
-        if matches!(section, SidebarSection::Specs) {
+        if effective == PanelRoute::Environments {
+            body = body
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.panels.environments.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .min_w_0()
+                        .flex_none()
+                        .child(components::section_title(&theme, Icon::Code, "File .env"))
+                        .child(self.setting_field(
+                            cx,
+                            "dotenv-editor",
+                            ".env folder data (KUNCI=nilai per baris, # komentar)",
+                            &self.settings_ui.dotenv_text.clone(),
+                            SettingField::DotEnv,
+                        ))
+                        .child(
+                            components::button(
+                                &theme,
+                                "dotenv-save",
+                                ButtonVariant::Tonal,
+                                Some(Icon::Save),
+                                "Simpan .env",
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.save_dotenv(cx)),
+                            ),
+                        ),
+                );
+        }
+        if effective == PanelRoute::Runner {
             body = body.child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("API specs + sinkron OpenAPI di panel utama."),
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.panels.runner.clone()),
             );
         }
-        if matches!(section, SidebarSection::Ai) {
+        if effective == PanelRoute::Cookies {
             body = body.child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Asisten AI di panel utama; penyedia di Preferences > AI."),
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.panels.cookies.clone()),
             );
         }
-        if matches!(panel, PanelRoute::All | PanelRoute::Environments) {
-            body = body.child(self.panels.environments.clone()).child(
+        if effective == PanelRoute::History {
+            body = body.child(
                 div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.panels.history.clone()),
+            );
+        }
+        if panel == PanelRoute::Context {
+            let text = match section {
+                SidebarSection::Home => "Ringkasan workspace di panel utama. Pilih Koleksi di rail untuk membuka request.",
+                SidebarSection::Git => "Git Studio di panel utama. Token push/pull: env NYAWIT_GIT_TOKEN.",
+                SidebarSection::Specs => "API specs + sinkron OpenAPI di panel utama.",
+                SidebarSection::Ai => "Asisten AI di panel utama; penyedia di Preferences > AI.",
+                SidebarSection::Mock => "Dashboard + editor route mock di panel utama. CLI: mock serve collection.yaml --port 4010",
+                SidebarSection::Devtools => "Log, monitor, dan timing di panel utama.",
+                _ => "Panel utama mengikuti pilihan rail.",
+            };
+            body = body.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .min_w_0()
-                    .child(components::section_title(&theme, Icon::Code, "File .env"))
-                    .child(self.setting_field(
-                        cx,
-                        "dotenv-editor",
-                        ".env folder data (KUNCI=nilai per baris, # komentar)",
-                        &self.settings_ui.dotenv_text.clone(),
-                        SettingField::DotEnv,
+                    .child(components::section_title(
+                        &theme,
+                        section.info().icon,
+                        section.info().label,
                     ))
-                    .child(
-                        components::button(
-                            &theme,
-                            "dotenv-save",
-                            ButtonVariant::Tonal,
-                            Some(Icon::Save),
-                            "Simpan .env",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.save_dotenv(cx)),
-                        ),
-                    ),
+                    .child(div().text_sm().text_color(theme.text_muted).child(text)),
             );
         }
-        if matches!(panel, PanelRoute::All | PanelRoute::Collections) {
-            body = body.child(self.panels.collections.clone());
-        }
-        if panel == PanelRoute::Runner {
-            body = body.child(self.panels.runner.clone());
-        }
-        if matches!(section, SidebarSection::Mock) {
-            body = body.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Dashboard + editor route mock di panel utama. CLI: mock serve collection.yaml --port 4010"),
-            );
-        }
-        if !self.session.recent_collections.is_empty()
-            && matches!(panel, PanelRoute::All | PanelRoute::Collections)
-        {
-            body = body.child(div().text_sm().text_color(theme.text_muted).child(
-                SharedString::from(format!(
-                    "Terakhir dibuka: {}",
-                    short_label(&self.session.recent_collections.join(", "), 90)
-                )),
-            ));
-        }
-        if matches!(panel, PanelRoute::All | PanelRoute::Cookies) {
-            body = body.child(self.panels.cookies.clone());
-        }
-        if matches!(panel, PanelRoute::All | PanelRoute::History) {
-            body = body.child(self.panels.history.clone());
-        }
-        let drawer = bordered_right(
+        body
+    }
+
+    /// Drawer utuh (header + body). `overlay_mode` = panel
+    /// sementara saat ciut (D2), tombol tutup menutup overlay.
+    pub(crate) fn render_drawer(&self, overlay_mode: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        bordered_right(
             div()
                 .w(px(self.drawer_width()))
                 .flex_none()
@@ -338,6 +399,7 @@ impl Shell {
                         .items_center()
                         .gap_2()
                         .min_w_0()
+                        .flex_none()
                         .child(div().flex_none().child(icon(
                             Icon::Bolt,
                             icon_size::LARGE,
@@ -361,30 +423,48 @@ impl Shell {
                                 &theme,
                                 "sidebar-collapse",
                                 Icon::ChevronRight,
-                                "Ciutkan sidebar",
+                                if overlay_mode {
+                                    "Tutup panel"
+                                } else {
+                                    "Ciutkan sidebar"
+                                },
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.nav.sidebar_pref = Some(true);
+                                cx.listener(move |this, _, _, cx| {
+                                    if overlay_mode {
+                                        this.nav.panel_overlay_open = false;
+                                    } else {
+                                        this.nav.sidebar_pref = Some(true);
+                                    }
                                     cx.notify();
                                 }),
                             ),
                         ),
                 )
                 .child(components::divider(&theme))
-                .child(body),
+                .child(self.render_drawer_body(cx)),
             theme.tokens().border_width.max(1.),
             theme.outline_variant,
-        );
+        )
+    }
+
+    pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        if self.sidebar_collapsed() {
+            return div()
+                .flex()
+                .flex_none()
+                .h_full()
+                .child(self.render_rail(cx));
+        }
         div()
             .flex()
             .flex_none()
             .h_full()
-            .child(rail)
-            .child(drawer)
+            .child(self.render_rail(cx))
+            .child(self.render_drawer(false, cx))
             .child(
-                components::splitter(&theme, "sidebar-splitter", true).on_mouse_down(
+                components::splitter(&self.theme, "sidebar-splitter", true).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                         this.nav.split_drag = Some((

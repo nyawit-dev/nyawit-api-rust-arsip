@@ -23,7 +23,6 @@ use crate::*;
 pub(crate) struct ScreenIdentity {
     pub id: &'static str,
     pub title: &'static str,
-    #[allow(dead_code)] // header halaman tahap 3
     pub icon: Icon,
     pub shortcut: Option<char>,
     pub gate: Option<BetaGate>,
