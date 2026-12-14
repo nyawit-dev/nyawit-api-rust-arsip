@@ -98,7 +98,7 @@ impl Shell {
                 components::button(
                     &theme,
                     "env-selector",
-                    if self.overlays.env_menu_open {
+                    if self.overlays.is_open(Overlay::EnvMenu) {
                         ButtonVariant::Tonal
                     } else {
                         ButtonVariant::Outlined
@@ -109,9 +109,9 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.overlays.env_menu_open = !this.overlays.env_menu_open;
-                        this.overlays.style_menu_open = false;
-                        this.overlays.overflow_open = false;
+                        this.overlays.toggle(Overlay::EnvMenu);
+                        this.overlays.close(Overlay::StyleMenu);
+                        this.overlays.close(Overlay::Overflow);
                         cx.notify();
                     }),
                 ),
@@ -143,9 +143,9 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.overlays.overflow_open = !this.overlays.overflow_open;
-                        this.overlays.env_menu_open = false;
-                        this.overlays.style_menu_open = false;
+                        this.overlays.toggle(Overlay::Overflow);
+                        this.overlays.close(Overlay::EnvMenu);
+                        this.overlays.close(Overlay::StyleMenu);
                         cx.notify();
                     }),
                 ),

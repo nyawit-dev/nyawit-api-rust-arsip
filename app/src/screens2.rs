@@ -334,7 +334,7 @@ impl Shell {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.overlays.changelog_open = !this.overlays.changelog_open;
+                                this.overlays.toggle(Overlay::Changelog);
                                 cx.notify();
                             }),
                         ),
@@ -350,7 +350,7 @@ impl Shell {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.overlays.about_open = false;
+                                this.overlays.close(Overlay::About);
                                 cx.notify();
                             }),
                         ),

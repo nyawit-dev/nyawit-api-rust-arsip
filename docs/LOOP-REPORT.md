@@ -447,3 +447,16 @@ sama (tab bar tetap sembunyi D4). Konten mengisi jendela:
 workbench editor flex_1 scroll sendiri + splitter + response,
 halaman flex_1 scroll wrapper min_h_full, panel drawer flex_1.
 Berikutnya: tahap 4 overlay stack.
+
+## Refactor tahap 4: overlay stack
+Diubah: 10 flag boolean overlay (palette/settings/notifikasi/
+changelog/about/env/style/overflow/panel/terminal) -> satu
+`OverlayHost<Overlay>` stack di OverlayUiState (open/close/
+toggle/is_open); render mengiterasi stack, prioritas deferred
+= 10+indeks stack (z-order = urutan buka), Esc menutup teratas
+saja (satu urutan), klik luar menutup overlay itu sendiri.
+Terminal tetap dock layout tetapi ikut stack demi urutan Esc;
+onboarding modal teratas di luar stack (tidak bisa Esc, R4
+disadari). Menu Env/Style/Overflow memakai primitif
+menu_panel/menu_item pkg/ui. Method OverlayHost mati dihapus.
+Berikutnya: tahap 5 WorkbenchState identitas stabil.

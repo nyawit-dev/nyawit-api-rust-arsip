@@ -251,7 +251,6 @@ impl Shell {
                 focus_cycle: 0,
                 split_drag: None,
                 all_tab: PanelRoute::Collections,
-                panel_overlay_open: false,
             },
             workbench: WorkbenchState {
                 tabs: TabNavigator::new(),
@@ -301,21 +300,13 @@ impl Shell {
                 active_setting: None,
             },
             overlays: OverlayUiState {
-                about_open: false,
-                palette_open: false,
+                host: OverlayHost::new(),
                 palette_query: String::new(),
                 palette_selected: 0,
                 notifications: Vec::new(),
-                notifications_open: false,
-                changelog_open: false,
-                terminal_open: false,
                 terminal_input: String::new(),
                 terminal_output: Vec::new(),
                 terminal_rx: None,
-                settings_open: false,
-                overflow_open: false,
-                env_menu_open: false,
-                style_menu_open: false,
             },
             devtools: DevtoolsState {
                 app_logs: vec![format!(

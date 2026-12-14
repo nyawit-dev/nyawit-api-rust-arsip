@@ -36,7 +36,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.settings.active_environment = None;
-                        this.overlays.env_menu_open = false;
+                        this.overlays.close(Overlay::EnvMenu);
                         this.persist_settings();
                         this.refresh_environments(cx);
                         this.status_left = "tanpa environment".into();
@@ -73,7 +73,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.settings.active_environment = Some(name.clone());
-                        this.overlays.env_menu_open = false;
+                        this.overlays.close(Overlay::EnvMenu);
                         this.persist_settings();
                         this.refresh_environments(cx);
                         this.status_left = format!("environment aktif: {name}").into();
@@ -82,7 +82,7 @@ impl Shell {
                 ),
             );
         }
-        components::panel(&theme)
+        components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -105,7 +105,7 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.overlays.env_menu_open = false;
+                        this.overlays.close(Overlay::EnvMenu);
                         this.nav.go(SidebarSection::Environments);
                         if this.sidebar_collapsed() {
                             this.nav.sidebar_pref = Some(false);
@@ -132,13 +132,13 @@ impl Shell {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        this.overlays.style_menu_open = false;
+                        this.overlays.close(Overlay::StyleMenu);
                         this.apply_style(id, cx);
                     }),
                 ),
             );
         }
-        components::panel(&theme)
+        components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -167,7 +167,7 @@ impl Shell {
             .max_h(px((self.nav.viewport.1 - 220.).clamp(160., 520.)))
             .overflow_y_scroll()
             .pr_1();
-        let column = components::panel(&theme)
+        let column = components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -218,7 +218,7 @@ impl Shell {
     }
     pub(crate) fn render_onboarding(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        components::panel(&theme)
+        components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_3()
@@ -274,7 +274,7 @@ impl Shell {
                     .child(SharedString::from(line.clone())),
             );
         }
-        let column = components::panel(&theme)
+        let column = components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -321,7 +321,7 @@ impl Shell {
             .max_h(px((self.nav.viewport.1 - 240.).clamp(120., 420.)))
             .overflow_y_scroll()
             .pr_1();
-        let column = components::panel(&theme)
+        let column = components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -373,7 +373,7 @@ impl Shell {
             .max_h(px((self.nav.viewport.1 - 200.).clamp(160., 560.)))
             .overflow_y_scroll()
             .pr_1();
-        let column = components::panel(&theme)
+        let column = components::menu_panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
@@ -411,7 +411,7 @@ impl Shell {
         components::menu_item(&self.theme, id, Some(icon_kind), label, selected).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| {
-                this.overlays.overflow_open = false;
+                this.overlays.close(Overlay::Overflow);
                 action(this, window, cx);
             }),
         )
@@ -443,9 +443,9 @@ impl Shell {
                 "overflow-style",
                 Icon::Palette,
                 format!("Style: {} ▾", theme.style_id.label()),
-                self.overlays.style_menu_open,
+                self.overlays.is_open(Overlay::StyleMenu),
                 |this, _, cx| {
-                    this.overlays.style_menu_open = true;
+                    this.overlays.open(Overlay::StyleMenu);
                     cx.notify();
                 },
             ))
@@ -454,7 +454,7 @@ impl Shell {
                 "overflow-terminal",
                 Icon::Terminal,
                 "Terminal",
-                self.overlays.terminal_open,
+                self.overlays.is_open(Overlay::Terminal),
                 |this, window, cx| {
                     this.execute_action(AppAction::Terminal, window, cx);
                 },
@@ -464,9 +464,9 @@ impl Shell {
                 "overflow-notifications",
                 Icon::Star,
                 format!("Notifikasi ({})", self.overlays.notifications.len()),
-                self.overlays.notifications_open,
+                self.overlays.is_open(Overlay::Notifications),
                 |this, _, cx| {
-                    this.overlays.notifications_open = !this.overlays.notifications_open;
+                    this.overlays.toggle(Overlay::Notifications);
                     cx.notify();
                 },
             ))
@@ -476,9 +476,9 @@ impl Shell {
                 "overflow-settings",
                 Icon::Settings,
                 "Settings",
-                self.overlays.settings_open,
+                self.overlays.is_open(Overlay::Settings),
                 |this, _, cx| {
-                    this.overlays.settings_open = !this.overlays.settings_open;
+                    this.overlays.toggle(Overlay::Settings);
                     cx.notify();
                 },
             ))

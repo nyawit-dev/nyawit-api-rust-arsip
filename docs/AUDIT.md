@@ -101,7 +101,7 @@ paling cepat dan menanggung hampir semua kekacauan.
    state Shell per screen; editor/collections per tanggung jawab.
 3. ✅ Drawer mengikuti rail saja; panel overlay saat ciut (D2); top bar
    overflow menu; konten mengisi jendela.
-4. Overlay stack Vec<Overlay>, satu urutan Esc.
+4. ✅ Overlay stack Vec<Overlay>, satu urutan Esc.
 5. WorkbenchState identitas stabil, buka request idempoten (D5).
 6. Settings nested stack + restore surface/panel/seksi + deep link.
 Plus quick win: helper bersama feature di pkg/ui, satukan base64/slug/

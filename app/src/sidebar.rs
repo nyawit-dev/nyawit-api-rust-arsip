@@ -39,6 +39,7 @@ impl Shell {
         modal: bool,
         align_end: bool,
         top: f32,
+        priority: usize,
         panel: gpui::Div,
         on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -89,7 +90,7 @@ impl Shell {
                 .snap_to_window()
                 .child(layer),
         )
-        .with_priority(10)
+        .with_priority(priority)
     }
     /// Rail saja: pilihan rail menentukan panel drawer +
     /// surface (registry), drawer tidak menumpuk panel lain.
@@ -141,7 +142,7 @@ impl Shell {
                     cx.listener(move |this, _, _, cx| {
                         if this.sidebar_collapsed() {
                             // D2: panel overlay sementara.
-                            this.nav.panel_overlay_open = !this.nav.panel_overlay_open;
+                            this.overlays.toggle(Overlay::Panel);
                         } else {
                             this.nav.sidebar_pref = Some(true);
                         }
@@ -165,7 +166,7 @@ impl Shell {
                         cx.listener(move |this, _, _, cx| {
                             this.navigate(candidate, cx);
                             if this.sidebar_collapsed() {
-                                this.nav.panel_overlay_open = true;
+                                this.overlays.open(Overlay::Panel);
                                 cx.notify();
                             }
                         }),
@@ -174,12 +175,12 @@ impl Shell {
         }
         rail.child(components::divider(&theme)).child(
             ::ui::NavRailItem::new("rail-settings", Icon::Settings, "Settings")
-                .active(self.overlays.settings_open)
+                .active(self.overlays.is_open(Overlay::Settings))
                 .render(&theme)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.overlays.settings_open = !this.overlays.settings_open;
+                        this.overlays.toggle(Overlay::Settings);
                         cx.notify();
                     }),
                 ),
@@ -433,7 +434,7 @@ impl Shell {
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
                                     if overlay_mode {
-                                        this.nav.panel_overlay_open = false;
+                                        this.overlays.close(Overlay::Panel);
                                     } else {
                                         this.nav.sidebar_pref = Some(true);
                                     }

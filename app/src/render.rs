@@ -144,7 +144,7 @@ impl Render for Shell {
             }
         }
         main_column = main_column.child(content);
-        if self.overlays.terminal_open {
+        if self.overlays.is_open(Overlay::Terminal) {
             // Terminal = dock bawah berukuran terbatas, bukan
             // panel yang mendorong editor keluar layar.
             main_column = main_column.child(
@@ -158,155 +158,110 @@ impl Render for Shell {
         // Overlay (deferred+anchored): palette, menu env/style,
         // settings, notifikasi, changelog, about, onboarding.
         // Semuanya melayang di atas layout, tidak menggesernya.
+        // Satu stack overlay: urutan render/z = urutan stack,
+        // Esc menutup teratas (satu sumber kebenaran).
+        let stack: Vec<Overlay> = self.overlays.host.iter().copied().collect();
         let mut overlays: Vec<Deferred> = Vec::new();
-        if self.sidebar_collapsed() && self.nav.panel_overlay_open {
-            // D2: drawer ciut -> panel overlay sementara di
-            // atas konten (klik luar/Esc menutup), bukan hilang.
-            let panel = div()
-                .h(px((self.nav.viewport.1 - 32.).max(240.)))
-                .flex()
-                .child(self.render_drawer(true, cx));
+        for (index, overlay_kind) in stack.into_iter().enumerate() {
+            let priority = 10 + index;
+            let (id, modal, align_end, top, panel) = match overlay_kind {
+                Overlay::Panel => {
+                    if !self.sidebar_collapsed() {
+                        continue;
+                    }
+                    (
+                        "panel-overlay",
+                        false,
+                        false,
+                        16.,
+                        div()
+                            .h(px((self.nav.viewport.1 - 32.).max(240.)))
+                            .flex()
+                            .child(self.render_drawer(true, cx)),
+                    )
+                }
+                Overlay::Overflow => (
+                    "overflow-overlay",
+                    false,
+                    true,
+                    60.,
+                    self.render_overflow_menu(cx),
+                ),
+                Overlay::EnvMenu => (
+                    "env-menu-overlay",
+                    false,
+                    true,
+                    60.,
+                    self.render_env_menu(cx),
+                ),
+                Overlay::StyleMenu => (
+                    "style-menu-overlay",
+                    false,
+                    true,
+                    60.,
+                    self.render_style_menu(cx),
+                ),
+                Overlay::Settings => {
+                    let sheet = div()
+                        .id("settings-scroll")
+                        .w(px(680f32.min(self.nav.viewport.0 - 32.).max(300.)))
+                        .max_h(px((self.nav.viewport.1 - 84.).max(240.)))
+                        .overflow_y_scroll()
+                        .pr_1()
+                        .child(self.render_settings(cx));
+                    ("settings-overlay", false, true, 60., div().child(sheet))
+                }
+                Overlay::Notifications => (
+                    "notifications-overlay",
+                    false,
+                    true,
+                    60.,
+                    self.render_notifications(cx),
+                ),
+                Overlay::Changelog => (
+                    "changelog-overlay",
+                    true,
+                    false,
+                    64.,
+                    self.render_changelog(cx),
+                ),
+                Overlay::About => ("about-overlay", true, false, 80., self.render_about(cx)),
+                // Terminal = dock di layout, bukan overlay melayang;
+                // tetap di stack agar urutan Esc konsisten.
+                Overlay::Terminal => continue,
+                Overlay::Palette => (
+                    "palette-overlay",
+                    true,
+                    false,
+                    (self.nav.viewport.1 * 0.1).clamp(48., 96.),
+                    self.render_palette(cx),
+                ),
+            };
             overlays.push(self.overlay(
-                "panel-overlay",
-                false,
-                false,
-                16.,
+                id,
+                modal,
+                align_end,
+                top,
+                priority,
                 panel,
-                |this, cx| {
-                    this.nav.panel_overlay_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.overflow_open {
-            overlays.push(self.overlay(
-                "overflow-overlay",
-                false,
-                true,
-                60.,
-                self.render_overflow_menu(cx),
-                |this, cx| {
-                    this.overlays.overflow_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.env_menu_open {
-            overlays.push(self.overlay(
-                "env-menu-overlay",
-                false,
-                true,
-                60.,
-                self.render_env_menu(cx),
-                |this, cx| {
-                    this.overlays.env_menu_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.style_menu_open {
-            overlays.push(self.overlay(
-                "style-menu-overlay",
-                false,
-                true,
-                60.,
-                self.render_style_menu(cx),
-                |this, cx| {
-                    this.overlays.style_menu_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.settings_open {
-            let sheet = div()
-                .id("settings-scroll")
-                .w(px(680f32.min(self.nav.viewport.0 - 32.).max(300.)))
-                .max_h(px((self.nav.viewport.1 - 84.).max(240.)))
-                .overflow_y_scroll()
-                .pr_1()
-                .child(self.render_settings(cx));
-            let sheet = div().child(sheet);
-            overlays.push(self.overlay(
-                "settings-overlay",
-                false,
-                true,
-                60.,
-                sheet,
-                |this, cx| {
-                    this.overlays.settings_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.notifications_open {
-            overlays.push(self.overlay(
-                "notifications-overlay",
-                false,
-                true,
-                60.,
-                self.render_notifications(cx),
-                |this, cx| {
-                    this.overlays.notifications_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.changelog_open {
-            overlays.push(self.overlay(
-                "changelog-overlay",
-                true,
-                false,
-                64.,
-                self.render_changelog(cx),
-                |this, cx| {
-                    this.overlays.changelog_open = false;
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.overlays.about_open {
-            overlays.push(self.overlay(
-                "about-overlay",
-                true,
-                false,
-                80.,
-                self.render_about(cx),
-                |this, cx| {
-                    this.overlays.about_open = false;
+                move |this, cx| {
+                    this.overlays.close(overlay_kind);
                     cx.notify();
                 },
                 cx,
             ));
         }
         if !self.settings.onboarding_done {
+            // Onboarding modal teratas, tidak bisa Esc (selesai
+            // lewat tombolnya); di luar stack dengan sengaja.
             overlays.push(self.overlay(
                 "onboarding-overlay",
                 true,
                 false,
                 (self.nav.viewport.1 * 0.16).clamp(48., 140.),
+                40,
                 self.render_onboarding(cx),
                 |_, _| {},
-                cx,
-            ));
-        }
-        if self.overlays.palette_open {
-            overlays.push(self.overlay(
-                "palette-overlay",
-                true,
-                false,
-                (self.nav.viewport.1 * 0.1).clamp(48., 96.),
-                self.render_palette(cx),
-                |this, cx| {
-                    this.overlays.palette_open = false;
-                    cx.notify();
-                },
                 cx,
             ));
         }

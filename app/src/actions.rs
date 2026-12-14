@@ -75,7 +75,7 @@ impl Shell {
         items
     }
     pub(crate) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.overlays.palette_open = true;
+        self.overlays.open(Overlay::Palette);
         self.overlays.palette_query.clear();
         self.overlays.palette_selected = 0;
         window.focus(&self.focus, cx);
@@ -87,12 +87,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.overlays.palette_open = false;
+        self.overlays.close(Overlay::Palette);
         match item.action {
             PaletteAction::App(action) => self.execute_action(action, window, cx),
             PaletteAction::OpenSettingsSection(label) => {
                 self.settings_ui.pref_section = PrefSection::from_label(&label);
-                self.overlays.settings_open = true;
+                self.overlays.open(Overlay::Settings);
                 cx.notify();
             }
             PaletteAction::OpenCollection(name) => {
@@ -315,7 +315,7 @@ impl Shell {
                 cx.notify();
             }
             AppAction::Preferences => {
-                self.overlays.settings_open = !self.overlays.settings_open;
+                self.overlays.toggle(Overlay::Settings);
                 cx.notify();
             }
             AppAction::ZoomIn => {
@@ -348,19 +348,19 @@ impl Shell {
                 cx.notify();
             }
             AppAction::Terminal => {
-                self.overlays.terminal_open = !self.overlays.terminal_open;
-                if self.overlays.terminal_open {
+                self.overlays.toggle(Overlay::Terminal);
+                if self.overlays.is_open(Overlay::Terminal) {
                     self.settings_ui.active_setting = Some(SettingField::TerminalInput);
                     window.focus(&self.focus, cx);
                 }
                 cx.notify();
             }
             AppAction::Changelog => {
-                self.overlays.changelog_open = !self.overlays.changelog_open;
+                self.overlays.toggle(Overlay::Changelog);
                 cx.notify();
             }
             AppAction::Notifications => {
-                self.overlays.notifications_open = !self.overlays.notifications_open;
+                self.overlays.toggle(Overlay::Notifications);
                 cx.notify();
             }
             AppAction::CheckUpdates => self.check_updates(cx),
@@ -394,7 +394,7 @@ impl Shell {
                 cx.notify();
             }
             AppAction::About => {
-                self.overlays.about_open = !self.overlays.about_open;
+                self.overlays.toggle(Overlay::About);
                 cx.notify();
             }
             AppAction::Quit => cx.quit(),
@@ -410,10 +410,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
-        if self.overlays.palette_open {
+        if self.overlays.is_open(Overlay::Palette) {
             match event.keystroke.key.as_str() {
                 "escape" => {
-                    self.overlays.palette_open = false;
+                    self.overlays.close(Overlay::Palette);
                     cx.notify();
                 }
                 "down" => {
@@ -508,31 +508,17 @@ impl Shell {
         }
         // Esc menutup dialog/panel teratas (putaran poles A).
         if event.keystroke.key == "escape" && !modifiers.control && !modifiers.platform {
-            if self.overlays.overflow_open {
-                self.overlays.overflow_open = false;
-            } else if self.nav.panel_overlay_open {
-                self.nav.panel_overlay_open = false;
-            } else if self.overlays.env_menu_open {
-                self.overlays.env_menu_open = false;
-            } else if self.overlays.style_menu_open {
-                self.overlays.style_menu_open = false;
-            } else if self.overlays.about_open {
-                self.overlays.about_open = false;
-            } else if self.overlays.changelog_open {
-                self.overlays.changelog_open = false;
-            } else if self.overlays.notifications_open {
-                self.overlays.notifications_open = false;
-            } else if self.overlays.terminal_open {
-                self.overlays.terminal_open = false;
-            } else if self.overlays.settings_open {
-                self.overlays.settings_open = false;
-            } else if self.settings_ui.active_setting.is_some() {
-                self.settings_ui.active_setting = None;
-            } else {
+            // Satu urutan Esc: tutup overlay teratas stack.
+            if self.overlays.host.pop().is_some() {
+                cx.stop_propagation();
+                cx.notify();
                 return;
             }
-            cx.stop_propagation();
-            cx.notify();
+            if self.settings_ui.active_setting.take().is_some() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             return;
         }
         // Field settings/terminal yang aktif ditangani

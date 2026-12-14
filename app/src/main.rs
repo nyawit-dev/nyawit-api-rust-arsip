@@ -84,7 +84,9 @@ mod workbench;
 mod workspace;
 
 #[allow(clippy::wildcard_imports)]
-pub(crate) use screen::{page_screen, AiIntent, Navigator, SettingsScreen, TabNavigator};
+pub(crate) use screen::{
+    page_screen, AiIntent, Navigator, OverlayHost, SettingsScreen, TabNavigator,
+};
 #[allow(clippy::wildcard_imports)]
 pub(crate) use state::*;
 

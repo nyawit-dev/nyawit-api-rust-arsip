@@ -92,7 +92,7 @@ impl Shell {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.settings_ui.pref_section = PrefSection::Beta;
-                            this.overlays.settings_open = true;
+                            this.overlays.open(Overlay::Settings);
                             cx.notify();
                         }),
                     ),

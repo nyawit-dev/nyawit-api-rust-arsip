@@ -140,12 +140,10 @@ impl<T> TabNavigator<T> {
 
 /// Host overlay ala Voyager dialog host: tumpukan, yang
 /// teratas menerima Esc lebih dulu (dipakai tahap 4).
-#[allow(dead_code)] // dipakai stack overlay tahap 4
 pub(crate) struct OverlayHost<T: PartialEq> {
     stack: Vec<T>,
 }
 
-#[allow(dead_code)] // dipakai stack overlay tahap 4
 impl<T: PartialEq> OverlayHost<T> {
     pub(crate) fn new() -> Self {
         Self { stack: Vec::new() }
@@ -176,16 +174,8 @@ impl<T: PartialEq> OverlayHost<T> {
         self.stack.contains(item)
     }
 
-    pub(crate) fn top(&self) -> Option<&T> {
-        self.stack.last()
-    }
-
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
         self.stack.iter()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.stack.is_empty()
     }
 }
 

@@ -23,7 +23,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.settings_ui.pref_section = section;
-                        this.overlays.settings_open = true;
+                        this.overlays.open(Overlay::Settings);
                         cx.notify();
                     }),
                 ),
@@ -255,8 +255,7 @@ impl Shell {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
-                                        this.overlays.changelog_open =
-                                            !this.overlays.changelog_open;
+                                        this.overlays.toggle(Overlay::Changelog);
                                         cx.notify();
                                     }),
                                 ),
@@ -677,7 +676,7 @@ impl Shell {
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
                                         this.nav.go(SidebarSection::Ai);
-                                        this.overlays.settings_open = false;
+                                        this.overlays.close(Overlay::Settings);
                                         cx.notify();
                                     }),
                                 ),

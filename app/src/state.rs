@@ -173,8 +173,6 @@ pub(crate) struct NavState {
     pub(crate) split_drag: Option<(SplitDrag, f32, u16)>,
     /// Sub-tab aktif panel "Semua" (Koleksi pertama).
     pub(crate) all_tab: PanelRoute,
-    /// Panel overlay sementara saat drawer ciut (D2).
-    pub(crate) panel_overlay_open: bool,
 }
 
 /// Dokumen tab workbench (`TabNavigator` ala Voyager).
@@ -244,24 +242,50 @@ pub(crate) struct SettingsUiState {
     pub(crate) active_setting: Option<SettingField>,
 }
 
-/// State overlay (stack Vec<Overlay> di tahap 4).
-#[allow(clippy::struct_excessive_bools)]
+/// Satu overlay pada tumpukan (tahap 4): urutan stack =
+/// urutan z sekaligus urutan Esc (teratas dulu).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Overlay {
+    Panel,
+    EnvMenu,
+    StyleMenu,
+    Overflow,
+    Settings,
+    Notifications,
+    Changelog,
+    About,
+    Terminal,
+    Palette,
+}
+
+/// State overlay: satu `OverlayHost` (stack), bukan flag
+/// boolean independen. Data palette/notifikasi/terminal di sini.
 pub(crate) struct OverlayUiState {
-    pub(crate) about_open: bool,
-    pub(crate) palette_open: bool,
+    pub(crate) host: OverlayHost<Overlay>,
     pub(crate) palette_query: String,
     pub(crate) palette_selected: usize,
     pub(crate) notifications: Vec<String>,
-    pub(crate) notifications_open: bool,
-    pub(crate) changelog_open: bool,
-    pub(crate) terminal_open: bool,
     pub(crate) terminal_input: String,
     pub(crate) terminal_output: Vec<String>,
     pub(crate) terminal_rx: Option<Receiver<nyawit_core::TerminalResult>>,
-    pub(crate) settings_open: bool,
-    pub(crate) overflow_open: bool,
-    pub(crate) env_menu_open: bool,
-    pub(crate) style_menu_open: bool,
+}
+
+impl OverlayUiState {
+    pub(crate) fn is_open(&self, overlay: Overlay) -> bool {
+        self.host.contains(&overlay)
+    }
+
+    pub(crate) fn open(&mut self, overlay: Overlay) {
+        self.host.push(overlay);
+    }
+
+    pub(crate) fn close(&mut self, overlay: Overlay) {
+        self.host.remove(&overlay);
+    }
+
+    pub(crate) fn toggle(&mut self, overlay: Overlay) {
+        self.host.toggle(overlay);
+    }
 }
 
 /// Model layar Devtools.
