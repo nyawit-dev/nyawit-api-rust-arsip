@@ -12,13 +12,6 @@ pub(crate) enum OverlayAlign {
 }
 
 impl Shell {
-    pub(crate) fn rail_width(&self) -> f32 {
-        if self.compact() {
-            68.
-        } else {
-            80.
-        }
-    }
     /// Lebar viewport < 1100: drawer sidebar otomatis ciut
     /// (rail saja) supaya panel utama tetap lega di 1024px.
     pub(crate) fn sidebar_collapsed(&self) -> bool {
@@ -119,157 +112,16 @@ impl Shell {
         )
         .with_priority(priority)
     }
-    /// Header rail terpaku: logo + toggle ciut/panel.
-    fn render_rail_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        let collapsed = self.sidebar_collapsed();
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .pt_3()
-            .pb_2()
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(40.))
-                    .rounded(px(theme.tokens().radius_card))
-                    .bg(theme.primary_container)
-                    .child(icon(
-                        Icon::Bolt,
-                        icon_size::LARGE,
-                        theme.on_primary_container,
-                    )),
-            )
-            .child(
-                components::icon_button_tooltip(
-                    &theme,
-                    "sidebar-toggle",
-                    if collapsed {
-                        Icon::ChevronRight
-                    } else {
-                        Icon::ChevronLeft
-                    },
-                    if collapsed {
-                        if self.overlays.is_open(Overlay::Panel) {
-                            "Tutup panel"
-                        } else {
-                            "Tampilkan panel"
-                        }
-                    } else {
-                        "Ciutkan sidebar"
-                    },
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.sidebar_collapsed() {
-                            // D2: panel overlay sementara.
-                            this.overlays.toggle(Overlay::Panel);
-                        } else {
-                            this.nav.sidebar_pref = Some(true);
-                        }
-                        cx.notify();
-                    }),
-                ),
-            )
-    }
-    /// Rail saja: pilihan rail menentukan panel drawer +
-    /// surface (registry), drawer tidak menumpuk panel lain.
-    /// Header (logo + toggle) dan Settings terpaku; daftar
-    /// mode di tengah scroll sendiri bila jendela pendek,
-    /// jadi Settings tidak pernah terdorong/terpotong.
-    pub(crate) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        let section = self.nav.current();
-        let header = self.render_rail_header(cx);
-        let mut items = div()
-            .id("nav-rail-items")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .py_1()
-            .px_1();
-        for info in MODE_TABLE {
-            let candidate = info.mode;
-            items = items.child(
-                ::ui::NavRailItem::new(format!("rail-{}", info.id), info.icon, info.label)
-                    .active(section == candidate)
-                    .render(&theme)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.navigate(candidate, cx);
-                            if this.sidebar_collapsed() {
-                                this.overlays.open(Overlay::Panel);
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            );
-        }
-        let footer = div()
-            .flex_none()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .px_1()
-            .pt_1()
-            .pb_3()
-            .child(components::divider(&theme))
-            .child(
-                ::ui::NavRailItem::new("rail-settings", Icon::Settings, "Settings")
-                    .active(self.overlays.is_open(Overlay::Settings))
-                    .render(&theme)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.overlays.toggle(Overlay::Settings);
-                            cx.notify();
-                        }),
-                    ),
-            );
-        bordered_right(
-            div()
-                .w(px(self.rail_width()))
-                .flex_none()
-                .h_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .bg(theme.surface_container_low)
-                .child(header)
-                .child(items)
-                .child(footer),
-            theme.tokens().border_width.max(1.),
-            theme.outline_variant,
-        )
-    }
 
     /// Isi drawer untuk satu `PanelRoute` saja. Panel "Semua"
     /// ber-tab (Koleksi/Env/Cookie/Riwayat), tidak menumpuk.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn render_drawer_body(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = self.theme;
-        let section = self.nav.current();
-        let panel = section.panel();
-        let effective = if panel == PanelRoute::All {
-            self.nav.all_tab
-        } else {
-            panel
-        };
+        // Ala Bruno: drawer selalu ber-tab Koleksi/Env/Cookie/
+        // Riwayat, tidak mengikuti mode rail (rail sudah hilang).
+        let panel = PanelRoute::All;
+        let effective = self.nav.all_tab;
         let mut body = div()
             .id("sidebar-drawer-scroll")
             .flex_1()
@@ -421,32 +273,6 @@ impl Shell {
                     .child(self.panels.history.clone()),
             );
         }
-        if panel == PanelRoute::Context {
-            let text = match section {
-                SidebarSection::Home => "Ringkasan workspace di panel utama. Pilih Koleksi di rail untuk membuka request.",
-                SidebarSection::Git => "Git Studio di panel utama. Token push/pull: env NYAWIT_GIT_TOKEN.",
-                SidebarSection::Specs => "API specs + sinkron OpenAPI di panel utama.",
-                SidebarSection::Ai => "Asisten AI di panel utama; penyedia di Preferences > AI.",
-                SidebarSection::Mock => "Dashboard + editor route mock di panel utama. CLI: mock serve collection.yaml --port 4010",
-                SidebarSection::Devtools => "Log, monitor, dan timing di panel utama.",
-                _ => "Panel utama mengikuti pilihan rail.",
-            };
-            body = body.child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(components::section_title(
-                        &theme,
-                        section.info().icon,
-                        section.info().label,
-                    ))
-                    .child(div().text_sm().text_color(theme.text_muted).child(text)),
-            );
-        }
         body
     }
 
@@ -498,6 +324,16 @@ impl Shell {
             );
         }
         header = header.child(
+            components::icon_button_tooltip(&theme, "drawer-settings", Icon::Settings, "Settings")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.overlays.toggle(Overlay::Settings);
+                        cx.notify();
+                    }),
+                ),
+        );
+        header = header.child(
             components::icon_button_tooltip(
                 &theme,
                 "sidebar-collapse",
@@ -532,8 +368,8 @@ impl Shell {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_3()
-                .p_4()
+                .gap_2()
+                .p_3()
                 .bg(theme.surface_container_low)
                 .child(header)
                 .child(components::divider(&theme))
@@ -543,19 +379,63 @@ impl Shell {
         )
     }
 
+    /// Sidebar ala Bruno: satu drawer ramping (Koleksi/Env/
+    /// Cookie/Riwayat), tanpa rail 13 mode. Saat ciut hanya
+    /// strip ikon buka + Settings.
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         if self.sidebar_collapsed() {
-            return div()
-                .flex()
-                .flex_none()
-                .h_full()
-                .child(self.render_rail(cx));
+            let theme = self.theme;
+            return bordered_right(
+                div()
+                    .w(px(44.))
+                    .flex_none()
+                    .h_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .py_3()
+                    .bg(theme.surface_container_low)
+                    .child(
+                        components::icon_button_tooltip(
+                            &theme,
+                            "sidebar-expand",
+                            Icon::ChevronRight,
+                            "Buka sidebar",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.nav.sidebar_pref = Some(false);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        components::icon_button_tooltip(
+                            &theme,
+                            "sidebar-settings",
+                            Icon::Settings,
+                            "Settings",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.overlays.toggle(Overlay::Settings);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+                theme.tokens().border_width.max(1.),
+                theme.outline_variant,
+            );
         }
         div()
             .flex()
             .flex_none()
             .h_full()
-            .child(self.render_rail(cx))
             .child(self.render_drawer(false, cx))
             .child(
                 components::splitter(&self.theme, "sidebar-splitter", true).on_mouse_down(

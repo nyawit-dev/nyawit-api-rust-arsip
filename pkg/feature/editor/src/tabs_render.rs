@@ -21,10 +21,11 @@ impl EditorView {
                 RequestTab::Headers,
                 Field::Headers,
             ),
-            ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
             ("tab-body", "Body", RequestTab::Body, Field::Body),
+            ("tab-auth", "Auth", RequestTab::Auth, Field::Auth),
             ("tab-script", "Script", RequestTab::Script, Field::PreScript),
             ("tab-tests", "Tests", RequestTab::Tests, Field::TestsScript),
+            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
             (
                 "tab-assertions",
                 "Assertions",
@@ -37,7 +38,6 @@ impl EditorView {
                 RequestTab::GraphQl,
                 Field::GraphQlSearch,
             ),
-            ("tab-docs", "Docs", RequestTab::Docs, Field::Docs),
             (
                 "tab-settings",
                 "Settings",

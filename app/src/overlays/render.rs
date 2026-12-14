@@ -291,100 +291,7 @@ impl Shell {
         }
         column.child(list)
     }
-    pub(crate) fn render_onboarding(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        components::menu_panel(&theme)
-            .flex()
-            .flex_col()
-            .gap_3()
-            .w(px(520f32.min(self.nav.viewport.0 - 32.).max(280.)))
-            .min_w_0()
-            .child(components::section_title(
-                &theme,
-                Icon::Bolt,
-                "Selamat datang di Nyawit API",
-            ))
-            .child(div().text_sm().text_color(theme.text).child(
-                "1. Buat/import collection di sidebar (Ctrl+O import, Ctrl+F cari).\n\
-                         2. Ctrl+Enter kirim request, Ctrl+S simpan, Ctrl+T tab baru.\n\
-                         3. Ctrl+K command palette: aksi, request, collection, settings.\n\
-                         4. Mock server dari examples collection/OpenAPI di rail Mock.\n\
-                         5. Preferences Ctrl+, : style tema, keybinding, proxy, certs, beta.",
-            ))
-            .child(
-                components::button(
-                    &theme,
-                    "onboarding-done",
-                    ButtonVariant::Filled,
-                    Some(Icon::Check),
-                    "Mulai",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.onboarding_done = true;
-                        this.persist_settings();
-                        cx.notify();
-                    }),
-                ),
-            )
-    }
-    pub(crate) fn render_terminal(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = self.theme;
-        let mut output = div()
-            .id("terminal-output")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .min_h_0()
-            .max_h(px((self.nav.viewport.1 * 0.32).clamp(80., 260.)))
-            .overflow_y_scroll()
-            .pr_1();
-        for line in self.overlays.terminal_output.iter().rev().take(60).rev() {
-            output = output.child(
-                div()
-                    .font_family(theme.tokens().label_font())
-                    .text_sm()
-                    .text_color(theme.text)
-                    .child(SharedString::from(line.clone())),
-            );
-        }
-        let column = components::menu_panel(&theme)
-            .flex()
-            .flex_col()
-            .gap_2()
-            .w_full()
-            .min_w_0()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_settings_key))
-            .child(components::section_title(
-                &theme,
-                Icon::Terminal,
-                "Terminal",
-            ))
-            .child(output);
-        column
-            .child(self.setting_field(
-                cx,
-                "terminal-input",
-                "Perintah shell (Enter untuk jalan)",
-                &self.overlays.terminal_input.clone(),
-                SettingField::TerminalInput,
-            ))
-            .child(
-                components::button(
-                    &theme,
-                    "terminal-run",
-                    ButtonVariant::Tonal,
-                    Some(Icon::Play),
-                    "Jalankan",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.run_terminal(cx)),
-                ),
-            )
-    }
+
     pub(crate) fn render_notifications(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let mut list = div()
@@ -513,38 +420,6 @@ impl Shell {
                 |this, _, cx| this.reopen_closed_tab(cx),
             ))
             .child(components::menu_separator(&theme))
-            .child(self.overflow_item(
-                cx,
-                "overflow-style",
-                Icon::Palette,
-                format!("Style: {} ▾", theme.style_id.label()),
-                self.overlays.is_open(Overlay::StyleMenu),
-                |this, _, cx| {
-                    this.overlays.open(Overlay::StyleMenu);
-                    cx.notify();
-                },
-            ))
-            .child(self.overflow_item(
-                cx,
-                "overflow-terminal",
-                Icon::Terminal,
-                "Terminal",
-                self.overlays.is_open(Overlay::Terminal),
-                |this, window, cx| {
-                    this.execute_action(AppAction::Terminal, window, cx);
-                },
-            ))
-            .child(self.overflow_item(
-                cx,
-                "overflow-notifications",
-                Icon::Star,
-                format!("Notifikasi ({})", self.overlays.notifications.len()),
-                self.overlays.is_open(Overlay::Notifications),
-                |this, _, cx| {
-                    this.overlays.toggle(Overlay::Notifications);
-                    cx.notify();
-                },
-            ))
             .child(components::menu_separator(&theme))
             .child(self.overflow_item(
                 cx,

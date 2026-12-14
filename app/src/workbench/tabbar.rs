@@ -80,9 +80,9 @@ impl Shell {
         )
     }
 
-    /// Aksi top bar ramping: Env + palette + overflow saja.
-    /// Save all/reopen/terminal/notifikasi/style/settings ada
-    /// di menu overflow (dan rail Settings).
+    /// Top bar minimal ala Bruno: pemilih environment +
+    /// menu overflow saja. Style/palette tidak ditampilkan
+    /// (style di Settings > Display, palette tetap Ctrl+K).
     pub(crate) fn render_top_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let env_label = match &self.settings.active_environment {
@@ -114,45 +114,6 @@ impl Shell {
                         this.overlays.close(Overlay::Overflow);
                         cx.notify();
                     }),
-                ),
-            )
-            .child(
-                components::button(
-                    &theme,
-                    "style-selector",
-                    if self.overlays.is_open(Overlay::StyleMenu) {
-                        ButtonVariant::Tonal
-                    } else {
-                        ButtonVariant::Outlined
-                    },
-                    Some(Icon::Palette),
-                    if self.compact() { "Tema" } else { "Palet" },
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.overlays.toggle(Overlay::StyleMenu);
-                        this.overlays.close(Overlay::EnvMenu);
-                        this.overlays.close(Overlay::Overflow);
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                components::button(
-                    &theme,
-                    "palette-open",
-                    ButtonVariant::Outlined,
-                    Some(Icon::Search),
-                    if self.compact() {
-                        "Ctrl+K"
-                    } else {
-                        "Palette · Ctrl+K"
-                    },
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
                 ),
             )
             .child(

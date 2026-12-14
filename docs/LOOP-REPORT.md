@@ -548,3 +548,40 @@ dilewati dengan peringatan tampil di UI, error menyebut
 folder yang dicari). ImportedCollection.warnings baru.
 Berikutnya: Tuan pull (salin .cargo/config.toml dari
 .example bila perlu) lalu buka lagi proyek Bruno-nya.
+
+## Putaran perbandingan Bruno — Ronde 1 (CI + import Bruno + pengelompokan + penyederhanaan)
+Peran: UI/UX membandingkan UI kita vs fork Bruno Tuan;
+Development mengimplementasikan; Review memeriksa
+pengelompokan/kualitas/pola Voyager; QA verifikasi
+build/tes/fixture import Bruno.
+### Yang dikerjakan
+- Sinkron main 7322b61; CI diperbaiki (channel toolchain
+  "stable", .cargo/config.toml per-mesin keluar repo +
+  .example, error clippy dari commit yang belum terverifikasi
+  CI dibereskan) -> v1.2.2.
+- Import proyek Bruno diperbaiki: rekursif bersarang, .BRU
+  huruf besar, folder induk -> subfolder bruno.json, file
+  bruno.json/satu .bru langsung, opencollection.yml, BOM/CRLF,
+  path berkutip, file rusak dilewati dengan peringatan tampil,
+  error menyebut folder yang dicari. Tes fixture nyata baru.
+- app/src dikelompokkan per fungsi (8 folder + mod.rs; root
+  hanya main.rs + di.rs), commit mekanis terpisah.
+- Penyederhanaan ala Bruno v1.3.0: rail dihapus, drawer
+  ber-tab Koleksi/Env/Cookie/Riwayat, top bar Env+overflow,
+  halaman Home/Git/Specs/AI/Devtools/Mock + Runner + terminal
+  + notifikasi + onboarding + pemilih style disembunyikan,
+  urutan sub-tab editor ala Bruno, densitas rapat.
+### Kendala
+- Visual tidak bisa diverifikasi di VM headless; penilaian
+  akhir dari tangkapan layar Tuan.
+- Kode halaman yang disembunyikan masih ada (belum dihapus
+  total) agar perubahan bisa dibalik; penghapusan total
+  menunggu persetujuan setelah tampilan dinilai.
+- .cargo/config.toml Tuan harus disalin ulang dari .example
+  setelah pull (path absolut mesinnya).
+### Berikutnya
+- Ronde 2: UI/UX membandingkan hasil v1.3.0 vs fork Bruno
+  dari tangkapan layar Tuan (sidebar, tab, editor, response,
+  env, settings, densitas); Development menutup gap;
+  Review + QA mengulang verifikasi. Berhenti bila gap kosong
+  atau tinggal batas platform.

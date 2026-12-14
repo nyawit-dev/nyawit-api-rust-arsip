@@ -48,7 +48,9 @@ impl Render for Shell {
         if self.services.runner_running {
             content = content.child(components::loading_state(&theme, "Runner berjalan..."));
         }
-        let surface = self.nav.current().surface();
+        // Ala Bruno: area utama selalu workbench request;
+        // halaman penuh disembunyikan (v1.3.0).
+        let surface = Surface::Workbench;
         if let Surface::Page(route) = surface {
             if let Some(gate) = self
                 .nav
@@ -143,8 +145,8 @@ impl Render for Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_3()
-            .p(if compact { px(12.) } else { px(16.) });
+            .gap_2()
+            .p(if compact { px(8.) } else { px(10.) });
         // D4: tab bar hanya di workbench; halaman penuh tanpa
         // strip tab inert.
         match surface {
@@ -156,17 +158,6 @@ impl Render for Shell {
             }
         }
         main_column = main_column.child(content);
-        if self.overlays.is_open(Overlay::Terminal) {
-            // Terminal = dock bawah berukuran terbatas, bukan
-            // panel yang mendorong editor keluar layar.
-            main_column = main_column.child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .min_w_0()
-                    .child(self.render_terminal(cx)),
-            );
-        }
         // Overlay (deferred+anchored): palette, menu env/style,
         // settings, notifikasi, changelog, about, onboarding.
         // Semuanya melayang di atas layout, tidak menggesernya.
@@ -185,7 +176,7 @@ impl Render for Shell {
                         "panel-overlay",
                         false,
                         OverlayAlign::Start,
-                        self.rail_width(),
+                        44.,
                         0.,
                         div()
                             .h(px((self.nav.viewport.1 - 28.).max(240.)))
@@ -286,22 +277,6 @@ impl Render for Shell {
                 cx,
             ));
         }
-        if !self.settings.onboarding_done {
-            // Onboarding modal teratas, tidak bisa Esc (selesai
-            // lewat tombolnya); di luar stack dengan sengaja.
-            overlays.push(self.overlay(
-                "onboarding-overlay",
-                true,
-                OverlayAlign::Center,
-                0.,
-                (self.nav.viewport.1 * 0.16).clamp(48., 140.),
-                40,
-                self.render_onboarding(cx),
-                |_, _| {},
-                cx,
-            ));
-        }
-
         let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         self.devtools.frame_ms.push(frame_ms);
         if self.devtools.frame_ms.len() > 120 {
@@ -369,10 +344,9 @@ impl Render for Shell {
                 &theme,
                 self.status_left.clone(),
                 SharedString::from(format!(
-                    "{} · env {} · {}",
+                    "{} · env {}",
                     self.status_right,
-                    self.settings.active_environment.as_deref().unwrap_or("—"),
-                    theme.style_id.label()
+                    self.settings.active_environment.as_deref().unwrap_or("—")
                 )),
             ));
         for overlay in overlays {

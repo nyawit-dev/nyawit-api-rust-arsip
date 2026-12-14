@@ -1,5 +1,18 @@
 # Peta UI Nyawit API
 
+> **Penyederhanaan v1.3.0 (ala Bruno):** rail 13 mode dihapus;
+> sidebar satu drawer ber-tab Koleksi/Env/Cookie/Riwayat;
+> area utama selalu workbench; halaman Home/Git/Specs/AI/
+> Devtools/Mock, Runner, terminal, notifikasi, onboarding,
+> dan pemilih style di top bar disembunyikan (kode tetap ada,
+> tidak ditampilkan; style dipilih di Settings > Display).
+> `app/src` dikelompokkan per fungsi: `shell/ navigation/
+> screens/ panels/ workbench/ overlays/ settings/ workspace/`
+> (tiap folder `mod.rs`); root hanya `main.rs` + `di.rs`.
+> Bagian dokumen di bawah yang menyebut rail/halaman adalah
+> catatan arsitektur sebelum penyederhanaan.
+
+
 Peta konseptual UI desktop: halaman, pemilik state, perpindahan, dan cara
 memecahnya agar mudah dimanage. Dokumen ini **tidak** mengubah kode.
 
@@ -53,7 +66,7 @@ perilaku navigasi belum konsisten.
 
 ### 2.1 Kerangka shell
 
-Urutan render (`app/src/render.rs`, `impl Render for Shell`):
+Urutan render (`app/src/shell/root_render.rs`, `impl Render for Shell`):
 
 ```
 backdrop (style tema aktif)
@@ -75,7 +88,7 @@ Persisten: rail, drawer, header, status bar, dock terminal.
 | Sidebar ciut otomatis | lebar < 1100 | `Shell::sidebar_collapsed` |
 | Lebar drawer | 220..420, maks 38% viewport | `Shell::drawer_width` |
 | Tinggi panel response | 140..720, maks 60% viewport | `Shell::response_height` |
-| Lebar rail | 76 px (64 px saat compact) | `app/src/sidebar.rs` |
+| Lebar rail | 76 px (64 px saat compact) | `app/src/panels/rail_drawer.rs` |
 
 Dua perilaku penting:
 
@@ -89,7 +102,7 @@ Dua perilaku penting:
 ### 2.2 Registry mode rail (`MODE_TABLE`)
 
 `SidebarSection` hanyalah **mode rail**. Isi area utama dan drawer diturunkan
-dari tabel, bukan dari if/else. Sumber: `app/src/route.rs`.
+dari tabel, bukan dari if/else. Sumber: `app/src/navigation/route.rs`.
 
 | id | Label | Surface | Panel | Gate | Shortcut |
 |---|---|---|---|---|---|
@@ -267,7 +280,7 @@ Components tidak tahu Screen; Navigation tidak tahu isi Screen.
 
 ### 4.3 Kontrak `Screen`
 
-Sumber: `app/src/screen.rs`.
+Sumber: `app/src/navigation/screen.rs`.
 
 | Bagian | Padanan Voyager | Di kode |
 |---|---|---|
@@ -281,7 +294,7 @@ Screen terdaftar di `PageScreen` + `page_screen(route)`.
 
 ### 4.4 State UI aktual
 
-Sumber: `app/src/state.rs`.
+Sumber: `app/src/shell/state.rs`.
 
 ```
 Shell {
@@ -601,10 +614,10 @@ konsisten, karena setiap halaman baru akan mewarisi inkonsistensinya.
 
 Checklist (semua wajib):
 
-1. Tambah satu baris di `MODE_TABLE` (`app/src/route.rs`) dengan `id`,
+1. Tambah satu baris di `MODE_TABLE` (`app/src/navigation/route.rs`) dengan `id`,
    `label`, `icon`, `surface`, `panel`, `gate`, `shortcut`.
 2. Tambah varian `Route` + `Route::label/gate`.
-3. Buat struct screen + `impl Screen` (`app/src/screen.rs` atau modul
+3. Buat struct screen + `impl Screen` (`app/src/navigation/screen.rs` atau modul
    screen-nya), daftarkan di `PageScreen` + `page_screen`.
 4. Tambah sub-struct state di `state.rs` bila layar butuh state sendiri;
    jangan menaruhnya di `Shell`.
@@ -647,27 +660,27 @@ Sumber: setelah refactor v1.2.0.
 | File | Baris | Tanggung jawab |
 |---|---:|---|
 | `app/src/main.rs` | 121 | entry point, buka window, argumen deep link |
-| `app/src/shell.rs` | 423 | konstruksi `Shell`, wiring container |
-| `app/src/render.rs` | 344 | render akar: rail + drawer + main + overlay |
-| `app/src/route.rs` | 277 | `MODE_TABLE`, `Route`, `Surface`, `PanelRoute`, gate |
-| `app/src/screen.rs` | 333 | trait `Screen`, `Navigator`, `TabNavigator`, `OverlayHost`, registri screen |
-| `app/src/state.rs` | 371 | sub-struct state per layar, `Overlay`, `Tab` |
-| `app/src/screens.rs` | 434 | navigasi, lifecycle, gate, deep link |
-| `app/src/screens2.rs` | 358 | render halaman (home/specs/ai/devtools/about) |
-| `app/src/sidebar.rs` | 476 | rail + drawer + panel body |
-| `app/src/tabbar.rs` | 223 | tab bar, top actions, page header, setting field |
-| `app/src/workbench.rs` | 455 | tab, buka/tutup dokumen, load request |
-| `app/src/overlays_render.rs` | 482 | isi overlay (env/style/notif/about/palette/… ) |
-| `app/src/actions.rs` | 554 | dispatch `AppAction`, keyboard root, palette |
-| `app/src/settings_render.rs` | 91 | kerangka sheet settings + navigator |
-| `app/src/settings_svc.rs` | 333 | persist/load settings, commit field |
-| `app/src/settings_arms*.rs` | 482 + 363 | isi tiap seksi Preferences |
-| `app/src/transport.rs` | 440 | kirim request, SSE, WS, gRPC |
-| `app/src/services.rs` | 602 | import, watcher, autosave, cache |
-| `app/src/runner_svc.rs` | 217 | runner + bridge |
-| `app/src/ai.rs` | 183 | intent + dispatch AI |
-| `app/src/devtools_svc.rs` | 148 | metrik, monitor, update |
-| `app/src/workspace.rs` | 360 | workspace, pindah koleksi |
+| `app/src/shell/bootstrap.rs` | 423 | konstruksi `Shell`, wiring container |
+| `app/src/shell/root_render.rs` | 344 | render akar: rail + drawer + main + overlay |
+| `app/src/navigation/route.rs` | 277 | `MODE_TABLE`, `Route`, `Surface`, `PanelRoute`, gate |
+| `app/src/navigation/screen.rs` | 333 | trait `Screen`, `Navigator`, `TabNavigator`, `OverlayHost`, registri screen |
+| `app/src/shell/state.rs` | 371 | sub-struct state per layar, `Overlay`, `Tab` |
+| `app/src/screens/home_specs.rs` | 434 | navigasi, lifecycle, gate, deep link |
+| `app/src/screens/secondary_pages.rs` | 358 | render halaman (home/specs/ai/devtools/about) |
+| `app/src/panels/rail_drawer.rs` | 476 | rail + drawer + panel body |
+| `app/src/workbench/tabbar.rs` | 223 | tab bar, top actions, page header, setting field |
+| `app/src/workbench/documents.rs` | 455 | tab, buka/tutup dokumen, load request |
+| `app/src/overlays/render.rs` | 482 | isi overlay (env/style/notif/about/palette/… ) |
+| `app/src/shell/actions.rs` | 554 | dispatch `AppAction`, keyboard root, palette |
+| `app/src/settings/render.rs` | 91 | kerangka sheet settings + navigator |
+| `app/src/settings/service.rs` | 333 | persist/load settings, commit field |
+| `app/src/settings/sections_*.rs` | 482 + 363 | isi tiap seksi Preferences |
+| `app/src/workbench/transport.rs` | 440 | kirim request, SSE, WS, gRPC |
+| `app/src/workspace/persistence.rs` | 602 | import, watcher, autosave, cache |
+| `app/src/panels/runner_service.rs` | 217 | runner + bridge |
+| `app/src/screens/ai_service.rs` | 183 | intent + dispatch AI |
+| `app/src/screens/devtools_service.rs` | 148 | metrik, monitor, update |
+| `app/src/workspace/operations.rs` | 360 | workspace, pindah koleksi |
 | `app/src/ui.rs` | 209 | helper UI aplikasi (status bar, settings panel, toggle) |
 | `app/src/di.rs` | 138 | container DI |
 | `pkg/ui/src/component.rs` | 248 | komponen struct + trait `Component` |

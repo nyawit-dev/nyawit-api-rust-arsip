@@ -1,5 +1,12 @@
 # Panduan Pengguna Nyawit API
 
+> **Penyederhanaan v1.3.0 (ala Bruno):** tampilan kini
+> sidebar drawer (Koleksi/Env/Cookie/Riwayat) + tab request +
+> editor + response. Halaman Home/Git/Specs/AI/Devtools/Mock,
+> Runner, dan terminal tidak lagi ditampilkan di UI (sebagian
+> tetap tersedia lewat CLI); bagian panduan yang menyebut
+> rail/halaman tersebut adalah catatan versi sebelumnya.
+
 Penguji API local-first seperti Postman/Bruno, ditulis dengan Rust +
 GPUI. Semua data tersimpan lokal sebagai YAML di komputer Anda —
 tidak ada akun, tidak ada cloud, tidak ada telemetri.

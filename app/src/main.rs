@@ -67,9 +67,7 @@ mod shell;
 mod workbench;
 mod workspace;
 
-pub(crate) use navigation::route::{
-    BetaGate, PanelRoute, Route, SidebarSection, Surface, MODE_TABLE,
-};
+pub(crate) use navigation::route::{BetaGate, PanelRoute, Route, SidebarSection, Surface};
 #[allow(clippy::wildcard_imports)]
 pub(crate) use navigation::screen::{
     page_screen, AiIntent, Navigator, OverlayHost, Screen, SettingsScreen, TabNavigator,

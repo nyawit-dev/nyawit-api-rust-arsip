@@ -2,6 +2,31 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.3.0] - 2026-12-14
+
+Penyederhanaan UI ala Bruno + pengelompokan kode `app/src`.
+
+### Changed
+- Layout ala Bruno: sidebar satu drawer ramping ber-tab
+  Koleksi/Env/Cookie/Riwayat (tanpa rail 13 mode), top bar
+  minimal (pemilih environment + menu overflow), tab request,
+  baris method+URL+Kirim, sub-tab editor urutan Bruno
+  (Params/Headers/Body/Auth/Script/Tests/Docs), response di
+  bawah dengan splitter, status bar minimal, densitas rapat.
+- `app/src` dikelompokkan per fungsi: `shell/ navigation/
+  screens/ panels/ workbench/ overlays/ settings/ workspace/`
+  dengan `mod.rs` tiap folder; root hanya `main.rs` (entry +
+  composition) dan `di.rs`. Nama file mencerminkan fungsi
+  (`screens2` -> `screens/secondary_pages.rs`, dst).
+
+### Removed
+- Dari UI (kode tetap ada, tidak ditampilkan): halaman
+  Home/Git/Specs/AI/Devtools/Mock, panel Runner, terminal
+  dock, notifikasi, onboarding, pemilih style di top bar
+  (style tetap di Settings > Display), tombol palette
+  (Ctrl+K tetap jalan). Navigasi lama ke halaman tersebut
+  jatuh ke workbench Koleksi.
+
 ## [1.2.2] - 2026-12-14
 
 ### Fixed

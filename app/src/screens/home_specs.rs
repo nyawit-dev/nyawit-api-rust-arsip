@@ -7,6 +7,15 @@ use ::ui::Component as _;
 impl Shell {
     /// Pindah mode rail lewat registry (satu pintu navigasi).
     pub(crate) fn navigate(&mut self, mode: SidebarSection, cx: &mut Context<Self>) {
+        // Penyederhanaan ala Bruno (v1.3.0): halaman penuh
+        // Home/Git/Specs/AI/Devtools/Mock dan panel Runner tidak
+        // lagi ditampilkan; navigasi ke sana (shortcut lama,
+        // palette, deep link) jatuh ke workbench Koleksi.
+        let mode = match mode.surface() {
+            Surface::Page(_) => SidebarSection::Collections,
+            Surface::Workbench if mode == SidebarSection::Runner => SidebarSection::Collections,
+            Surface::Workbench => mode,
+        };
         // Lifecycle Screen ala Voyager: on_exit layar lama,
         // on_enter layar baru (bila keduanya halaman).
         if let Surface::Page(old) = self.nav.current().surface() {

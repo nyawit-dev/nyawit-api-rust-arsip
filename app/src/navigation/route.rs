@@ -74,7 +74,6 @@ pub(crate) struct ModeInfo {
     pub label: &'static str,
     pub icon: Icon,
     pub surface: Surface,
-    pub panel: PanelRoute,
     pub gate: Option<BetaGate>,
     /// Digit shortcut Ctrl+Shift+<digit> (D7), bila ada.
     pub shortcut: Option<char>,
@@ -88,7 +87,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Semua",
         icon: Icon::Layers,
         surface: Surface::Workbench,
-        panel: PanelRoute::All,
         gate: None,
         shortcut: Some('1'),
     },
@@ -98,7 +96,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Home",
         icon: Icon::Star,
         surface: Surface::Page(Route::Home),
-        panel: PanelRoute::Context,
         gate: None,
         shortcut: Some('2'),
     },
@@ -108,7 +105,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Koleksi",
         icon: Icon::Folder,
         surface: Surface::Workbench,
-        panel: PanelRoute::Collections,
         gate: None,
         shortcut: Some('3'),
     },
@@ -118,7 +114,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Runner",
         icon: Icon::Play,
         surface: Surface::Workbench,
-        panel: PanelRoute::Runner,
         gate: None,
         shortcut: Some('4'),
     },
@@ -128,7 +123,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Mock",
         icon: Icon::Plug,
         surface: Surface::Page(Route::Mock),
-        panel: PanelRoute::Context,
         gate: Some(BetaGate::MockServer),
         shortcut: Some('5'),
     },
@@ -138,7 +132,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Git",
         icon: Icon::Code,
         surface: Surface::Page(Route::Git),
-        panel: PanelRoute::Context,
         gate: None,
         shortcut: Some('6'),
     },
@@ -148,7 +141,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Specs",
         icon: Icon::Globe,
         surface: Surface::Page(Route::Specs),
-        panel: PanelRoute::Context,
         gate: None,
         shortcut: Some('7'),
     },
@@ -158,7 +150,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "AI",
         icon: Icon::Bolt,
         surface: Surface::Page(Route::Ai),
-        panel: PanelRoute::Context,
         gate: Some(BetaGate::AiAssistant),
         shortcut: Some('8'),
     },
@@ -168,7 +159,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Env",
         icon: Icon::Globe,
         surface: Surface::Workbench,
-        panel: PanelRoute::Environments,
         gate: None,
         shortcut: Some('9'),
     },
@@ -178,7 +168,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Cookie",
         icon: Icon::Cookie,
         surface: Surface::Workbench,
-        panel: PanelRoute::Cookies,
         gate: None,
         shortcut: None,
     },
@@ -188,7 +177,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Riwayat",
         icon: Icon::History,
         surface: Surface::Workbench,
-        panel: PanelRoute::History,
         gate: None,
         shortcut: None,
     },
@@ -198,7 +186,6 @@ pub(crate) const MODE_TABLE: &[ModeInfo] = &[
         label: "Devtools",
         icon: Icon::Terminal,
         surface: Surface::Page(Route::Devtools),
-        panel: PanelRoute::Context,
         gate: None,
         shortcut: None,
     },
@@ -214,10 +201,6 @@ impl SidebarSection {
 
     pub(crate) fn surface(self) -> Surface {
         self.info().surface
-    }
-
-    pub(crate) fn panel(self) -> PanelRoute {
-        self.info().panel
     }
 
     pub(crate) fn from_id(id: &str) -> Option<Self> {

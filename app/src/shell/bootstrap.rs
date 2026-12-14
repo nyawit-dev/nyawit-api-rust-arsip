@@ -435,9 +435,6 @@ impl Shell {
         shell.apply_dotenv(cx);
         shell.sync_editor_variables(cx);
         Shell::start_watcher_loop(cx);
-        if !shell.settings.onboarding_done {
-            shell.notify_user("Selamat datang di Nyawit API — Ctrl+K untuk command palette");
-        }
         if shell.settings.check_updates_on_start {
             shell.check_updates(cx);
         }
