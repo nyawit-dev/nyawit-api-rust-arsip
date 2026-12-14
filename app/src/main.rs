@@ -58,40 +58,26 @@ pub(crate) use nyawit_core::WsSessionHandle;
 pub(crate) use crate::di::AppContainer;
 
 mod di;
-mod route;
-mod screen;
-mod ui;
-
-pub(crate) use route::{BetaGate, PanelRoute, Route, SidebarSection, Surface, MODE_TABLE};
-
-mod actions;
-mod ai;
-mod devtools_svc;
-mod overlays_render;
-mod render;
-mod runner_svc;
+mod navigation;
+mod overlays;
+mod panels;
 mod screens;
-mod screens2;
-mod services;
-mod settings_arms;
-mod settings_arms2;
-mod settings_render;
-mod settings_svc;
+mod settings;
 mod shell;
-mod sidebar;
-mod state;
-mod tabbar;
-mod transport;
 mod workbench;
 mod workspace;
 
-#[allow(clippy::wildcard_imports)]
-pub(crate) use screen::{
-    page_screen, AiIntent, Navigator, OverlayHost, SettingsScreen, TabNavigator,
+pub(crate) use navigation::route::{
+    BetaGate, PanelRoute, Route, SidebarSection, Surface, MODE_TABLE,
 };
-pub(crate) use sidebar::OverlayAlign;
 #[allow(clippy::wildcard_imports)]
-pub(crate) use state::*;
+pub(crate) use navigation::screen::{
+    page_screen, AiIntent, Navigator, OverlayHost, Screen, SettingsScreen, TabNavigator,
+};
+pub(crate) use panels::rail_drawer::OverlayAlign;
+#[allow(clippy::wildcard_imports)]
+pub(crate) use shell::state::*;
+pub(crate) use shell::widgets;
 
 static DEEP_LINK_ARG: std::sync::OnceLock<Option<domain::DeepLink>> = std::sync::OnceLock::new();
 

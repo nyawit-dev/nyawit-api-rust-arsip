@@ -365,7 +365,7 @@ impl Render for Shell {
                     .child(self.render_sidebar(cx))
                     .child(main_column),
             )
-            .child(ui::status_bar(
+            .child(widgets::status_bar(
                 &theme,
                 self.status_left.clone(),
                 SharedString::from(format!(

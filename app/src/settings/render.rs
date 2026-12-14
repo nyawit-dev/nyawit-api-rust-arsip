@@ -1,6 +1,5 @@
 //! Modul: `settings_render` (pecahan main.rs tahap 2, mekanis).
 
-use crate::screen::Screen as _;
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
 
@@ -10,7 +9,7 @@ impl Shell {
     pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         if self.settings_ui.navigator.depth() == 1 {
-            let mut panel = ui::settings_panel(&theme, self.settings.timeout_secs)
+            let mut panel = widgets::settings_panel(&theme, self.settings.timeout_secs)
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_settings_key));
             for (index, section) in PrefSection::all().into_iter().enumerate() {
@@ -41,7 +40,7 @@ impl Shell {
     pub(crate) fn render_settings_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let section = self.settings_ui.section();
-        let panel = ui::settings_panel(&theme, self.settings.timeout_secs)
+        let panel = widgets::settings_panel(&theme, self.settings.timeout_secs)
             .child(
                 components::button(
                     &theme,

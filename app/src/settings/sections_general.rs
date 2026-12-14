@@ -54,7 +54,7 @@ impl Shell {
                     ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-redirect",
                     "Ikuti redirect",
@@ -70,7 +70,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-tls",
                     "Verifikasi TLS",
@@ -86,7 +86,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-cookies",
                     "Cookie jar otomatis",
@@ -102,7 +102,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-autosave",
                     format!(
@@ -163,7 +163,7 @@ impl Shell {
                     ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-notifications",
                     "Notifikasi dalam aplikasi",
@@ -179,7 +179,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-update-check",
                     "Cek pembaruan saat dibuka (tanpa pasang otomatis)",

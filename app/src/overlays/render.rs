@@ -438,7 +438,7 @@ impl Shell {
     }
     pub(crate) fn render_changelog(&self, _cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let changelog = include_str!("../../CHANGELOG.md");
+        let changelog = include_str!("../../../CHANGELOG.md");
         let mut list = div()
             .id("changelog-list")
             .flex()

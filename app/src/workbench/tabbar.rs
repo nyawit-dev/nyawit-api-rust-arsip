@@ -25,16 +25,17 @@ impl Shell {
             };
             let active = index == self.workbench.tabs.active;
             let close_button = can_close.then(|| {
-                ui::request_tab_close_button(&theme, ("tab-close", index), active).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_tab(index, cx);
-                    }),
-                )
+                widgets::request_tab_close_button(&theme, ("tab-close", index), active)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(index, cx);
+                        }),
+                    )
             });
             tabs = tabs.child(
-                ui::request_tab(&theme, ("tab", index), &title, active, dirty, close_button)
+                widgets::request_tab(&theme, ("tab", index), &title, active, dirty, close_button)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {

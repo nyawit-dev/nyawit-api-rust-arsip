@@ -219,7 +219,7 @@ impl Shell {
                         ),
                 )
                 .child(
-                    ui::toggle_row(
+                    widgets::toggle_row(
                         &theme,
                         "toggle-beta-ai",
                         "Aktifkan asisten AI (beta)",
@@ -253,7 +253,7 @@ impl Shell {
         let theme = self.theme;
         panel = panel
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-beta-mock",
                     "Mock server (beta)",
@@ -269,7 +269,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-beta-ai-2",
                     "Asisten AI (beta)",
@@ -285,7 +285,7 @@ impl Shell {
                 ),
             )
             .child(
-                ui::toggle_row(
+                widgets::toggle_row(
                     &theme,
                     "toggle-beta-apps",
                     "Collection Apps HTML/JS (beta)",
