@@ -1,0 +1,285 @@
+//! State shell per layar + tipe bersama (tahap 2).
+
+#[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
+use crate::*;
+
+pub(crate) struct Tab {
+    pub(crate) editor: Entity<EditorView>,
+    pub(crate) response: Entity<ResponseView>,
+    pub(crate) websocket: Entity<WebSocketView>,
+    pub(crate) grpc: Entity<GrpcView>,
+    pub(crate) kind: RequestKind,
+    pub(crate) last_response: Option<ApiResponse>,
+    pub(crate) ws_handle: Option<WsSessionHandle>,
+    pub(crate) sse_stop: Option<Arc<AtomicBool>>,
+    pub(crate) _subscriptions: Vec<Subscription>,
+}
+
+/// Pesan jembatan thread latar -> GPUI untuk sesi WebSocket.
+pub(crate) enum WsBridge {
+    Connected(WsSessionHandle),
+    Log(WsLogEntry),
+    Error(String),
+    Ended,
+}
+
+/// Pesan jembatan thread latar -> GPUI untuk stream SSE.
+pub(crate) enum SseBridge {
+    Line(String),
+    Done(Result<usize, String>),
+}
+
+/// Pesan jembatan thread runner -> GPUI (hasil live + selesai).
+pub(crate) enum RunnerBridge {
+    Line(String, TimelineEntry),
+    Done(String),
+}
+
+/// Seksi Preferences (batch 6).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PrefSection {
+    General,
+    Display,
+    Keybindings,
+    Proxy,
+    Certs,
+    Ai,
+    Beta,
+    Cache,
+    About,
+}
+
+impl PrefSection {
+    pub(crate) fn all() -> [PrefSection; 9] {
+        [
+            PrefSection::General,
+            PrefSection::Display,
+            PrefSection::Keybindings,
+            PrefSection::Proxy,
+            PrefSection::Certs,
+            PrefSection::Ai,
+            PrefSection::Beta,
+            PrefSection::Cache,
+            PrefSection::About,
+        ]
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            PrefSection::General => "General",
+            PrefSection::Display => "Display",
+            PrefSection::Keybindings => "Keybindings",
+            PrefSection::Proxy => "Proxy",
+            PrefSection::Certs => "Certs",
+            PrefSection::Ai => "AI",
+            PrefSection::Beta => "Beta",
+            PrefSection::Cache => "Cache",
+            PrefSection::About => "About/Golden",
+        }
+    }
+
+    pub(crate) fn from_label(label: &str) -> PrefSection {
+        PrefSection::all()
+            .into_iter()
+            .find(|section| section.label().eq_ignore_ascii_case(label))
+            .unwrap_or(PrefSection::General)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SettingField {
+    ProxyUrl,
+    ProxyBypass,
+    ProxyPac,
+    DotEnv,
+    CustomCa,
+    ClientCerts,
+    GlobalVars,
+    PromptVars,
+    Keybindings,
+    AiEndpoint,
+    AiModel,
+    AiApiKey,
+    AiChat,
+    WorkspaceName,
+    WorkspaceDocs,
+    WorkspaceVars,
+    SpecSource,
+    TerminalInput,
+}
+
+/// Pemetaan exhaustive style tersimpan (domain) <-> style
+/// komponen (pkg/ui); slug keduanya sama.
+pub(crate) fn style_id_of(style: ThemeStyle) -> StyleId {
+    match style {
+        ThemeStyle::Material3 => StyleId::Material3,
+        ThemeStyle::Glass => StyleId::Glass,
+        ThemeStyle::Brutalist => StyleId::Brutalist,
+        ThemeStyle::Soft => StyleId::Soft,
+        ThemeStyle::Terminal => StyleId::Terminal,
+        ThemeStyle::MinimalLight => StyleId::MinimalLight,
+    }
+}
+
+pub(crate) fn theme_style_of(id: StyleId) -> ThemeStyle {
+    match id {
+        StyleId::Material3 => ThemeStyle::Material3,
+        StyleId::Glass => ThemeStyle::Glass,
+        StyleId::Brutalist => ThemeStyle::Brutalist,
+        StyleId::Soft => ThemeStyle::Soft,
+        StyleId::Terminal => ThemeStyle::Terminal,
+        StyleId::MinimalLight => ThemeStyle::MinimalLight,
+    }
+}
+
+/// Potong label panjang dengan ellipsis untuk chip/tombol
+/// selector agar tidak mendorong layout.
+pub(crate) fn short_label(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{cut}…")
+}
+
+/// Splitter yang sedang di-drag (sidebar / panel response).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SplitDrag {
+    Sidebar,
+    Response,
+}
+
+/// State navigasi (Voyager Navigator nanti di tahap 6):
+/// mode rail aktif + preferensi drawer/viewport.
+#[derive(Clone, Copy)]
+pub(crate) struct NavState {
+    pub(crate) section: SidebarSection,
+    pub(crate) sidebar_pref: Option<bool>,
+    pub(crate) viewport: (f32, f32),
+    pub(crate) focus_cycle: usize,
+    pub(crate) split_drag: Option<(SplitDrag, f32, u16)>,
+}
+
+/// Dokumen tab workbench (`TabNavigator` ala Voyager).
+pub(crate) struct WorkbenchState {
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active_tab: usize,
+}
+
+/// Entity view panel drawer (dimiliki shell, dirender panel).
+pub(crate) struct PanelViews {
+    pub(crate) collections: Entity<CollectionsView>,
+    pub(crate) runner: Entity<RunnerView>,
+    pub(crate) mock: Entity<MockView>,
+    pub(crate) git: Entity<GitView>,
+    pub(crate) environments: Entity<EnvironmentsView>,
+    pub(crate) history: Entity<HistoryView>,
+    pub(crate) cookies: Entity<CookiesView>,
+}
+
+/// Model layar AI (`ScreenModel` ala Voyager).
+pub(crate) struct AiState {
+    pub(crate) api_key_text: String,
+    pub(crate) chat: Vec<domain::AiMessage>,
+    pub(crate) input: String,
+    pub(crate) status: String,
+    pub(crate) endpoint_text: String,
+    pub(crate) model_text: String,
+}
+
+/// Model layar Specs.
+pub(crate) struct SpecState {
+    pub(crate) source_text: String,
+    pub(crate) lines: Vec<String>,
+}
+
+/// Model workspace + konteks collection aktif.
+pub(crate) struct WorkspaceState {
+    pub(crate) registry: domain::WorkspaceRegistry,
+    pub(crate) name_text: String,
+    pub(crate) docs_text: String,
+    pub(crate) vars_text: String,
+    pub(crate) collection_auth: Auth,
+    pub(crate) collection_context: Option<Collection>,
+}
+
+/// Buffer teks Preferences (nested navigator tahap 6).
+pub(crate) struct SettingsUiState {
+    pub(crate) pref_section: PrefSection,
+    pub(crate) keybindings_text: String,
+    pub(crate) global_vars_text: String,
+    pub(crate) prompt_vars_text: String,
+    pub(crate) proxy_url_text: String,
+    pub(crate) proxy_bypass_text: String,
+    pub(crate) proxy_pac_text: String,
+    pub(crate) dotenv_text: String,
+    pub(crate) custom_ca_text: String,
+    pub(crate) client_certs_text: String,
+    pub(crate) active_setting: Option<SettingField>,
+}
+
+/// State overlay (stack Vec<Overlay> di tahap 4).
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct OverlayUiState {
+    pub(crate) about_open: bool,
+    pub(crate) palette_open: bool,
+    pub(crate) palette_query: String,
+    pub(crate) palette_selected: usize,
+    pub(crate) notifications: Vec<String>,
+    pub(crate) notifications_open: bool,
+    pub(crate) changelog_open: bool,
+    pub(crate) terminal_open: bool,
+    pub(crate) terminal_input: String,
+    pub(crate) terminal_output: Vec<String>,
+    pub(crate) terminal_rx: Option<Receiver<nyawit_core::TerminalResult>>,
+    pub(crate) settings_open: bool,
+    pub(crate) env_menu_open: bool,
+    pub(crate) style_menu_open: bool,
+}
+
+/// Model layar Devtools.
+pub(crate) struct DevtoolsState {
+    pub(crate) app_logs: Vec<String>,
+    pub(crate) send_timings: Vec<String>,
+    pub(crate) frame_ms: Vec<f32>,
+    pub(crate) last_frame: std::time::Instant,
+    pub(crate) monitor_text: String,
+    pub(crate) last_cpu: (f64, std::time::Instant),
+    pub(crate) started_at: std::time::Instant,
+    pub(crate) update_rx: Option<Receiver<Result<nyawit_core::UpdateInfo, String>>>,
+}
+
+/// Layanan latar: mock server, runner, watcher, import.
+pub(crate) struct ServiceState {
+    pub(crate) mock_servers: BTreeMap<String, nyawit_core::MockServerHandle>,
+    pub(crate) runner_stop: Arc<AtomicBool>,
+    pub(crate) runner_running: bool,
+    pub(crate) watcher: Option<nyawit_core::DataWatcher>,
+    pub(crate) last_autosave: std::time::Instant,
+    pub(crate) import_loading: bool,
+    pub(crate) import_error: Option<String>,
+    pub(crate) last_import_path: String,
+}
+
+/// Shell = composition root + state per layar (sub-struct),
+/// bukan lagi god object 77 field rata.
+pub(crate) struct Shell {
+    pub(crate) theme: Theme,
+    pub(crate) container: AppContainer,
+    pub(crate) nav: NavState,
+    pub(crate) workbench: WorkbenchState,
+    pub(crate) panels: PanelViews,
+    pub(crate) ai: AiState,
+    pub(crate) specs: SpecState,
+    pub(crate) workspace: WorkspaceState,
+    pub(crate) settings_ui: SettingsUiState,
+    pub(crate) overlays: OverlayUiState,
+    pub(crate) devtools: DevtoolsState,
+    pub(crate) services: ServiceState,
+    pub(crate) session: SessionState,
+    pub(crate) settings: Settings,
+    pub(crate) focus: FocusHandle,
+    pub(crate) status_left: SharedString,
+    pub(crate) status_right: SharedString,
+    pub(crate) _subscriptions: Vec<Subscription>,
+}

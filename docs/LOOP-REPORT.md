@@ -395,3 +395,20 @@ disembunyikan di halaman non-workbench (D4); Ctrl+Shift+1..9
 navigasi (1 Semua, 2 Home, 3 Koleksi, 4 Runner, 5 Mock, 6 Git,
 7 Specs, 8 AI, 9 Env) lewat satu pintu `navigate()`.
 Berikutnya: tahap 2 pecah file raksasa.
+
+## Refactor tahap 2: pecah file raksasa + state per layar
+Diubah: app/src/main.rs 6.712 -> ~117 baris; method Shell dipindah
+mekanis ke modul per tanggung jawab (shell/workbench/services/
+workspace/ai/devtools_svc/actions/runner_svc/settings_svc/
+transport/sidebar/screens/screens2/tabbar/settings_render/
+overlays_render/render/state), semua <~560 kecuali
+settings_render 826 (dipecah di tahap 6 nested settings).
+State Shell 77 field rata -> sub-struct NavState/WorkbenchState/
+PanelViews/AiState/SpecState/WorkspaceState/SettingsUiState/
+OverlayUiState/DevtoolsState/ServiceState. Editor lib.rs
+2.023 -> 310 (view/keyboard/codec/menus/tabs_render/kv/
+graphql_render/render_root, maks 293); collections 1.984 -> 135
+(view/keyboard/settings_svc/codec/actions_render 464/
+tree_render/settings_render/render_root). Perilaku sama.
+Berikutnya: putaran Voyager (Screen/Navigator/komponen struct),
+lalu tahap 3 drawer/top bar.

@@ -1,0 +1,308 @@
+//! Modul: `render_root` (pecahan lib.rs tahap 2, mekanis).
+
+#[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
+use crate::*;
+
+impl EventEmitter<CollectionsEvent> for CollectionsView {}
+
+impl Render for CollectionsView {
+    #[allow(clippy::too_many_lines)]
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let mut sidebar = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::section_title(&theme, "Collections"))
+                    .child(
+                        components::button(
+                            &theme,
+                            "collection-new",
+                            ButtonVariant::Tonal,
+                            Some(Icon::Plus),
+                            "Baru",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                let name = tree::create_collection(
+                                    &mut this.collections,
+                                    "Collection baru",
+                                );
+                                let index = this.collections.len() - 1;
+                                this.expanded.insert(format!("{index}:"));
+                                this.selected = Some(Node::Collection(index));
+                                this.status = format!("collection {name} dibuat");
+                                this.emit_changed(index, None, cx);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                components::filled_text_field(&theme, "sidebar-search", &{
+                    let mut spec = TextField::new(
+                        "Cari request/tag/folder",
+                        &self.search,
+                        self.active == ActiveField::Search,
+                    );
+                    spec.leading = Some(Icon::Search);
+                    spec
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.active = ActiveField::Search;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
+            );
+        // Filter tag: chip semua tag unik.
+        let mut all_tags: Vec<String> = Vec::new();
+        for collection in &self.collections {
+            for tag in collection.all_tags() {
+                if !all_tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                    all_tags.push(tag);
+                }
+            }
+        }
+        if !all_tags.is_empty() {
+            let mut tag_row = div().flex().flex_wrap().gap_1().child(
+                components::filter_chip(&theme, "tag-all", "Semua tag", self.tag_filter.is_none())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.tag_filter = None;
+                            cx.notify();
+                        }),
+                    ),
+            );
+            for (tag_index, tag) in all_tags.iter().enumerate() {
+                let selected = self
+                    .tag_filter
+                    .as_deref()
+                    .is_some_and(|filter| filter.eq_ignore_ascii_case(tag));
+                let tag_value = tag.clone();
+                tag_row = tag_row.child(
+                    components::filter_chip(
+                        &theme,
+                        format!("tag-{tag_index}"),
+                        format!("#{tag}"),
+                        selected,
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.tag_filter = Some(tag_value.clone());
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            sidebar = sidebar.child(tag_row);
+        }
+        if !self.status.is_empty() {
+            sidebar = sidebar.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(self.status.clone())),
+            );
+        }
+        if self.renaming {
+            sidebar = sidebar
+                .child(components::outlined_text_field(&theme, "rename-field", &{
+                    let mut spec =
+                        TextField::new("Nama baru (Enter simpan)", &self.rename_text, true);
+                    spec.leading = Some(Icon::Edit);
+                    spec
+                }))
+                .child(
+                    components::button(
+                        &theme,
+                        "rename-save",
+                        ButtonVariant::Filled,
+                        Some(Icon::Save),
+                        "Simpan nama",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.apply_rename(cx)),
+                    ),
+                );
+        }
+        if self.collections.is_empty() {
+            sidebar = sidebar.child(components::empty_state(
+                &theme,
+                Icon::Folder,
+                "Belum ada collection",
+                "Buat collection baru atau import dari Postman/Bruno/OpenAPI.",
+            ));
+        }
+        let filtering = self.filtering();
+        for index in 0..self.collections.len() {
+            let collection = &self.collections[index];
+            let key = format!("{index}:");
+            let expanded = filtering || self.expanded.contains(&key);
+            let selected = self.selected == Some(Node::Collection(index));
+            sidebar = sidebar.child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        components::icon_button_tooltip(
+                            &theme,
+                            format!("toggle-collection-{index}"),
+                            if expanded {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronRight
+                            },
+                            "Buka/tutup",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                let key = format!("{index}:");
+                                if !this.expanded.remove(&key) {
+                                    this.expanded.insert(key);
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            ui::tree_item(
+                                &theme,
+                                format!("collection-{index}"),
+                                None,
+                                format!(
+                                    "{} ({} request)",
+                                    collection.name,
+                                    collection.requests.len()
+                                ),
+                                selected,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.selected = Some(Node::Collection(index));
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                    ),
+            );
+            if expanded {
+                if filtering {
+                    let matches: Vec<usize> = collection
+                        .requests
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, request)| {
+                            request_matches(request, &self.search, self.tag_filter.as_deref())
+                        })
+                        .map(|(request_index, _)| request_index)
+                        .collect();
+                    for request_index in matches {
+                        sidebar =
+                            sidebar.child(self.render_request_row(cx, index, request_index, 1));
+                    }
+                } else {
+                    sidebar = sidebar.child(self.render_folder(cx, index, None, 1));
+                    let roots: Vec<usize> = collection
+                        .requests_in(None)
+                        .iter()
+                        .map(|(request_index, _)| *request_index)
+                        .collect();
+                    for request_index in roots {
+                        sidebar =
+                            sidebar.child(self.render_request_row(cx, index, request_index, 1));
+                    }
+                }
+            }
+        }
+        if let Some(actions) = self.render_actions(cx) {
+            sidebar = sidebar.child(actions);
+        }
+        if let Some(settings) = self.render_settings(cx) {
+            sidebar = sidebar.child(settings);
+        }
+        sidebar = sidebar
+            .child(
+                components::filled_text_field(&theme, "import-path", &{
+                    let mut spec = TextField::new(
+                        "Import collection",
+                        &self.import_path,
+                        self.active == ActiveField::Import,
+                    );
+                    spec.leading = Some(Icon::Import);
+                    spec.supporting = Some(
+                        "Path file/folder Bruno/Postman/OpenAPI/Insomnia/WSDL/YAML lalu Enter",
+                    );
+                    spec
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.active = ActiveField::Import;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "import-pick-file",
+                    ButtonVariant::Outlined,
+                    Some(Icon::FolderOpen),
+                    "Pilih file import (native)...",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_, _, _, cx| cx.emit(CollectionsEvent::PickImportFile)),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "import-button",
+                    ButtonVariant::Filled,
+                    Some(Icon::Import),
+                    "Import",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        if this.import_path.trim().is_empty() {
+                            this.active = ActiveField::Import;
+                            window.focus(&this.focus, cx);
+                        } else {
+                            cx.emit(CollectionsEvent::ImportCollection(
+                                this.import_path.trim().to_string(),
+                            ));
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
+        components::scroll_area("collections-scroll", 640., sidebar)
+    }
+}

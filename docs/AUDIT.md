@@ -97,7 +97,7 @@ paling cepat dan menanggung hampir semua kekacauan.
 
 1. ✅ Registry route data + tabel mode→(surface,panel) + halaman beta
    nonaktif + tab bar sembunyi off-workbench (D3/D4).
-2. Pecah file raksasa: main.rs per screen/panel/overlay/service;
+2. ✅ Pecah file raksasa: main.rs per screen/panel/overlay/service;
    state Shell per screen; editor/collections per tanggung jawab.
 3. Drawer mengikuti rail saja; panel overlay saat ciut (D2); top bar
    overflow menu; konten mengisi jendela.

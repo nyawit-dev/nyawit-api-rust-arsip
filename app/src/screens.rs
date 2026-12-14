@@ -1,0 +1,323 @@
+//! Modul: `screens` (pecahan main.rs tahap 2, mekanis).
+
+#[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
+use crate::*;
+
+impl Shell {
+    /// Pindah mode rail lewat registry (satu pintu navigasi).
+    pub(crate) fn navigate(&mut self, mode: SidebarSection, cx: &mut Context<Self>) {
+        self.nav.section = mode;
+        self.status_left = format!("{} · Ctrl+Shift+1..9 pindah halaman", mode.info().label).into();
+        cx.notify();
+    }
+    pub(crate) fn gate_enabled(&self, gate: BetaGate) -> bool {
+        match gate {
+            BetaGate::AiAssistant => self.settings.beta_ai_assistant,
+            BetaGate::MockServer => self.settings.beta_mock_server,
+        }
+    }
+    /// Halaman eksplisit saat gate beta mati (D3): tidak lagi
+    /// diam-diam jatuh ke editor.
+    pub(crate) fn render_beta_disabled(&self, route: Route, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let gate = route.gate().expect("halaman beta punya gate");
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .child(icon(Icon::Plug, icon_size::LARGE, theme.text_muted))
+            .child(
+                div()
+                    .text_lg()
+                    .text_color(theme.on_surface)
+                    .child(format!("{} — fitur nonaktif", route.label())),
+            )
+            .child(div().text_sm().text_color(theme.text_muted).child(format!(
+                "Fitur beta ini sedang dimatikan. Aktifkan di {}.",
+                gate.setting_label()
+            )))
+            .child(
+                components::button(
+                    &theme,
+                    "beta-open-settings",
+                    ButtonVariant::Tonal,
+                    Some(Icon::Settings),
+                    "Buka Preferences > Beta",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings_ui.pref_section = PrefSection::Beta;
+                        this.overlays.settings_open = true;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "beta-back-workbench",
+                    ButtonVariant::Text,
+                    Some(Icon::Folder),
+                    "Kembali ke workbench",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.navigate(SidebarSection::All, cx)),
+                ),
+            )
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn render_home(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let workspace = self.workspace.registry.active_workspace().clone();
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let envs = self
+            .container
+            .manage_environments
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Layers,
+                &format!("Workspace: {}", workspace.name),
+            ))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(SharedString::from(format!(
+                        "{} collection · {} environment (workspace+global) · folder {}",
+                        collections.len(),
+                        envs.len(),
+                        if workspace.dir.is_empty() {
+                            "data akar".to_string()
+                        } else {
+                            workspace.dir.clone()
+                        }
+                    ))),
+            );
+        for block in domain::response_tools::markdown_blocks(&workspace.docs) {
+            panel = panel.child(feature_collections::render_md_block(&theme, &block));
+        }
+        panel = panel
+            .child(self.setting_field(
+                cx,
+                "workspace-docs",
+                "Overview workspace (Markdown)",
+                &self.workspace.docs_text.clone(),
+                SettingField::WorkspaceDocs,
+            ))
+            .child(self.setting_field(
+                cx,
+                "workspace-vars",
+                "Variabel workspace (kunci=nilai, !kunci = secret)",
+                &self.workspace.vars_text.clone(),
+                SettingField::WorkspaceVars,
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "workspace-save-overview",
+                    ButtonVariant::Filled,
+                    Some(Icon::Save),
+                    "Simpan overview + variabel",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.save_workspace_overview(cx)),
+                ),
+            )
+            .child(components::section_title(
+                &theme,
+                Icon::Folder,
+                "Collection di workspace ini (pindah ke workspace lain)",
+            ));
+        for (index, collection) in collections.iter().enumerate() {
+            let mut row = div().flex().flex_wrap().items_center().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(SharedString::from(format!(
+                        "{} ({} request)",
+                        collection.name,
+                        collection.requests.len()
+                    ))),
+            );
+            for (target_index, target) in self.workspace.registry.workspaces.iter().enumerate() {
+                if target.name == workspace.name {
+                    continue;
+                }
+                let collection_name = collection.name.clone();
+                let target_name = target.name.clone();
+                row = row.child(
+                    components::button(
+                        &theme,
+                        format!("move-{index}-{target_index}"),
+                        ButtonVariant::Text,
+                        Some(Icon::Export),
+                        format!("→ {}", target.name),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.move_collection_workspace(&collection_name, &target_name, cx);
+                        }),
+                    ),
+                );
+            }
+            panel = panel.child(row);
+        }
+        panel
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn render_specs(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let collections = self
+            .container
+            .manage_collections
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let mut panel = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Globe,
+                "API specs (OpenAPI)",
+            ))
+            .child(self.setting_field(
+                cx,
+                "spec-source",
+                "Lihat spec dari file/URL (Enter)",
+                &self.specs.source_text.clone(),
+                SettingField::SpecSource,
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "spec-view",
+                    ButtonVariant::Outlined,
+                    Some(Icon::Search),
+                    "Lihat endpoint spec",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.view_spec_source(cx)),
+                ),
+            );
+        for (index, collection) in collections.iter().enumerate() {
+            let sync = collection.openapi.clone().unwrap_or_default();
+            let name = collection.name.clone();
+            let check_name = name.clone();
+            let sync_name = name.clone();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.text)
+                            .child(SharedString::from(format!(
+                                "{} — sumber: {} · {} endpoint tersimpan{}",
+                                collection.name,
+                                if sync.source.is_empty() {
+                                    "(belum ada; isi openapi= di settings Lanjutan)"
+                                } else {
+                                    &sync.source
+                                },
+                                sync.endpoints.len(),
+                                if sync.last_synced.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" · sync {}", sync.last_synced)
+                                }
+                            ))),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            format!("spec-check-{index}"),
+                            ButtonVariant::Text,
+                            Some(Icon::Search),
+                            "Cek update",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.openapi_check(&check_name, false, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::button(
+                            &theme,
+                            format!("spec-sync-{index}"),
+                            ButtonVariant::Text,
+                            Some(Icon::Refresh),
+                            "Sinkron",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.openapi_check(&sync_name, true, cx);
+                            }),
+                        ),
+                    ),
+            );
+            for endpoint in sync.endpoints.iter().take(20) {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(format!("  {}", endpoint.label()))),
+                );
+            }
+        }
+        if !self.specs.lines.is_empty() {
+            panel = panel.child(components::section_title(
+                &theme,
+                Icon::Code,
+                "Hasil cek / viewer spec",
+            ));
+            for line in self.specs.lines.iter().take(60) {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(SharedString::from(line.clone())),
+                );
+            }
+        }
+        panel
+    }
+}
