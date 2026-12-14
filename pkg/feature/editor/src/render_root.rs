@@ -18,7 +18,9 @@ impl Render for EditorView {
             RequestKind::Grpc => ("Panggil", Icon::Bolt),
         };
 
-        div()
+        let var_bar = self.render_variable_bar(cx);
+
+        let mut root = div()
             .flex()
             .flex_col()
             .gap_2()
@@ -46,7 +48,7 @@ impl Render for EditorView {
                         div().flex_1().min_w(px(160.)).child(
                             components::outlined_text_field(&theme, "url-field", &{
                                 let mut spec = TextField::new(
-                                    "https://api.contoh.com/endpoint",
+                                    "https://api.contoh.com/endpoint atau {{baseUrl}}/path",
                                     &url,
                                     active == Field::Url,
                                 );
@@ -86,8 +88,11 @@ impl Render for EditorView {
                             ),
                         ),
                     ),
-            )
-            .child(div().flex_none().child(self.render_tabs(cx)))
+            );
+        if let Some(bar) = var_bar {
+            root = root.child(bar);
+        }
+        root.child(div().flex_none().child(self.render_tabs(cx)))
             // Konten tab mengisi sisa tinggi panel editor dan
             // scroll di dalam panelnya sendiri (bukan void mati).
             .child(
@@ -100,5 +105,175 @@ impl Render for EditorView {
                     .overflow_y_scroll()
                     .child(self.render_tab_content(cx)),
             )
+    }
+}
+
+impl EditorView {
+    /// Baris pintar `{{variabel}}`: autocomplete saat mengetik `{{...`
+    /// dan preview URL ter-resolve bila URL mengandung `{{...}}`.
+    fn render_variable_bar(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let theme = self.theme;
+        let active_text = match self.active {
+            Field::Url => &self.url,
+            Field::Params => &self.params_text,
+            Field::Headers => &self.headers_text,
+            Field::Auth => &self.auth_text,
+            Field::Body => &self.body_text,
+            Field::PreScript => &self.pre_script_text,
+            Field::PostScript => &self.post_script_text,
+            Field::TestsScript => &self.tests_script_text,
+            Field::Assertions => &self.assertions_text,
+            Field::GraphQlSearch => &self.gql_search,
+            Field::Docs => &self.docs_text,
+            Field::Tags => &self.tags_text,
+            Field::SettingsText => &self.settings_text,
+            Field::RowEdit => &self.row_edit_text,
+            Field::RawContentType => &self.raw_content_type,
+        };
+        let mut caret = self.cursor.caret.min(active_text.len());
+        while caret > 0 && !active_text.is_char_boundary(caret) {
+            caret -= 1;
+        }
+        let before = &active_text[..caret];
+        let typing_var = before.rfind("{{").and_then(|start| {
+            let tail = &before[start + 2..];
+            if tail.contains("}}") || tail.contains('\n') {
+                None
+            } else {
+                Some((start, tail.to_string()))
+            }
+        });
+        let url_has_var = self.url.contains("{{");
+        if typing_var.is_none() && !url_has_var {
+            return None;
+        }
+
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .min_w_0()
+            .flex_none();
+
+        if let Some((open_idx, query)) = typing_var {
+            let mut candidates: Vec<(String, String)> = self.available_vars.clone();
+            for dyn_var in ["$randomUUID", "$timestamp", "$isoTimestamp", "$randomInt"] {
+                if !candidates.iter().any(|(name, _)| name == dyn_var) {
+                    candidates.push((dyn_var.to_string(), "dinamis".to_string()));
+                }
+            }
+            let query_low = query.to_ascii_lowercase();
+            let matches: Vec<(String, String)> = candidates
+                .into_iter()
+                .filter(|(name, _)| {
+                    query_low.is_empty() || name.to_ascii_lowercase().contains(&query_low)
+                })
+                .take(8)
+                .collect();
+            bar = bar.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.primary)
+                    .child("Sisipkan {{variabel}}:"),
+            );
+            if matches.is_empty() {
+                bar = bar.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("(belum ada variabel cocok — tambah di Env / Global)"),
+                );
+            }
+            for (index, (name, preview)) in matches.into_iter().enumerate() {
+                let name_insert = name.clone();
+                let label = if preview.is_empty() {
+                    format!("{{{{{name}}}}}")
+                } else {
+                    format!("{{{{{name}}}}} = {preview}")
+                };
+                bar = bar.child(
+                    components::assist_chip(&theme, ("var-suggest", index), Icon::Code, label)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                let replacement = format!("{{{{{name_insert}}}}}");
+                                let mut text = this.active_text_mut().clone();
+                                let mut end = this.cursor.caret.min(text.len());
+                                while end > 0 && !text.is_char_boundary(end) {
+                                    end -= 1;
+                                }
+                                if open_idx <= end && text.is_char_boundary(open_idx) {
+                                    text.replace_range(open_idx..end, &replacement);
+                                    this.cursor.caret = open_idx + replacement.len();
+                                    this.cursor.anchor = None;
+                                    *this.active_text_mut() = text;
+                                    this.auto_body_kind_if_needed();
+                                    this.dirty = true;
+                                    cx.emit(EditorEvent::Changed);
+                                }
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+        } else if url_has_var {
+            let (resolved, missing) = self.preview_url_vars();
+            let text = if missing.is_empty() {
+                format!("URL ter-resolve: {resolved}")
+            } else {
+                format!(
+                    "URL: {resolved}  (belum terdefinisi: {})",
+                    missing.join(", ")
+                )
+            };
+            bar = bar.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(::ui::theme::font::MONO)
+                    .text_xs()
+                    .text_color(if missing.is_empty() {
+                        theme.success
+                    } else {
+                        theme.warning
+                    })
+                    .child(gpui::SharedString::from(text)),
+            );
+        }
+        Some(bar)
+    }
+
+    fn preview_url_vars(&self) -> (String, Vec<String>) {
+        let mut out = String::with_capacity(self.url.len());
+        let mut missing = Vec::new();
+        let mut rest = self.url.as_str();
+        while let Some(start) = rest.find("{{") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            if let Some(end) = after.find("}}") {
+                let name = after[..end].trim();
+                if let Some((_, val)) = self.available_vars.iter().find(|(k, _)| k == name) {
+                    out.push_str(val);
+                } else {
+                    out.push_str("{{");
+                    out.push_str(name);
+                    out.push_str("}}");
+                    if !name.is_empty() && !name.starts_with('$') && !missing.iter().any(|m| m == name) {
+                        missing.push(name.to_string());
+                    }
+                }
+                rest = &after[end + 2..];
+            } else {
+                out.push_str(&rest[start..]);
+                rest = "";
+                break;
+            }
+        }
+        out.push_str(rest);
+        (out, missing)
     }
 }

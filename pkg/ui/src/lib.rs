@@ -27,8 +27,8 @@ pub use components::{
 };
 pub use icons::Icon;
 pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeStyle};
-pub use textedit::TextCursor;
-pub use theme::Theme;
+pub use textedit::{apply_text_key, TextCursor, TextKeyOutcome};
+pub use theme::{resolve_accent, AccentPreset, Theme, ACCENT_PRESETS};
 
 pub use component::{
     Button, Chip, Component, EmptyState, Field, NavRailItem, SectionTitle, ThemedView,

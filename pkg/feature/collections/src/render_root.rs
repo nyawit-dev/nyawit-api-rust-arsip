@@ -51,10 +51,11 @@ impl Render for CollectionsView {
                     ),
             )
             .child(
-                components::filled_text_field(&theme, "sidebar-search", &{
+                components::outlined_text_field(&theme, "sidebar-search", &{
+                    let shown = self.display_value(ActiveField::Search, &self.search);
                     let mut spec = TextField::new(
                         "Cari request/tag/folder",
-                        &self.search,
+                        &shown,
                         self.active == ActiveField::Search,
                     );
                     spec.leading = Some(Icon::Search);
@@ -65,6 +66,7 @@ impl Render for CollectionsView {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         this.active = ActiveField::Search;
+                        this.cursor = TextCursor::at_end(&this.search);
                         window.focus(&this.focus, cx);
                         cx.notify();
                     }),
@@ -125,10 +127,11 @@ impl Render for CollectionsView {
             );
         }
         if self.renaming {
+            let shown_rename = self.display_value(ActiveField::Rename, &self.rename_text);
             sidebar = sidebar
                 .child(components::outlined_text_field(&theme, "rename-field", &{
                     let mut spec =
-                        TextField::new("Nama baru (Enter simpan)", &self.rename_text, true);
+                        TextField::new("Nama baru (Enter simpan)", &shown_rename, true);
                     spec.leading = Some(Icon::Edit);
                     spec
                 }))
@@ -272,12 +275,13 @@ impl Render for CollectionsView {
             ),
         );
         if self.import_open {
+            let shown_import = self.display_value(ActiveField::Import, &self.import_path);
             sidebar = sidebar
                 .child(
-                    components::filled_text_field(&theme, "import-path", &{
+                    components::outlined_text_field(&theme, "import-path", &{
                         let mut spec = TextField::new(
                             "Path Bruno/Postman/OpenAPI/YAML, Enter",
-                            &self.import_path,
+                            &shown_import,
                             self.active == ActiveField::Import,
                         );
                         spec.leading = Some(Icon::Import);
@@ -288,6 +292,7 @@ impl Render for CollectionsView {
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
                             this.active = ActiveField::Import;
+                            this.cursor = TextCursor::at_end(&this.import_path);
                             window.focus(&this.focus, cx);
                             cx.notify();
                         }),
@@ -296,6 +301,7 @@ impl Render for CollectionsView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap_2()
                         .child(
                             components::button(
@@ -316,8 +322,24 @@ impl Render for CollectionsView {
                         .child(
                             components::button(
                                 &theme,
+                                "import-pick-folder",
+                                ButtonVariant::Outlined,
+                                Some(Icon::Folder),
+                                "Pilih folder",
+                            )
+                            .px_3()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(CollectionsEvent::PickImportFolder);
+                                }),
+                            ),
+                        )
+                        .child(
+                            components::button(
+                                &theme,
                                 "import-button",
-                                ButtonVariant::Filled,
+                                ButtonVariant::Tonal,
                                 Some(Icon::Import),
                                 "Import",
                             )

@@ -12,7 +12,7 @@ pub(crate) use std::collections::BTreeSet;
 
 pub(crate) use ::ui::components::{self, ButtonVariant, TextField};
 pub(crate) use ::ui::Icon;
-pub(crate) use ::ui::Theme;
+pub(crate) use ::ui::{apply_text_key, TextCursor, TextKeyOutcome, Theme};
 pub(crate) use domain::auth::{auth_from_lines, auth_to_lines};
 pub(crate) use domain::models::{
     folder_leaf, ApiRequest, Auth, ClientCert, Collection, CollectionProxy, Header, Method,
@@ -36,6 +36,8 @@ pub enum CollectionsEvent {
     ImportCollection(String),
     /// Minta shell membuka pemilih file native untuk import.
     PickImportFile,
+    /// Minta shell membuka pemilih folder native (Bruno/OpenCollection).
+    PickImportFolder,
     ExportCollection(String),
     /// Collection berubah (CRUD/settings); `previous_name` terisi
     /// bila nama berubah agar shell menghapus file lama.
@@ -121,6 +123,7 @@ pub struct CollectionsView {
     pub(crate) renaming: bool,
     pub(crate) settings: Option<SettingsState>,
     pub(crate) active: ActiveField,
+    pub(crate) cursor: TextCursor,
     pub(crate) status: String,
     pub(crate) focus: FocusHandle,
 }

@@ -23,7 +23,6 @@ impl Render for Shell {
             .min_h_0()
             .min_w_0()
             .w_full()
-            .h_full()
             .flex()
             .flex_col()
             .gap_3();
@@ -113,17 +112,26 @@ impl Render for Shell {
                     ),
                 );
             let panel = match tab.kind {
-                RequestKind::WebSocket => div().child(tab.websocket.clone()),
-                RequestKind::Grpc => div().child(tab.grpc.clone()),
-                RequestKind::Http | RequestKind::GraphQl => div().child(tab.response.clone()),
+                RequestKind::WebSocket => div()
+                    .id("ws-panel-scroll")
+                    .overflow_y_scroll()
+                    .child(tab.websocket.clone()),
+                RequestKind::Grpc => div()
+                    .id("grpc-panel-scroll")
+                    .overflow_y_scroll()
+                    .child(tab.grpc.clone()),
+                RequestKind::Http | RequestKind::GraphQl => div()
+                    .id("http-panel-box")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(tab.response.clone()),
             };
             content = content.child(
                 panel
                     .w_full()
                     .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
                     .flex_none()
                     .h(px(self.response_height())),
             );
@@ -168,7 +176,7 @@ impl Render for Shell {
         let mut overlays: Vec<Deferred> = Vec::new();
         for (index, overlay_kind) in stack.into_iter().enumerate() {
             let priority = 10 + index;
-            let (id, modal, align_end, top, panel) = match overlay_kind {
+            let (id, modal, align, left_inset, top, panel) = match overlay_kind {
                 Overlay::Panel => {
                     if !self.sidebar_collapsed() {
                         continue;
@@ -176,32 +184,37 @@ impl Render for Shell {
                     (
                         "panel-overlay",
                         false,
-                        false,
-                        16.,
+                        OverlayAlign::Start,
+                        self.rail_width(),
+                        0.,
                         div()
-                            .h(px((self.nav.viewport.1 - 32.).max(240.)))
+                            .h(px((self.nav.viewport.1 - 28.).max(240.)))
                             .flex()
+                            .shadow_lg()
                             .child(self.render_drawer(true, cx)),
                     )
                 }
                 Overlay::Overflow => (
                     "overflow-overlay",
                     false,
-                    true,
+                    OverlayAlign::End,
+                    0.,
                     60.,
                     self.render_overflow_menu(cx),
                 ),
                 Overlay::EnvMenu => (
                     "env-menu-overlay",
                     false,
-                    true,
+                    OverlayAlign::End,
+                    0.,
                     60.,
                     self.render_env_menu(cx),
                 ),
                 Overlay::StyleMenu => (
                     "style-menu-overlay",
                     false,
-                    true,
+                    OverlayAlign::End,
+                    0.,
                     60.,
                     self.render_style_menu(cx),
                 ),
@@ -213,30 +226,47 @@ impl Render for Shell {
                         .overflow_y_scroll()
                         .pr_1()
                         .child(self.render_settings(cx));
-                    ("settings-overlay", false, true, 60., div().child(sheet))
+                    (
+                        "settings-overlay",
+                        false,
+                        OverlayAlign::End,
+                        0.,
+                        60.,
+                        div().child(sheet),
+                    )
                 }
                 Overlay::Notifications => (
                     "notifications-overlay",
                     false,
-                    true,
+                    OverlayAlign::End,
+                    0.,
                     60.,
                     self.render_notifications(cx),
                 ),
                 Overlay::Changelog => (
                     "changelog-overlay",
                     true,
-                    false,
+                    OverlayAlign::Center,
+                    0.,
                     64.,
                     self.render_changelog(cx),
                 ),
-                Overlay::About => ("about-overlay", true, false, 80., self.render_about(cx)),
+                Overlay::About => (
+                    "about-overlay",
+                    true,
+                    OverlayAlign::Center,
+                    0.,
+                    80.,
+                    self.render_about(cx),
+                ),
                 // Terminal = dock di layout, bukan overlay melayang;
                 // tetap di stack agar urutan Esc konsisten.
                 Overlay::Terminal => continue,
                 Overlay::Palette => (
                     "palette-overlay",
                     true,
-                    false,
+                    OverlayAlign::Center,
+                    0.,
                     (self.nav.viewport.1 * 0.1).clamp(48., 96.),
                     self.render_palette(cx),
                 ),
@@ -244,7 +274,8 @@ impl Render for Shell {
             overlays.push(self.overlay(
                 id,
                 modal,
-                align_end,
+                align,
+                left_inset,
                 top,
                 priority,
                 panel,
@@ -261,7 +292,8 @@ impl Render for Shell {
             overlays.push(self.overlay(
                 "onboarding-overlay",
                 true,
-                false,
+                OverlayAlign::Center,
+                0.,
                 (self.nav.viewport.1 * 0.16).clamp(48., 140.),
                 40,
                 self.render_onboarding(cx),

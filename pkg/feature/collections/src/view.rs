@@ -22,6 +22,7 @@ impl CollectionsView {
             renaming: false,
             settings: None,
             active: ActiveField::None,
+            cursor: TextCursor::default(),
             status: String::new(),
             focus: cx.focus_handle(),
         }
@@ -39,6 +40,7 @@ impl CollectionsView {
     /// Fokus field pencarian sidebar (Ctrl+F dari shell).
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = ActiveField::Search;
+        self.cursor = TextCursor::at_end(&self.search);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -46,6 +48,7 @@ impl CollectionsView {
     pub fn focus_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.import_open = true;
         self.active = ActiveField::Import;
+        self.cursor = TextCursor::at_end(&self.import_path);
         window.focus(&self.focus, cx);
         cx.notify();
     }

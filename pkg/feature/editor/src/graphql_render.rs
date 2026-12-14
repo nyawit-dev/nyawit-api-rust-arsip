@@ -200,6 +200,7 @@ impl EditorView {
         let theme = self.theme;
         let shown = self.display_value(field, value);
         let mut spec = TextField::new(label, &shown, self.active == field);
+        spec.multiline = Self::is_multiline(field);
         spec.leading = Some(match id {
             "auth-field" => Icon::Key,
             "headers-field" => Icon::Terminal,

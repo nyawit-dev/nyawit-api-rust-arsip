@@ -49,6 +49,9 @@ pub enum AppAction {
     ApiSpecs,
     AiAssistant,
     Devtools,
+    ToggleSidebar,
+    OpenDataFolder,
+    OpenExportsFolder,
     About,
     Quit,
 }
@@ -122,6 +125,9 @@ impl AppAction {
             AppAction::ApiSpecs => "Buka API specs".to_string(),
             AppAction::AiAssistant => "Buka asisten AI".to_string(),
             AppAction::Devtools => "Buka devtools (log + performa)".to_string(),
+            AppAction::ToggleSidebar => "Ciutkan/tampilkan sidebar".to_string(),
+            AppAction::OpenDataFolder => "Buka folder data workspace".to_string(),
+            AppAction::OpenExportsFolder => "Buka folder exports".to_string(),
             AppAction::About => "Tentang / dukungan (Golden)".to_string(),
             AppAction::Quit => "Keluar".to_string(),
         }
@@ -166,6 +172,9 @@ impl AppAction {
             AppAction::ApiSpecs,
             AppAction::AiAssistant,
             AppAction::Devtools,
+            AppAction::ToggleSidebar,
+            AppAction::OpenDataFolder,
+            AppAction::OpenExportsFolder,
             AppAction::About,
             AppAction::Quit,
         ];
@@ -284,6 +293,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
         (AppAction::NextTab, "ctrl+tab"),
         (AppAction::PreviousTab, "ctrl+shift+tab"),
         (AppAction::CommandPalette, "ctrl+k"),
+        (AppAction::ToggleSidebar, "ctrl+b"),
         (AppAction::SidebarSearch, "ctrl+f"),
         (AppAction::Import, "ctrl+o"),
         (AppAction::CycleEnvironment, "ctrl+e"),

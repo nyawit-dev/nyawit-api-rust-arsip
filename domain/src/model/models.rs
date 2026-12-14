@@ -1630,6 +1630,10 @@ pub struct Settings {
     /// live dari Settings, tersimpan di settings.yaml.
     #[serde(default)]
     pub theme_style: ThemeStyle,
+    /// Palet warna aksen opsional (nama preset / hex `#RRGGBB`);
+    /// `None` memakai warna aksen bawaan style aktif.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_palette: Option<String>,
     /// Keybinding kustom (menimpa bawaan per aksi; kosong =
     /// semua bawaan). Diedit di Preferences > Keybindings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1745,6 +1749,7 @@ impl Default for Settings {
             global_variables: Vec::new(),
             prompt_variables: Vec::new(),
             theme_style: ThemeStyle::Material3,
+            accent_palette: None,
             keybindings: Vec::new(),
             auto_save: false,
             auto_save_delay_secs: default_auto_save_delay(),

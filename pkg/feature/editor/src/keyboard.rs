@@ -23,7 +23,33 @@ impl EditorView {
             Field::RawContentType => &mut self.raw_content_type,
         }
     }
-    #[allow(clippy::too_many_lines)] // peta tombol editor lengkap
+    pub(crate) fn is_multiline(field: Field) -> bool {
+        !matches!(
+            field,
+            Field::Url
+                | Field::GraphQlSearch
+                | Field::Tags
+                | Field::RowEdit
+                | Field::RawContentType
+        )
+    }
+
+    pub(crate) fn auto_body_kind_if_needed(&mut self) {
+        if self.active == Field::Body
+            && self.body_kind == BodyKind::None
+            && !self.body_text.trim().is_empty()
+        {
+            let trimmed = self.body_text.trim_start();
+            self.body_kind = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                BodyKind::Json
+            } else if trimmed.starts_with('<') {
+                BodyKind::Xml
+            } else {
+                BodyKind::Raw
+            };
+        }
+    }
+
     pub(crate) fn on_key(
         &mut self,
         event: &KeyDownEvent,
@@ -32,159 +58,76 @@ impl EditorView {
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        // Clipboard + seleksi semua ditangani editor; chord lain
-        // (Ctrl+S/T/W/K...) milik shell agar tidak dobel.
-        if modifiers.control || modifiers.platform {
-            match key {
-                "a" => {
-                    let text = self.active_text_mut().clone();
-                    self.cursor.select_all(&text);
-                    cx.notify();
-                }
-                "c" => {
-                    let text = self.active_text_mut().clone();
-                    let copied = self
-                        .cursor
-                        .selected_text(&text)
-                        .map_or_else(|| text.clone(), str::to_string);
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
-                }
-                "x" => {
-                    let mut text = self.active_text_mut().clone();
-                    if let Some(cut) = self.cursor.cut(&mut text) {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(cut));
-                        *self.active_text_mut() = text;
-                        self.dirty = true;
-                        cx.emit(EditorEvent::Changed);
-                    }
-                    cx.notify();
-                }
-                "v" => {
-                    if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        let mut text = self.active_text_mut().clone();
-                        self.cursor.insert(&mut text, &pasted);
-                        *self.active_text_mut() = text;
-                        self.dirty = true;
-                        cx.emit(EditorEvent::Changed);
-                    }
-                    cx.notify();
-                }
-                _ => {}
-            }
+        if key == "tab" && !modifiers.control && !modifiers.platform && !modifiers.alt {
+            // Urutan Tab lengkap semua field; Shift+Tab mundur.
+            let order = [
+                Field::Url,
+                Field::Params,
+                Field::Headers,
+                Field::Auth,
+                Field::Body,
+                Field::RawContentType,
+                Field::PreScript,
+                Field::PostScript,
+                Field::TestsScript,
+                Field::Assertions,
+                Field::GraphQlSearch,
+                Field::Docs,
+                Field::Tags,
+                Field::SettingsText,
+            ];
+            let index = order
+                .iter()
+                .position(|field| *field == self.active)
+                .unwrap_or(0);
+            let next = if modifiers.shift {
+                (index + order.len() - 1) % order.len()
+            } else {
+                (index + 1) % order.len()
+            };
+            self.active = order[next];
+            self.tab = match self.active {
+                Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
+                Field::Headers => RequestTab::Headers,
+                Field::Auth => RequestTab::Auth,
+                Field::Body | Field::RawContentType => RequestTab::Body,
+                Field::PreScript | Field::PostScript => RequestTab::Script,
+                Field::TestsScript => RequestTab::Tests,
+                Field::Assertions => RequestTab::Assertions,
+                Field::GraphQlSearch => RequestTab::GraphQl,
+                Field::Docs => RequestTab::Docs,
+                Field::Tags | Field::SettingsText => RequestTab::Settings,
+            };
+            let text = self.active_text_mut().clone();
+            self.cursor = TextCursor::at_end(&text);
+            cx.notify();
             return;
         }
-        if modifiers.alt {
-            return;
-        }
-        let shift = modifiers.shift;
-        match key {
-            "backspace" => {
-                let mut text = self.active_text_mut().clone();
-                self.cursor.backspace(&mut text);
+
+        let multiline = Self::is_multiline(self.active);
+        let mut text = self.active_text_mut().clone();
+        let mut cursor = self.cursor;
+        let outcome = apply_text_key(&mut text, &mut cursor, event, multiline, cx);
+        self.cursor = cursor;
+        match outcome {
+            TextKeyOutcome::Ignored => return,
+            TextKeyOutcome::CursorMoved => {}
+            TextKeyOutcome::Changed => {
                 *self.active_text_mut() = text;
+                self.auto_body_kind_if_needed();
                 self.dirty = true;
+                cx.emit(EditorEvent::Changed);
             }
-            "delete" => {
-                let mut text = self.active_text_mut().clone();
-                self.cursor.delete(&mut text);
-                *self.active_text_mut() = text;
-                self.dirty = true;
-            }
-            "left" => {
-                let text = self.active_text_mut().clone();
-                self.cursor.move_left(&text, shift);
-            }
-            "right" => {
-                let text = self.active_text_mut().clone();
-                self.cursor.move_right(&text, shift);
-            }
-            "up" => {
-                let text = self.active_text_mut().clone();
-                if !self.cursor.move_line(&text, false, shift) {
-                    self.cursor.move_home(&text, shift);
-                }
-            }
-            "down" => {
-                let text = self.active_text_mut().clone();
-                if !self.cursor.move_line(&text, true, shift) {
-                    self.cursor.move_end(&text, shift);
-                }
-            }
-            "home" => {
-                let text = self.active_text_mut().clone();
-                self.cursor.move_home(&text, shift);
-            }
-            "end" => {
-                let text = self.active_text_mut().clone();
-                self.cursor.move_end(&text, shift);
-            }
-            "enter" => {
+            TextKeyOutcome::Submit => {
                 if self.active == Field::Url {
                     cx.emit(EditorEvent::Send(Box::new(self.build_request())));
-                } else {
-                    let mut text = self.active_text_mut().clone();
-                    self.cursor.insert(&mut text, "\n");
-                    *self.active_text_mut() = text;
-                    self.dirty = true;
+                    return;
                 }
             }
-            "tab" => {
-                // Urutan Tab lengkap semua field; Shift+Tab mundur.
-                let order = [
-                    Field::Url,
-                    Field::Params,
-                    Field::Headers,
-                    Field::Auth,
-                    Field::Body,
-                    Field::RawContentType,
-                    Field::PreScript,
-                    Field::PostScript,
-                    Field::TestsScript,
-                    Field::Assertions,
-                    Field::GraphQlSearch,
-                    Field::Docs,
-                    Field::Tags,
-                    Field::SettingsText,
-                ];
-                let index = order
-                    .iter()
-                    .position(|field| *field == self.active)
-                    .unwrap_or(0);
-                let next = if shift {
-                    (index + order.len() - 1) % order.len()
-                } else {
-                    (index + 1) % order.len()
-                };
-                self.active = order[next];
-                self.tab = match self.active {
-                    Field::Params | Field::Url | Field::RowEdit => RequestTab::Params,
-                    Field::Headers => RequestTab::Headers,
-                    Field::Auth => RequestTab::Auth,
-                    Field::Body | Field::RawContentType => RequestTab::Body,
-                    Field::PreScript | Field::PostScript => RequestTab::Script,
-                    Field::TestsScript => RequestTab::Tests,
-                    Field::Assertions => RequestTab::Assertions,
-                    Field::GraphQlSearch => RequestTab::GraphQl,
-                    Field::Docs => RequestTab::Docs,
-                    Field::Tags | Field::SettingsText => RequestTab::Settings,
-                };
-                let text = self.active_text_mut().clone();
-                self.cursor = TextCursor::at_end(&text);
-            }
-            "escape" => {
+            TextKeyOutcome::Escape => {
                 self.open_menu = None;
-                self.cursor.anchor = None;
-            }
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    let mut current = self.active_text_mut().clone();
-                    self.cursor.insert(&mut current, text);
-                    *self.active_text_mut() = current;
-                    self.dirty = true;
-                }
             }
         }
-        cx.emit(EditorEvent::Changed);
         cx.notify();
     }
 }

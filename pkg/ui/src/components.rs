@@ -141,6 +141,9 @@ pub struct TextField<'a> {
     /// Baris tunggal ~40px tanpa label/supporting; label jadi
     /// placeholder saat nilai kosong (URL bar, pencarian).
     pub compact: bool,
+    /// Area teks multibaris (Body/Script/Headers/Vars): tidak
+    /// memotong baris dengan ellipsis dan menyediakan scroll vertikal.
+    pub multiline: bool,
 }
 
 impl<'a> TextField<'a> {
@@ -154,6 +157,7 @@ impl<'a> TextField<'a> {
             leading: None,
             error: false,
             compact: false,
+            multiline: false,
         }
     }
 }

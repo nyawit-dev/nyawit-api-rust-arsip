@@ -165,14 +165,20 @@ impl CollectionsView {
         supporting: &'static str,
     ) -> gpui::Div {
         let theme = self.theme;
-        let mut spec = TextField::new(label, value, self.active == field);
+        let shown = self.display_value(field, value);
+        let mut spec = TextField::new(label, &shown, self.active == field);
         spec.leading = Some(Icon::Settings);
         spec.supporting = Some(supporting);
+        spec.multiline = true;
         div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.active = field;
+                    let text = this
+                        .active_text_mut()
+                        .map_or_else(String::new, Clone::clone);
+                    this.cursor = TextCursor::at_end(&text);
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }),

@@ -133,6 +133,39 @@ impl Theme {
         self
     }
 
+    /// Terapkan palet warna aksen opsional (preset slug atau `#RRGGBB`)
+    /// di atas palet style aktif dengan kontras aman terang/gelap.
+    #[must_use]
+    pub fn with_accent(mut self, accent: Option<&str>) -> Self {
+        let Some(color) = accent.and_then(resolve_accent) else {
+            return self;
+        };
+        let is_light = (self.bg.r + self.bg.g + self.bg.b) > 1.5;
+        let luma = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+        self.primary = color;
+        self.accent = color;
+        self.accent_dim = mix(color, self.bg, 0.2);
+        self.on_primary = if luma > 0.55 {
+            rgb(0x0b_11_17)
+        } else {
+            rgb(0xff_ff_ff)
+        };
+        if is_light {
+            self.primary_container = mix(self.surface, color, 0.22);
+            self.on_primary_container = mix(color, rgb(0x11_18_27), 0.55);
+            self.secondary = mix(color, self.on_surface, 0.25);
+            self.secondary_container = mix(self.surface, color, 0.16);
+            self.on_secondary_container = mix(color, rgb(0x11_18_27), 0.6);
+        } else {
+            self.primary_container = mix(self.bg, color, 0.28);
+            self.on_primary_container = mix(color, rgb(0xff_ff_ff), 0.65);
+            self.secondary = mix(color, rgb(0xff_ff_ff), 0.35);
+            self.secondary_container = mix(self.surface, color, 0.24);
+            self.on_secondary_container = mix(color, rgb(0xff_ff_ff), 0.72);
+        }
+        self
+    }
+
     /// Ukuran teks tipografi terskala.
     pub fn text(&self, style: TypeStyle) -> Pixels {
         px(f32::from(style.size) * self.scale)
@@ -199,6 +232,76 @@ impl Default for Theme {
     fn default() -> Self {
         Self::obsidian()
     }
+}
+
+/// Preset color palette aksen aplikasi.
+#[derive(Clone, Copy)]
+pub struct AccentPreset {
+    pub slug: &'static str,
+    pub label: &'static str,
+    pub color: u32,
+}
+
+pub const ACCENT_PRESETS: &[AccentPreset] = &[
+    AccentPreset {
+        slug: "cyan",
+        label: "Cyan",
+        color: 0x00_f0_ff,
+    },
+    AccentPreset {
+        slug: "emerald",
+        label: "Emerald",
+        color: 0x10_b9_81,
+    },
+    AccentPreset {
+        slug: "blue",
+        label: "Blue",
+        color: 0x3b_82_f6,
+    },
+    AccentPreset {
+        slug: "violet",
+        label: "Violet",
+        color: 0xa8_55_f7,
+    },
+    AccentPreset {
+        slug: "amber",
+        label: "Amber",
+        color: 0xf5_9e_0b,
+    },
+    AccentPreset {
+        slug: "rose",
+        label: "Rose",
+        color: 0xf4_3f_5e,
+    },
+    AccentPreset {
+        slug: "teal",
+        label: "Teal",
+        color: 0x14_b8_a6,
+    },
+];
+
+/// Parse warna hex `#RRGGBB` atau `RRGGBB`.
+pub fn parse_hex_color(text: &str) -> Option<Rgba> {
+    let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
+    if hex.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok().map(rgb)
+}
+
+/// Resolusi nama preset (`cyan`, `emerald`, ...) atau kode hex ke `Rgba`.
+pub fn resolve_accent(spec: &str) -> Option<Rgba> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(preset) = ACCENT_PRESETS
+        .iter()
+        .find(|p| p.slug.eq_ignore_ascii_case(trimmed) || p.label.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(rgb(preset.color));
+    }
+    parse_hex_color(trimmed)
 }
 
 /// Campur dua warna sRGB: `t=0` menghasilkan `a`, `t=1` menghasilkan `b`.
@@ -339,5 +442,15 @@ mod tests {
         assert!(typography::HEADLINE_LARGE.size > typography::TITLE_LARGE.size);
         assert!(typography::TITLE_LARGE.size > typography::BODY_LARGE.size);
         assert!(typography::BODY_LARGE.size > typography::LABEL_SMALL.size);
+    }
+
+    #[test]
+    fn accent_palette_preset_dan_hex() {
+        assert_eq!(resolve_accent("emerald"), Some(rgb(0x10_b9_81)));
+        assert_eq!(resolve_accent("#3b82f6"), Some(rgb(0x3b_82_f6)));
+        assert_eq!(resolve_accent("bukan-warna"), None);
+        let themed = Theme::obsidian().with_accent(Some("violet"));
+        assert_eq!(themed.primary, rgb(0xa8_55_f7));
+        assert_eq!(themed.accent, rgb(0xa8_55_f7));
     }
 }

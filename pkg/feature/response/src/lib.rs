@@ -612,21 +612,15 @@ impl Render for ResponseView {
                 ),
             );
 
-        let mut column = div()
+        let mut header = div()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
             .gap_2()
-            .flex_1()
-            .h_full()
-            .min_h_0()
-            .w_full()
-            .min_w_0()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
             .child(ui::section_title(&theme, "Response"));
-        // Header status/waktu/ukuran.
         if let Some(response) = &self.response {
-            column = column.child(
+            header = header.child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -653,6 +647,18 @@ impl Render for ResponseView {
                     )),
             );
         }
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_1()
+            .h_full()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(header);
         if self.loading {
             column = column.child(components::loading_state(&theme, "Mengirim request..."));
         }
@@ -671,9 +677,10 @@ impl Render for ResponseView {
             );
         }
         column = column.child(toolbar).child(
-            components::filled_text_field(&theme, "response-search", &{
+            components::outlined_text_field(&theme, "response-search", &{
                 let mut spec = TextField::new("Cari di body", &self.search, self.search_active);
                 spec.leading = Some(Icon::Search);
+                spec.compact = true;
                 spec
             })
             .on_mouse_down(

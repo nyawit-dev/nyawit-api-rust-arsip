@@ -211,6 +211,27 @@ pub fn open_in_browser(target: &str) -> Result<(), String> {
         .map_err(|error| format!("gagal membuka browser sistem: {error}"))
 }
 
+/// Buka folder di file explorer sistem (Explorer/Finder/xdg-open).
+pub fn open_folder_in_explorer(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|error| format!("gagal membuat folder {}: {error}", path.display()))?;
+    }
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("gagal membuka folder: {error}"))
+}
+
 /// Tulis HTML ke file sementara lalu buka di browser sistem;
 /// mengembalikan path file sementara itu.
 pub fn open_html_in_browser(html: &str, title: &str) -> Result<String, String> {

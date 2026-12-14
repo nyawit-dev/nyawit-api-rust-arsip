@@ -1,0 +1,5 @@
+# Mesin ini tidak punya Visual Studio Build Tools (link.exe), jadi
+# proyek memakai toolchain GNU yang sudah terpasang di rustup.
+# Rustup memilih toolchain ini otomatis saat berada di folder proyek.
+[toolchain]
+channel = "stable-x86_64-pc-windows-gnu"

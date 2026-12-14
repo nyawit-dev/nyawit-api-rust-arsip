@@ -11,7 +11,7 @@ use ::ui::icons::{icon, icon_size, Icon};
 use ::ui::style::{apply_shadow, bordered, bordered_top, ShadowKind};
 use ::ui::theme::{mix, state_layer, typography};
 use ::ui::Theme;
-use gpui::{div, prelude::*, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, px, Div, ElementId, SharedString, Stateful};
 
 /// Status bar bawah: kiri fleksibel terpotong ellipsis, kanan
 /// menyusut lebih dulu; tidak pernah mendorong layout jendela.
@@ -64,15 +64,14 @@ pub fn status_bar(
 }
 
 /// Satu tab request style aktif: ikon, judul terpotong ellipsis
-/// (maks 220px), titik dirty. Tab tidak menyusut di bar tab yang
-/// bisa di-scroll horizontal, jadi judul panjang tidak meremas
-/// tab lain.
+/// (maks 220px), titik dirty, dan tombol tutup kompak di dalam pill.
 pub fn request_tab(
     theme: &Theme,
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     title: &str,
     active: bool,
     dirty: bool,
+    close_button: Option<Stateful<Div>>,
 ) -> Stateful<Div> {
     let (bg, fg) = if active {
         (theme.secondary_container, theme.on_secondary_container)
@@ -88,10 +87,11 @@ pub fn request_tab(
         .gap_2()
         .flex_none()
         .min_w_0()
-        .max_w(gpui::px(220.))
-        .h(gpui::px(40.))
-        .px_3()
-        .rounded(gpui::px(theme.tokens().radius_nav))
+        .max_w(px(240.))
+        .h(px(36.))
+        .pl_3()
+        .pr(if close_button.is_some() { px(6.) } else { px(12.) })
+        .rounded(px(theme.tokens().radius_nav))
         .bg(bg)
         .text_color(fg)
         .font_family(theme.tokens().label_font())
@@ -117,6 +117,8 @@ pub fn request_tab(
         if active {
             row = apply_shadow(row, &theme.tokens(), theme, 1);
         }
+    } else if !active {
+        row = bordered(row, 1., theme.outline_variant);
     }
     if active && theme.tokens().shadow == ShadowKind::Neumorphic {
         row = apply_shadow(row, &theme.tokens(), theme, 1);
@@ -128,7 +130,44 @@ pub fn request_tab(
                 .child(components::dot_badge(theme.warning)),
         );
     }
+    if let Some(close) = close_button {
+        row = row.child(close);
+    }
     row
+}
+
+/// Tombol tutup kompak di dalam pill tab request.
+pub fn request_tab_close_button(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    active: bool,
+) -> Stateful<Div> {
+    let base = if active {
+        theme.secondary_container
+    } else {
+        theme.surface_container_low
+    };
+    let fg = if active {
+        theme.on_secondary_container
+    } else {
+        theme.on_surface_variant
+    };
+    let hover = mix(base, fg, state_layer::HOVER + 0.06);
+    components::with_tooltip(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .size(px(22.))
+            .rounded(px(theme.tokens().radius_chip.min(999.)))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(icon(Icon::Close, icon_size::SMALL, fg)),
+        theme,
+        "Tutup tab (Ctrl+W)",
+    )
 }
 
 /// Baris settings: label fleksibel (boleh membungkus) + switch

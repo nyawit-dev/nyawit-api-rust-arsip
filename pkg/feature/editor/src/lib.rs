@@ -10,7 +10,7 @@
 
 pub(crate) use ::ui::components::{self, ButtonVariant, TextField};
 pub(crate) use ::ui::Icon;
-pub(crate) use ::ui::{TextCursor, Theme};
+pub(crate) use ::ui::{apply_text_key, TextCursor, TextKeyOutcome, Theme};
 pub(crate) use domain::auth::{
     auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url,
 };
@@ -298,6 +298,7 @@ pub struct EditorView {
     pub(crate) gql_operation: GqlOperation,
     pub(crate) gql_selected: BTreeSet<String>,
     pub(crate) gql_selected_type: Option<String>,
+    pub(crate) available_vars: Vec<(String, String)>,
     pub(crate) active: Field,
     pub(crate) cursor: TextCursor,
     pub(crate) dirty: bool,

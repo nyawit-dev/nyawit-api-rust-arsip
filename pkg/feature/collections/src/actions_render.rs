@@ -238,7 +238,7 @@ impl CollectionsView {
                     .child(
                         self.small_button(
                             format!("act-fup-{index}-{path}"),
-                            Icon::ChevronDown,
+                            Icon::ChevronUp,
                             "Naik",
                         )
                         .on_mouse_down(
@@ -362,7 +362,7 @@ impl CollectionsView {
                     .child(
                         self.small_button(
                             format!("act-rup-{index}-{request}"),
-                            Icon::ChevronDown,
+                            Icon::ChevronUp,
                             "Naik",
                         )
                         .on_mouse_down(

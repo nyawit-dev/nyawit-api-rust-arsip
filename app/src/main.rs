@@ -91,6 +91,7 @@ pub(crate) use screen::{
 };
 #[allow(clippy::wildcard_imports)]
 pub(crate) use state::*;
+pub(crate) use sidebar::OverlayAlign;
 
 static DEEP_LINK_ARG: std::sync::OnceLock<Option<domain::DeepLink>> = std::sync::OnceLock::new();
 

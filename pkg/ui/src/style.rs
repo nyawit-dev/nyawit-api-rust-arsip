@@ -857,7 +857,7 @@ fn bordered_left<T: Styled>(element: T, width: f32, color: Rgba) -> T {
     element.border_color(color)
 }
 
-fn bordered_bottom<T: Styled>(element: T, width: f32, color: Rgba) -> T {
+pub fn bordered_bottom<T: Styled>(element: T, width: f32, color: Rgba) -> T {
     let element = match width.round() as i32 {
         1 => element.border_b_1(),
         2 => element.border_b_2(),
@@ -1227,22 +1227,42 @@ fn render_text_field(
     } else {
         theme.outline
     };
-    let mut field = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(if spec.compact { 40. } else { 56. }))
-        .h(px(if spec.compact { 40. } else { 56. }))
-        .px_4()
-        .py_2()
-        .text_color(theme.on_surface)
-        .font_family(if spec.mono || tokens.mono_labels {
-            font::MONO
-        } else {
-            font::SANS
-        })
-        .text_size(theme.text(typography::BODY_LARGE))
-        .line_height(theme.line(typography::BODY_LARGE));
+    let multiline = spec.multiline && !spec.compact;
+    let mut field = if multiline {
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .min_h(px(116.))
+            .max_h(px(260.))
+            .px_4()
+            .py_3()
+            .text_color(theme.on_surface)
+            .font_family(if spec.mono || tokens.mono_labels {
+                font::MONO
+            } else {
+                font::SANS
+            })
+            .text_size(theme.text(typography::BODY_MEDIUM))
+            .line_height(theme.line(typography::BODY_MEDIUM))
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_h(px(if spec.compact { 40. } else { 56. }))
+            .h(px(if spec.compact { 40. } else { 56. }))
+            .px_4()
+            .py_2()
+            .text_color(theme.on_surface)
+            .font_family(if spec.mono || tokens.mono_labels {
+                font::MONO
+            } else {
+                font::SANS
+            })
+            .text_size(theme.text(typography::BODY_LARGE))
+            .line_height(theme.line(typography::BODY_LARGE))
+    };
     field = match tokens.field {
         FieldKind::Outlined => {
             if filled {
@@ -1312,18 +1332,41 @@ fn render_text_field(
     } else {
         spec.value.to_string()
     };
-    field = field.child(
-        div()
+    if multiline {
+        let mut lines_col = div()
+            .id((id.clone(), 901usize))
             .flex_1()
             .min_w(px(0.))
-            .truncate()
-            .text_color(if placeholder {
-                theme.on_surface_variant
-            } else {
-                theme.on_surface
-            })
-            .child(SharedString::from(value)),
-    );
+            .max_h(px(236.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_0();
+        for line in value.split('\n') {
+            let shown_line = if line.is_empty() { " " } else { line };
+            lines_col = lines_col.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .text_color(theme.on_surface)
+                    .child(SharedString::from(shown_line.to_string())),
+            );
+        }
+        field = field.child(lines_col);
+    } else {
+        field = field.child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_color(if placeholder {
+                    theme.on_surface_variant
+                } else {
+                    theme.on_surface
+                })
+                .child(SharedString::from(value)),
+        );
+    }
     if spec.error {
         field = field.child(icon(Icon::Close, icon_size::MEDIUM, theme.error));
     }

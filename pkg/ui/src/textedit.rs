@@ -216,6 +216,137 @@ impl TextCursor {
     }
 }
 
+/// Hasil pemrosesan satu key event pada field teks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKeyOutcome {
+    /// Tidak ditangani (biarkan naik ke handler global / shortcut).
+    Ignored,
+    /// Kursor atau seleksi bergerak tanpa mengubah teks.
+    CursorMoved,
+    /// Teks berubah.
+    Changed,
+    /// Enter pada field satu baris.
+    Submit,
+    /// Escape ditekan.
+    Escape,
+}
+
+/// Terapkan event keyboard GPUI ke `(text, cursor)` lengkap dengan
+/// panah, Home/End, Delete/Backspace, Ctrl+A/C/X/V, dan AltGr (`ctrl+alt`).
+pub fn apply_text_key(
+    text: &mut String,
+    cursor: &mut TextCursor,
+    event: &gpui::KeyDownEvent,
+    multiline: bool,
+    cx: &mut gpui::App,
+) -> TextKeyOutcome {
+    let key = event.keystroke.key.as_str();
+    let modifiers = event.keystroke.modifiers;
+    cursor.clamp(text);
+
+    // Shortcut Ctrl/Cmd (bukan AltGr = ctrl+alt di Windows).
+    if (modifiers.control || modifiers.platform) && !modifiers.alt {
+        match key {
+            "a" => {
+                cursor.select_all(text);
+                return TextKeyOutcome::CursorMoved;
+            }
+            "c" => {
+                let copied = cursor
+                    .selected_text(text)
+                    .map_or_else(|| text.clone(), str::to_string);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                return TextKeyOutcome::CursorMoved;
+            }
+            "x" => {
+                if let Some(cut) = cursor.cut(text) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(cut));
+                    return TextKeyOutcome::Changed;
+                }
+                return TextKeyOutcome::CursorMoved;
+            }
+            "v" => {
+                if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let clean = if multiline {
+                        pasted
+                    } else {
+                        pasted.replace(['\r', '\n'], " ")
+                    };
+                    cursor.insert(text, &clean);
+                    return TextKeyOutcome::Changed;
+                }
+                return TextKeyOutcome::CursorMoved;
+            }
+            _ => return TextKeyOutcome::Ignored,
+        }
+    }
+
+    if modifiers.alt && !modifiers.control && event.keystroke.key_char.is_none() {
+        return TextKeyOutcome::Ignored;
+    }
+
+    let shift = modifiers.shift;
+    match key {
+        "backspace" => {
+            cursor.backspace(text);
+            TextKeyOutcome::Changed
+        }
+        "delete" => {
+            cursor.delete(text);
+            TextKeyOutcome::Changed
+        }
+        "left" => {
+            cursor.move_left(text, shift);
+            TextKeyOutcome::CursorMoved
+        }
+        "right" => {
+            cursor.move_right(text, shift);
+            TextKeyOutcome::CursorMoved
+        }
+        "up" => {
+            if !cursor.move_line(text, false, shift) {
+                cursor.move_home(text, shift);
+            }
+            TextKeyOutcome::CursorMoved
+        }
+        "down" => {
+            if !cursor.move_line(text, true, shift) {
+                cursor.move_end(text, shift);
+            }
+            TextKeyOutcome::CursorMoved
+        }
+        "home" => {
+            cursor.move_home(text, shift);
+            TextKeyOutcome::CursorMoved
+        }
+        "end" => {
+            cursor.move_end(text, shift);
+            TextKeyOutcome::CursorMoved
+        }
+        "enter" => {
+            if multiline {
+                cursor.insert(text, "\n");
+                TextKeyOutcome::Changed
+            } else {
+                TextKeyOutcome::Submit
+            }
+        }
+        "escape" => {
+            cursor.anchor = None;
+            TextKeyOutcome::Escape
+        }
+        _ => {
+            if let Some(ch) = &event.keystroke.key_char {
+                if !modifiers.control || modifiers.alt {
+                    cursor.insert(text, ch);
+                    return TextKeyOutcome::Changed;
+                }
+            }
+            TextKeyOutcome::Ignored
+        }
+    }
+}
+
 fn clamp_boundary(text: &str, pos: usize) -> usize {
     let mut pos = pos.min(text.len());
     while pos > 0 && !text.is_char_boundary(pos) {

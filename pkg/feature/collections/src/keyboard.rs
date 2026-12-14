@@ -4,6 +4,21 @@
 use crate::*;
 
 impl CollectionsView {
+    pub(crate) fn display_value(&self, field: ActiveField, value: &str) -> String {
+        if self.active == field {
+            self.cursor.render_marked(value)
+        } else {
+            value.to_string()
+        }
+    }
+
+    pub(crate) fn is_multiline_field(field: ActiveField) -> bool {
+        !matches!(
+            field,
+            ActiveField::None | ActiveField::Search | ActiveField::Import | ActiveField::Rename
+        )
+    }
+
     pub(crate) fn on_key(
         &mut self,
         event: &KeyDownEvent,
@@ -11,17 +26,7 @@ impl CollectionsView {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        // Panah atas/bawah + Enter: navigasi daftar request
-        // (putaran poles A); Ctrl+V tempel ke field aktif.
-        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform) && key == "v" {
-            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                if let Some(text) = self.active_text_mut() {
-                    text.push_str(&pasted);
-                }
-            }
-            cx.notify();
-            return;
-        }
+        // Panah atas/bawah di mode daftar/search: navigasi request.
         if matches!(key, "up" | "down")
             && matches!(self.active, ActiveField::None | ActiveField::Search)
         {
@@ -49,17 +54,41 @@ impl CollectionsView {
             cx.notify();
             return;
         }
-        match key {
-            "escape" => {
+        if key == "enter" && self.active == ActiveField::None {
+            if let Some(Node::Request(index, request_index)) = self.selected.clone() {
+                if let Some(collection) = self.collections.get(index).cloned() {
+                    if let Some(request) = collection.requests.get(request_index).cloned() {
+                        cx.emit(CollectionsEvent::Selected(
+                            Box::new(request),
+                            Box::new(collection),
+                        ));
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let multiline = Self::is_multiline_field(self.active);
+        let mut cursor = self.cursor;
+        let outcome = {
+            let Some(target) = self.active_text_mut() else {
+                if key == "escape" {
+                    self.renaming = false;
+                    cx.notify();
+                }
+                return;
+            };
+            apply_text_key(target, &mut cursor, event, multiline, cx)
+        };
+        self.cursor = cursor;
+        match outcome {
+            TextKeyOutcome::Ignored => return,
+            TextKeyOutcome::CursorMoved | TextKeyOutcome::Changed => {}
+            TextKeyOutcome::Escape => {
                 self.active = ActiveField::None;
                 self.renaming = false;
             }
-            "backspace" => {
-                if let Some(text) = self.active_text_mut() {
-                    text.pop();
-                }
-            }
-            "enter" => match self.active {
+            TextKeyOutcome::Submit => match self.active {
                 ActiveField::Import => {
                     if !self.import_path.trim().is_empty() {
                         cx.emit(CollectionsEvent::ImportCollection(
@@ -68,7 +97,7 @@ impl CollectionsView {
                     }
                 }
                 ActiveField::Rename => self.apply_rename(cx),
-                ActiveField::Search | ActiveField::None => {
+                ActiveField::Search => {
                     if let Some(Node::Request(index, request_index)) = self.selected.clone() {
                         if let Some(collection) = self.collections.get(index).cloned() {
                             if let Some(request) = collection.requests.get(request_index).cloned() {
@@ -80,21 +109,8 @@ impl CollectionsView {
                         }
                     }
                 }
-                _ => {
-                    if let Some(text) = self.active_text_mut() {
-                        text.push('\n');
-                    }
-                }
+                _ => {}
             },
-            _ => {
-                if let Some(text) = &event.keystroke.key_char {
-                    if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
-                        if let Some(target) = self.active_text_mut() {
-                            target.push_str(text);
-                        }
-                    }
-                }
-            }
         }
         cx.notify();
     }
@@ -114,6 +130,7 @@ impl CollectionsView {
         };
         self.renaming = true;
         self.active = ActiveField::Rename;
+        self.cursor = TextCursor::at_end(&self.rename_text);
         window.focus(&self.focus, cx);
         cx.notify();
     }

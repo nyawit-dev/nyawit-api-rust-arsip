@@ -118,23 +118,7 @@ impl EditorView {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
-                                        this.body_text = match this.body_kind {
-                                            BodyKind::Json => {
-                                                serde_json::from_str::<serde_json::Value>(
-                                                    &this.body_text,
-                                                )
-                                                .and_then(|value| {
-                                                    serde_json::to_string_pretty(&value)
-                                                })
-                                                .unwrap_or_else(|_| this.body_text.clone())
-                                            }
-                                            BodyKind::Xml | BodyKind::Soap => {
-                                                prettify_xml(&this.body_text)
-                                            }
-                                            _ => this.body_text.clone(),
-                                        };
-                                        this.dirty = true;
-                                        cx.notify();
+                                        this.prettify_body(cx);
                                     }),
                                 ),
                             ),

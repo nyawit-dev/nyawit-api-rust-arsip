@@ -4,7 +4,17 @@
 use crate::*;
 use ::ui::Component as _;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverlayAlign {
+    Start,
+    Center,
+    End,
+}
+
 impl Shell {
+    pub(crate) fn rail_width(&self) -> f32 {
+        if self.compact() { 68. } else { 80. }
+    }
     /// Lebar viewport < 1100: drawer sidebar otomatis ciut
     /// (rail saja) supaya panel utama tetap lega di 1024px.
     pub(crate) fn sidebar_collapsed(&self) -> bool {
@@ -48,7 +58,8 @@ impl Shell {
         &self,
         id: &'static str,
         modal: bool,
-        align_end: bool,
+        align: OverlayAlign,
+        left_inset: f32,
         top: f32,
         priority: usize,
         panel: gpui::Div,
@@ -76,28 +87,29 @@ impl Shell {
             );
         let mut layer = div()
             .id((id, 3usize))
-            .w(px(vw))
+            .w(px((vw - left_inset).max(200.)))
             .h(px(vh))
             .flex()
             .items_start()
             .pt(px(top))
-            .px_4()
-            .pb_4()
             .bg(scrim)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| on_close(this, cx)),
             )
             .child(panel);
-        layer = if align_end {
-            layer.justify_end()
-        } else {
-            layer.justify_center()
+        if left_inset == 0. {
+            layer = layer.px_4().pb_4();
+        }
+        layer = match align {
+            OverlayAlign::Start => layer.justify_start(),
+            OverlayAlign::Center => layer.justify_center(),
+            OverlayAlign::End => layer.justify_end(),
         };
         deferred(
             anchored()
                 .anchor(Anchor::TopLeft)
-                .position(point(px(0.), px(0.)))
+                .position(point(px(left_inset), px(0.)))
                 .snap_to_window()
                 .child(layer),
         )
@@ -134,9 +146,17 @@ impl Shell {
                 components::icon_button_tooltip(
                     &theme,
                     "sidebar-toggle",
-                    Icon::ChevronRight,
                     if collapsed {
-                        "Tampilkan panel"
+                        Icon::ChevronRight
+                    } else {
+                        Icon::ChevronLeft
+                    },
+                    if collapsed {
+                        if self.overlays.is_open(Overlay::Panel) {
+                            "Tutup panel"
+                        } else {
+                            "Tampilkan panel"
+                        }
                     } else {
                         "Ciutkan sidebar"
                     },
@@ -219,7 +239,7 @@ impl Shell {
             );
         bordered_right(
             div()
-                .w(px(if self.compact() { 68. } else { 80. }))
+                .w(px(self.rail_width()))
                 .flex_none()
                 .h_full()
                 .min_h_0()
@@ -430,6 +450,76 @@ impl Shell {
     /// sementara saat ciut (D2), tombol tutup menutup overlay.
     pub(crate) fn render_drawer(&self, overlay_mode: bool, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        let can_dock = overlay_mode && self.nav.viewport.0 >= 1100.;
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .flex_none()
+            .child(div().flex_none().child(icon(
+                Icon::Bolt,
+                icon_size::LARGE,
+                theme.primary,
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(theme.tokens().label_font())
+                    .text_size(theme.text(typography::TITLE_LARGE))
+                    .font_weight(theme.tokens().label_weight)
+                    .text_color(theme.on_surface)
+                    .child(SharedString::from(
+                        theme.tokens().transform_label("Nyawit API"),
+                    )),
+            );
+        if can_dock {
+            header = header.child(
+                components::icon_button_tooltip(
+                    &theme,
+                    "sidebar-pin",
+                    Icon::ChevronRight,
+                    "Sematkan sidebar",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.nav.sidebar_pref = Some(false);
+                        this.overlays.close(Overlay::Panel);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        header = header.child(
+            components::icon_button_tooltip(
+                &theme,
+                "sidebar-collapse",
+                if overlay_mode {
+                    Icon::Close
+                } else {
+                    Icon::ChevronLeft
+                },
+                if overlay_mode {
+                    "Tutup panel"
+                } else {
+                    "Ciutkan sidebar"
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if overlay_mode {
+                        this.overlays.close(Overlay::Panel);
+                    } else {
+                        this.nav.sidebar_pref = Some(true);
+                    }
+                    cx.notify();
+                }),
+            ),
+        );
         bordered_right(
             div()
                 .w(px(self.drawer_width()))
@@ -441,55 +531,7 @@ impl Shell {
                 .gap_3()
                 .p_4()
                 .bg(theme.surface_container_low)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        .flex_none()
-                        .child(div().flex_none().child(icon(
-                            Icon::Bolt,
-                            icon_size::LARGE,
-                            theme.primary,
-                        )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_family(theme.tokens().label_font())
-                                .text_size(theme.text(typography::TITLE_LARGE))
-                                .font_weight(theme.tokens().label_weight)
-                                .text_color(theme.on_surface)
-                                .child(SharedString::from(
-                                    theme.tokens().transform_label("Nyawit API"),
-                                )),
-                        )
-                        .child(
-                            components::icon_button_tooltip(
-                                &theme,
-                                "sidebar-collapse",
-                                Icon::ChevronRight,
-                                if overlay_mode {
-                                    "Tutup panel"
-                                } else {
-                                    "Ciutkan sidebar"
-                                },
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if overlay_mode {
-                                        this.overlays.close(Overlay::Panel);
-                                    } else {
-                                        this.nav.sidebar_pref = Some(true);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
+                .child(header)
                 .child(components::divider(&theme))
                 .child(self.render_drawer_body(cx)),
             theme.tokens().border_width.max(1.),

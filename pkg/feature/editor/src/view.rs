@@ -40,8 +40,9 @@ impl EditorView {
             gql_operation: GqlOperation::Query,
             gql_selected: BTreeSet::new(),
             gql_selected_type: None,
+            available_vars: Vec::new(),
             active: Field::Url,
-            cursor: TextCursor::default(),
+            cursor: TextCursor::at_end("https://httpbin.org/get"),
             dirty: false,
             focus: cx.focus_handle(),
         }
@@ -121,12 +122,21 @@ impl EditorView {
             value.to_string()
         }
     }
+    /// Daftar variabel aktif (nama, preview_nilai) dari shell untuk
+    /// autocomplete & preview `{{variabel}}` di URL dan field kode.
+    pub fn set_available_vars(&mut self, vars: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.available_vars = vars;
+        cx.notify();
+    }
+
     /// Prettify body JSON/XML (Alt+Shift+F dari shell).
     pub fn prettify_body(&mut self, cx: &mut Context<Self>) {
         self.body_text = match self.body_kind {
-            BodyKind::Json => serde_json::from_str::<serde_json::Value>(&self.body_text)
-                .and_then(|value| serde_json::to_string_pretty(&value))
-                .unwrap_or_else(|_| self.body_text.clone()),
+            BodyKind::Json | BodyKind::Raw | BodyKind::GraphQl => {
+                serde_json::from_str::<serde_json::Value>(&self.body_text)
+                    .and_then(|value| serde_json::to_string_pretty(&value))
+                    .unwrap_or_else(|_| self.body_text.clone())
+            }
             BodyKind::Xml | BodyKind::Soap => prettify_xml(&self.body_text),
             _ => self.body_text.clone(),
         };
@@ -212,6 +222,7 @@ impl EditorView {
         self.settings_text = settings_to_text(&request.settings);
         self.examples.clone_from(&request.examples);
         self.row_edit_target = None;
+        self.cursor = TextCursor::at_end(&self.url);
         self.dirty = false;
         cx.notify();
     }

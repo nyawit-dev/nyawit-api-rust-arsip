@@ -66,6 +66,32 @@ pub fn encode_form(rows: &[KeyValue]) -> String {
         .join("&")
 }
 
+/// Percent-encode komponen query sambil mempertahankan placeholder `{{...}}`
+/// agar substitusi variabel tidak rusak menjadi `%7B%7B...%7D%7D`.
+#[must_use]
+pub fn form_encode_preserving_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        let before = &rest[..start];
+        out.push_str(&form_encode(before));
+        let after_open = &rest[start..];
+        if let Some(end) = after_open.find("}}") {
+            let token_end = end + 2;
+            out.push_str(&after_open[..token_end]);
+            rest = &after_open[token_end..];
+        } else {
+            out.push_str(&form_encode(after_open));
+            rest = "";
+            break;
+        }
+    }
+    if !rest.is_empty() {
+        out.push_str(&form_encode(rest));
+    }
+    out
+}
+
 /// Tambah satu query param ke URL (menangani `?`, `&`, dan fragment).
 #[must_use]
 pub fn append_query_param(url: &str, key: &str, value: &str) -> String {
@@ -84,8 +110,8 @@ pub fn append_query_param(url: &str, key: &str, value: &str) -> String {
     };
     let mut out = format!(
         "{base}{separator}{}={}",
-        form_encode(key),
-        form_encode(value)
+        form_encode_preserving_vars(key),
+        form_encode_preserving_vars(value)
     );
     if let Some(frag) = fragment {
         out.push('#');
@@ -296,6 +322,11 @@ mod tests {
         assert_eq!(
             join_query(&base, &params),
             "https://a.b/users?q=sawit+hijau"
+        );
+        let var_params = vec![KeyValue::new("token", "{{apiToken}}")];
+        assert_eq!(
+            join_query("https://{{host}}/items", &var_params),
+            "https://{{host}}/items?token={{apiToken}}"
         );
     }
 

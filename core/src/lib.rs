@@ -28,8 +28,8 @@ pub use service::mock_server::{start_mock_server, MockServerHandle};
 pub use service::scripting::runner::{ScriptedResult, ScriptedRunner, SyncSender};
 pub use service::scripting::RquickJsScriptEngine;
 pub use service::system::{
-    check_latest_release, open_html_in_browser, open_in_browser, process_stats, run_shell_command,
-    ProcessStats, TerminalResult, UpdateInfo,
+    check_latest_release, open_folder_in_explorer, open_html_in_browser, open_in_browser,
+    process_stats, run_shell_command, ProcessStats, TerminalResult, UpdateInfo,
 };
 pub use service::watch::{load_dotenv, parse_dotenv, DataWatcher, WatchEvent};
 pub use service::{ai, git, logging, mock_server, net, oauth2, scripting, system, tls, watch};

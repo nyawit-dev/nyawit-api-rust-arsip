@@ -7,6 +7,7 @@ use ::ui::Component as _;
 impl Shell {
     pub(crate) fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
+        let can_close = self.workbench.tabs.items.len() > 1;
         // Strip tab: scroll horizontal, tab tidak menyusut;
         // tombol aksi di kanan selalu terlihat (flex_none).
         let mut tabs = div()
@@ -16,69 +17,66 @@ impl Shell {
             .items_center()
             .flex_1()
             .min_w_0()
-            .overflow_x_scroll()
-            .pb_1();
+            .overflow_x_scroll();
         for (index, tab) in self.workbench.tabs.items.iter().enumerate() {
             let (title, dirty) = {
                 let editor = tab.editor.read(cx);
                 (editor.title(), editor.is_dirty())
             };
+            let active = index == self.workbench.tabs.active;
+            let close_button = can_close.then(|| {
+                ui::request_tab_close_button(&theme, ("tab-close", index), active).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(index, cx);
+                    }),
+                )
+            });
             tabs = tabs.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        ui::request_tab(
-                            &theme,
-                            ("tab", index),
-                            &title,
-                            index == self.workbench.tabs.active,
-                            dirty,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.workbench.tabs.active = index;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        components::icon_button_tooltip(
-                            &theme,
-                            ("tab-close", index),
-                            Icon::Close,
-                            "Tutup tab (Ctrl+W)",
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| this.close_tab(index, cx)),
-                        ),
+                ui::request_tab(&theme, ("tab", index), &title, active, dirty, close_button)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.workbench.tabs.active = index;
+                            cx.notify();
+                        }),
                     ),
             );
         }
-        tabs = tabs.child(
+        let new_tab = if self.compact() {
             components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)")
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.add_tab(cx);
-                        this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
-                        cx.notify();
-                    }),
-                ),
-        );
-        div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .child(tabs)
-            .child(self.render_top_actions(cx))
+        } else {
+            components::button(
+                &theme,
+                "tab-new",
+                ButtonVariant::Text,
+                Some(Icon::Plus),
+                "Tab baru",
+            )
+        };
+        tabs = tabs.child(new_tab.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.add_tab(cx);
+                this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
+                cx.notify();
+            }),
+        ));
+        ::ui::style::bordered_bottom(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .pb_2()
+                .child(tabs)
+                .child(self.render_top_actions(cx)),
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
+        )
     }
 
     /// Aksi top bar ramping: Env + palette + overflow saja.
@@ -158,24 +156,29 @@ impl Shell {
     pub(crate) fn render_page_header(&self, route: Route, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let identity = page_screen(route).identity();
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .child(icon(identity.icon, icon_size::LARGE, theme.primary))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_lg()
-                    .text_color(theme.on_surface)
-                    .child(identity.title),
-            )
-            .child(self.render_top_actions(cx))
+        ::ui::style::bordered_bottom(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .pb_2()
+                .child(icon(identity.icon, icon_size::LARGE, theme.primary))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_lg()
+                        .text_color(theme.on_surface)
+                        .child(identity.title),
+                )
+                .child(self.render_top_actions(cx)),
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
+        )
     }
 
     pub(crate) fn setting_field(
