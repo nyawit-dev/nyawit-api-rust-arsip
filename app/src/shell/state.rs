@@ -86,15 +86,16 @@ pub(crate) enum PrefSection {
 }
 
 impl PrefSection {
-    pub(crate) fn all() -> [PrefSection; 9] {
+    /// Seksi yang ditampilkan: sederhana ala Bruno.
+    /// Ai/Beta disembunyikan bersama halamannya (v1.3.0);
+    /// variannya tetap ada untuk kompatibilitas deep link.
+    pub(crate) fn all() -> [PrefSection; 7] {
         [
             PrefSection::General,
             PrefSection::Display,
             PrefSection::Keybindings,
             PrefSection::Proxy,
             PrefSection::Certs,
-            PrefSection::Ai,
-            PrefSection::Beta,
             PrefSection::Cache,
             PrefSection::About,
         ]

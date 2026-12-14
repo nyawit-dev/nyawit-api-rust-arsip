@@ -585,3 +585,30 @@ build/tes/fixture import Bruno.
   env, settings, densitas); Development menutup gap;
   Review + QA mengulang verifikasi. Berhenti bila gap kosong
   atau tinggal batas platform.
+
+## Putaran perbandingan Bruno — Ronde 2 (cek ulang vs fork asli)
+Peran: UI/UX membandingkan dengan clone fork asli
+nyawit-dev/nyawit-api; Development menutup gap tersisa;
+Review memeriksa pengelompokan (pemetaan 23 file, risiko
+crate::* rendah); QA mengulang fmt/clippy/tes/check.
+### Yang dikerjakan
+- Gap ronde 1 yang sudah tertutup di v1.3.0 diverifikasi
+  ulang: tanpa rail, drawer Koleksi/Env/Cookie/Riwayat,
+  top bar Env+overflow, sub-tab editor urutan Bruno,
+  densitas rapat, status bar minimal.
+- Seksi Settings AI/Beta disembunyikan (7 seksi tampil:
+  General/Display/Keybindings/Proxy/Certs/Cache/About).
+- QA: fmt bersih, clippy pedantic -D warnings bersih,
+  168 tes lulus, cargo check -p app bersih.
+### Kendala
+- Fork asli sendiri punya AI/Mock/Specs/Git/Devtools;
+  menyembunyikannya adalah keputusan penyederhanaan Tuan,
+  bukan karena fork tidak punya. Kode halaman tetap ada
+  (tidak ditampilkan) sampai Tuan memutuskan hapus total.
+- Perbandingan visual piksel-per-piksel tidak mungkin di
+  VM headless; gap densitas/typografi final menunggu
+  tangkapan layar v1.3.0 dari Tuan.
+### Berikutnya
+- Ronde 3 setelah tangkapan layar Tuan: bandingkan sidebar,
+  tab, editor, response, env, settings vs fork asli;
+  tutup gap; ulangi sampai gap kosong/batas platform.
