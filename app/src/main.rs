@@ -59,6 +59,7 @@ pub(crate) use crate::di::AppContainer;
 
 mod di;
 mod route;
+mod screen;
 mod ui;
 
 pub(crate) use route::{BetaGate, PanelRoute, Route, SidebarSection, Surface, MODE_TABLE};
@@ -83,6 +84,8 @@ mod workbench;
 mod workspace;
 
 #[allow(clippy::wildcard_imports)]
+pub(crate) use screen::{page_screen, AiIntent, Navigator, SettingsScreen, TabNavigator};
+#[allow(clippy::wildcard_imports)]
 pub(crate) use state::*;
 
 fn main() {
@@ -101,6 +104,7 @@ fn main() {
                     .read(cx)
                     .workbench
                     .tabs
+                    .items
                     .first()
                     .map(|tab| tab.editor.read(cx).focus_handle());
                 if let Some(focus) = focus {

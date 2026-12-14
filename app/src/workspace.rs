@@ -245,7 +245,7 @@ impl Shell {
         if source.trim().is_empty() {
             self.status_left =
                 "sumber OpenAPI kosong; isi openapi=<url|file> di settings Lanjutan".into();
-            self.nav.section = SidebarSection::Specs;
+            self.nav.go(SidebarSection::Specs);
             cx.notify();
             return;
         }
@@ -290,7 +290,7 @@ impl Shell {
                 match result {
                     Ok(lines) => {
                         this.specs.lines = lines;
-                        this.nav.section = SidebarSection::Specs;
+                        this.nav.go(SidebarSection::Specs);
                         this.status_left =
                             this.specs.lines.first().cloned().unwrap_or_default().into();
                         this.push_log(&format!(

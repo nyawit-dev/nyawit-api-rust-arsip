@@ -4,6 +4,15 @@
 use crate::*;
 
 impl Shell {
+    /// Satu pintu intent layar AI (Voyager `ScreenModel` intent).
+    pub(crate) fn dispatch_ai(&mut self, intent: AiIntent, cx: &mut Context<Self>) {
+        match intent {
+            AiIntent::Send(kind) => self.ai_send(kind, cx),
+            AiIntent::Test => self.ai_test(cx),
+            AiIntent::ApplyCode => self.ai_apply_code(cx),
+        }
+    }
+
     pub(crate) fn ai_provider(&self) -> domain::AiProvider {
         domain::AiProvider {
             endpoint: self.ai.endpoint_text.trim().to_string(),
@@ -54,7 +63,8 @@ impl Shell {
         let active_request = self
             .workbench
             .tabs
-            .get(self.workbench.active_tab)
+            .items
+            .get(self.workbench.tabs.active)
             .map(|tab| tab.editor.read(cx).build_request());
         let script = active_request.as_ref().map_or_else(String::new, |request| {
             if !request.tests_script.trim().is_empty() {
@@ -163,7 +173,7 @@ impl Shell {
             return;
         };
         let code = domain::extract_code_block(&reply);
-        if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             let editor = tab.editor.clone();
             let mut request = editor.read(cx).build_request();
             request.post_response_script = code;

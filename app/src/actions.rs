@@ -96,7 +96,7 @@ impl Shell {
                 cx.notify();
             }
             PaletteAction::OpenCollection(name) => {
-                self.nav.section = SidebarSection::Collections;
+                self.nav.go(SidebarSection::Collections);
                 self.session.push_recent(&name);
                 self.status_left = format!("collection {name}").into();
                 cx.notify();
@@ -139,7 +139,7 @@ impl Shell {
             .and_then(|uc| uc.execute_list().ok())
             .unwrap_or_default();
         if envs.is_empty() {
-            self.nav.section = SidebarSection::Environments;
+            self.nav.go(SidebarSection::Environments);
             self.status_left = "belum ada environment".into();
             cx.notify();
             return;
@@ -230,13 +230,13 @@ impl Shell {
     ) {
         match action {
             AppAction::SendRequest => {
-                if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+                if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
                     let request = tab.editor.read(cx).build_request();
                     self.send_request(&request, cx);
                 }
             }
             AppAction::SaveRequest => {
-                if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+                if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
                     let request = tab.editor.read(cx).build_request();
                     self.save_request(&request, cx);
                 }
@@ -244,55 +244,46 @@ impl Shell {
             AppAction::SaveAll => self.save_all_tabs(cx),
             AppAction::NewTab | AppAction::NewRequest => {
                 self.add_tab(cx);
-                self.workbench.active_tab = self.workbench.tabs.len() - 1;
+                self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
                 self.persist_session(cx);
                 cx.notify();
             }
-            AppAction::CloseTab => self.close_tab(self.workbench.active_tab, cx),
+            AppAction::CloseTab => self.close_tab(self.workbench.tabs.active, cx),
             AppAction::CloseOtherTabs => {
-                while self.workbench.tabs.len() > 1 {
-                    let index = usize::from(self.workbench.active_tab == 0);
-                    let before = self.workbench.tabs.len();
+                while self.workbench.tabs.items.len() > 1 {
+                    let index = usize::from(self.workbench.tabs.active == 0);
+                    let before = self.workbench.tabs.items.len();
                     self.close_tab(index, cx);
-                    if self.workbench.tabs.len() == before {
+                    if self.workbench.tabs.items.len() == before {
                         break;
                     }
                 }
-                self.workbench.active_tab = 0;
+                self.workbench.tabs.active = 0;
                 cx.notify();
             }
             AppAction::ReopenClosedTab => self.reopen_closed_tab(cx),
             AppAction::NextTab => {
-                if !self.workbench.tabs.is_empty() {
-                    self.workbench.active_tab =
-                        (self.workbench.active_tab + 1) % self.workbench.tabs.len();
-                }
+                self.workbench.tabs.next();
                 cx.notify();
             }
             AppAction::PreviousTab => {
-                if !self.workbench.tabs.is_empty() {
-                    self.workbench.active_tab =
-                        (self.workbench.active_tab + self.workbench.tabs.len() - 1)
-                            % self.workbench.tabs.len();
-                }
+                self.workbench.tabs.previous();
                 cx.notify();
             }
             AppAction::GoToTab(index) => {
                 let index = usize::from(index).saturating_sub(1);
-                if index < self.workbench.tabs.len() {
-                    self.workbench.active_tab = index;
-                }
+                self.workbench.tabs.select(index);
                 cx.notify();
             }
             AppAction::CommandPalette => self.open_palette(window, cx),
             AppAction::SidebarSearch => {
-                self.nav.section = SidebarSection::Collections;
+                self.nav.go(SidebarSection::Collections);
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_search(window, cx));
                 cx.notify();
             }
             AppAction::Import => {
-                self.nav.section = SidebarSection::Collections;
+                self.nav.go(SidebarSection::Collections);
                 let view = self.panels.collections.clone();
                 view.update(cx, |view, cx| view.focus_import(window, cx));
                 self.status_left = "tulis path file/folder import lalu Enter".into();
@@ -300,27 +291,27 @@ impl Shell {
             }
             AppAction::CycleEnvironment => self.cycle_environment(cx),
             AppAction::Environments => {
-                self.nav.section = SidebarSection::Environments;
+                self.nav.go(SidebarSection::Environments);
                 cx.notify();
             }
             AppAction::Collections => {
-                self.nav.section = SidebarSection::Collections;
+                self.nav.go(SidebarSection::Collections);
                 cx.notify();
             }
             AppAction::Runner => {
-                self.nav.section = SidebarSection::Runner;
+                self.nav.go(SidebarSection::Runner);
                 cx.notify();
             }
             AppAction::MockServer => {
-                self.nav.section = SidebarSection::Mock;
+                self.nav.go(SidebarSection::Mock);
                 cx.notify();
             }
             AppAction::Cookies => {
-                self.nav.section = SidebarSection::Cookies;
+                self.nav.go(SidebarSection::Cookies);
                 cx.notify();
             }
             AppAction::History => {
-                self.nav.section = SidebarSection::History;
+                self.nav.go(SidebarSection::History);
                 cx.notify();
             }
             AppAction::Preferences => {
@@ -349,7 +340,7 @@ impl Shell {
                 cx.notify();
             }
             AppAction::Prettify => {
-                if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+                if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
                     let editor = tab.editor.clone();
                     editor.update(cx, feature_editor::EditorView::prettify_body);
                 }
@@ -383,23 +374,23 @@ impl Shell {
                 self.export_current_collection(migration::ExportFormat::OpenCollection, cx);
             }
             AppAction::WorkspaceHome => {
-                self.nav.section = SidebarSection::Home;
+                self.nav.go(SidebarSection::Home);
                 cx.notify();
             }
             AppAction::GitStudio => {
-                self.nav.section = SidebarSection::Git;
+                self.nav.go(SidebarSection::Git);
                 cx.notify();
             }
             AppAction::ApiSpecs => {
-                self.nav.section = SidebarSection::Specs;
+                self.nav.go(SidebarSection::Specs);
                 cx.notify();
             }
             AppAction::AiAssistant => {
-                self.nav.section = SidebarSection::Ai;
+                self.nav.go(SidebarSection::Ai);
                 cx.notify();
             }
             AppAction::Devtools => {
-                self.nav.section = SidebarSection::Devtools;
+                self.nav.go(SidebarSection::Devtools);
                 cx.notify();
             }
             AppAction::About => {
@@ -467,6 +458,11 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        if modifiers.alt && event.keystroke.key == "left" {
+            self.go_back(cx);
+            cx.stop_propagation();
+            return;
+        }
         // D7: Ctrl+Shift+1..9 navigasi halaman/panel (registry).
         if modifiers.control && modifiers.shift && !modifiers.alt {
             if let Some(digit) = event
@@ -491,13 +487,15 @@ impl Shell {
                 0 => self
                     .workbench
                     .tabs
-                    .get(self.workbench.active_tab)
+                    .items
+                    .get(self.workbench.tabs.active)
                     .map(|tab| tab.editor.read(cx).focus_handle()),
                 1 => Some(self.panels.collections.read(cx).focus_handle()),
                 2 => self
                     .workbench
                     .tabs
-                    .get(self.workbench.active_tab)
+                    .items
+                    .get(self.workbench.tabs.active)
                     .map(|tab| tab.response.read(cx).focus_handle()),
                 _ => Some(self.panels.history.read(cx).focus_handle()),
             };

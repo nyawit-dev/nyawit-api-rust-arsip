@@ -11,7 +11,7 @@ impl Shell {
         config: WsConfig,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.workbench.tabs.get_mut(index) else {
+        let Some(tab) = self.workbench.tabs.items.get_mut(index) else {
             return;
         };
         if let Some(handle) = tab.ws_handle.take() {
@@ -58,6 +58,7 @@ impl Shell {
                             if let Some(tab) = this
                                 .workbench
                                 .tabs
+                                .items
                                 .iter_mut()
                                 .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
                             {
@@ -99,6 +100,7 @@ impl Shell {
                             if let Some(tab) = this
                                 .workbench
                                 .tabs
+                                .items
                                 .iter_mut()
                                 .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
                             {
@@ -131,7 +133,7 @@ impl Shell {
     pub(crate) fn start_sse(&mut self, index: usize, cx: &mut Context<Self>) {
         let environment = self.active_environment();
         let collection_auth = self.workspace.collection_auth.clone();
-        let Some(tab) = self.workbench.tabs.get_mut(index) else {
+        let Some(tab) = self.workbench.tabs.items.get_mut(index) else {
             return;
         };
         if tab.sse_stop.is_some() {
@@ -186,6 +188,7 @@ impl Shell {
                             if let Some(tab) = this
                                 .workbench
                                 .tabs
+                                .items
                                 .iter_mut()
                                 .find(|tab| tab.response.entity_id() == response.entity_id())
                             {
@@ -225,7 +228,7 @@ impl Shell {
         .detach();
     }
     pub(crate) fn stop_sse(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(tab) = self.workbench.tabs.get_mut(index) {
+        if let Some(tab) = self.workbench.tabs.items.get_mut(index) {
             if let Some(stop) = tab.sse_stop.take() {
                 stop.store(true, Ordering::Relaxed);
             }
@@ -288,7 +291,7 @@ impl Shell {
         list_only: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.workbench.tabs.get(index) else {
+        let Some(tab) = self.workbench.tabs.items.get(index) else {
             return;
         };
         let grpc_view = tab.grpc.clone();

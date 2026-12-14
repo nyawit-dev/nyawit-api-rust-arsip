@@ -1,5 +1,6 @@
 //! Modul: `settings_render` (pecahan main.rs tahap 2, mekanis).
 
+use crate::screen::Screen as _;
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
 
@@ -15,7 +16,7 @@ impl Shell {
                 components::filter_chip(
                     &theme,
                     ("pref-section", index),
-                    section.label(),
+                    SettingsScreen { section }.identity().title,
                     self.settings_ui.pref_section == section,
                 )
                 .on_mouse_down(
@@ -675,7 +676,7 @@ impl Shell {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
-                                        this.nav.section = SidebarSection::Ai;
+                                        this.nav.go(SidebarSection::Ai);
                                         this.overlays.settings_open = false;
                                         cx.notify();
                                     }),

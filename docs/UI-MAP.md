@@ -113,12 +113,21 @@ data. 3. Pindah halaman termudah ke kontrak screen. 4. Settings nested
 stack. 5. WorkbenchState + identitas dokumen. 6. Overlay tumpukan.
 7. Restore + deep link. Jangan mulai dari navigator.
 
-## 13. Padanan Voyager
+## 13. Padanan Voyager (diterapkan v1.2.0)
 
-Route registry=Screen+Navigator; surface=Navigator.current; screen
-model=ScreenModel; intent=method ScreenModel; settings nested=nested
-Navigator; panel=slot scaffold; workbench=TabNavigator; overlays=dialog
-host; notify=rekombinasi.
+| Voyager | Rust/GPUI di sini |
+|---|---|
+| `class XScreen : Screen` | struct + `impl Screen` (`app/src/screen.rs`): Home/Mock/Git/Specs/AI/Devtools + `SettingsScreen` per seksi |
+| `ScreenModel` | associated type `Model` = state per layar (`AiState`, `SpecState`, `DevtoolsState`, `WorkspaceState`, `SettingsUiState`, `ServiceState`, `PanelViews`) |
+| intent | associated type `Intent`; contoh nyata `AiIntent` + `Shell::dispatch_ai` satu pintu |
+| `Navigator` | `Navigator<SidebarSection>` stack push/pop/replace di `NavState`; Alt+Kiri pop; registry `MODE_TABLE` + `page_screen(route)` |
+| `TabNavigator` | `TabNavigator<Tab>` di `WorkbenchState` (select/next/previous) |
+| nested Navigator | `Navigator<PrefSection>` di Settings (tahap 6) |
+| dialog host | `OverlayHost<Overlay>` tumpukan, Esc tutup teratas (tahap 4) |
+| lifecycle | `on_enter/on_exit/on_dispose` dipanggil `navigate()`/`go_back()` |
+| komponen class | struct builder di `pkg/ui/src/component.rs` (`Button`, `NavRailItem`, `Chip`, `SectionTitle`, `EmptyState`) di atas trait `Component`; komponen khas feature tetap di feature-nya |
+| `Content()` | `Screen::render(&self, shell, cx)` |
+| rekombinasi | `cx.notify()` GPUI |
 
 ## 14. Keputusan (diambil 2026-12-14)
 

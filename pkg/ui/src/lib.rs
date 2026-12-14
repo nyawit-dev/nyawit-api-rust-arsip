@@ -13,6 +13,7 @@
 //! domain/core: fitur yang bergantung padanya, bukan sebaliknya.
 //! Katalog: docs/COMPONENTS.md.
 
+pub mod component;
 pub mod components;
 pub mod icons;
 pub mod style;
@@ -28,3 +29,5 @@ pub use icons::Icon;
 pub use style::{all_styles, style_of, NavPlacement, StyleId, StyleTokens, ThemeStyle};
 pub use textedit::TextCursor;
 pub use theme::Theme;
+
+pub use component::{Button, Chip, Component, EmptyState, NavRailItem, SectionTitle};

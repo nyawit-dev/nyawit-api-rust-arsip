@@ -54,7 +54,7 @@ impl Shell {
                 components::error_banner(&theme, "ai-error-retry", &self.ai.status.clone(), true)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.ai_send("chat", cx)),
+                        cx.listener(|this, _, _, cx| this.dispatch_ai(AiIntent::Send("chat"), cx)),
                     ),
             );
         }
@@ -101,7 +101,9 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_send("chat", cx)),
+                            cx.listener(|this, _, _, cx| {
+                                this.dispatch_ai(AiIntent::Send("chat"), cx);
+                            }),
                         ),
                     )
                     .child(
@@ -114,7 +116,9 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_send("generate", cx)),
+                            cx.listener(|this, _, _, cx| {
+                                this.dispatch_ai(AiIntent::Send("generate"), cx);
+                            }),
                         ),
                     )
                     .child(
@@ -127,7 +131,9 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_send("explain", cx)),
+                            cx.listener(|this, _, _, cx| {
+                                this.dispatch_ai(AiIntent::Send("explain"), cx);
+                            }),
                         ),
                     )
                     .child(
@@ -140,7 +146,9 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_send("fix", cx)),
+                            cx.listener(|this, _, _, cx| {
+                                this.dispatch_ai(AiIntent::Send("fix"), cx);
+                            }),
                         ),
                     )
                     .child(
@@ -153,7 +161,7 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_apply_code(cx)),
+                            cx.listener(|this, _, _, cx| this.dispatch_ai(AiIntent::ApplyCode, cx)),
                         ),
                     )
                     .child(
@@ -166,7 +174,7 @@ impl Shell {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, cx| this.ai_test(cx)),
+                            cx.listener(|this, _, _, cx| this.dispatch_ai(AiIntent::Test, cx)),
                         ),
                     ),
             );

@@ -412,3 +412,21 @@ graphql_render/render_root, maks 293); collections 1.984 -> 135
 tree_render/settings_render/render_root). Perilaku sama.
 Berikutnya: putaran Voyager (Screen/Navigator/komponen struct),
 lalu tahap 3 drawer/top bar.
+
+## Putaran Voyager: Screen/Navigator/komponen struct
+Diubah: trait `Screen` (identity route/title/icon/shortcut/gate,
+associated Model=ScreenModel + Intent, render, lifecycle
+on_enter/on_exit/on_dispose) di app/src/screen.rs; struct per
+halaman Home/Mock/Git/Specs/AI/Devtools + SettingsScreen per
+seksi, terdaftar lewat page_screen(route)+MODE_TABLE; render
+halaman lewat struct Screen; navigate()/go_back() memanggil
+lifecycle; `Navigator<T>` stack (Alt+Kiri pop) menggantikan
+field section; `TabNavigator<Tab>` workbench (select/next/
+previous dipakai aksi tab); `OverlayHost<T>` disiapkan tahap 4;
+AiIntent+dispatch_ai satu pintu. pkg/ui/src/component.rs:
+trait Component + struct builder Button/NavRailItem/Chip/
+SectionTitle/EmptyState (disabled opacity+tab_index -1, aktif
+tab_index 0), dipakai rail + halaman beta. Pemetaan Voyager->
+Rust didokumentasikan di docs/UI-MAP.md §13 + README arsitektur,
+komentar belajar Bahasa Indonesia di definisi kontrak.
+Berikutnya: tahap 3 drawer/top bar/konten penuh.

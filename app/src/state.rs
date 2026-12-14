@@ -78,6 +78,20 @@ impl PrefSection {
         }
     }
 
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            PrefSection::General => "general",
+            PrefSection::Display => "display",
+            PrefSection::Keybindings => "keybindings",
+            PrefSection::Proxy => "proxy",
+            PrefSection::Certs => "certs",
+            PrefSection::Ai => "ai",
+            PrefSection::Beta => "beta",
+            PrefSection::Cache => "cache",
+            PrefSection::About => "about",
+        }
+    }
+
     pub(crate) fn from_label(label: &str) -> PrefSection {
         PrefSection::all()
             .into_iter()
@@ -151,9 +165,8 @@ pub(crate) enum SplitDrag {
 
 /// State navigasi (Voyager Navigator nanti di tahap 6):
 /// mode rail aktif + preferensi drawer/viewport.
-#[derive(Clone, Copy)]
 pub(crate) struct NavState {
-    pub(crate) section: SidebarSection,
+    pub(crate) navigator: Navigator<SidebarSection>,
     pub(crate) sidebar_pref: Option<bool>,
     pub(crate) viewport: (f32, f32),
     pub(crate) focus_cycle: usize,
@@ -162,8 +175,17 @@ pub(crate) struct NavState {
 
 /// Dokumen tab workbench (`TabNavigator` ala Voyager).
 pub(crate) struct WorkbenchState {
-    pub(crate) tabs: Vec<Tab>,
-    pub(crate) active_tab: usize,
+    pub(crate) tabs: TabNavigator<Tab>,
+}
+
+impl NavState {
+    pub(crate) fn current(&self) -> SidebarSection {
+        *self.navigator.current()
+    }
+
+    pub(crate) fn go(&mut self, mode: SidebarSection) {
+        self.navigator.push(mode);
+    }
 }
 
 /// Entity view panel drawer (dimiliki shell, dirender panel).

@@ -106,7 +106,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.overlays.env_menu_open = false;
-                        this.nav.section = SidebarSection::Environments;
+                        this.nav.go(SidebarSection::Environments);
                         if this.sidebar_collapsed() {
                             this.nav.sidebar_pref = Some(false);
                         }

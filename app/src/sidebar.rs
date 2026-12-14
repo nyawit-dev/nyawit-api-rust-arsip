@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
+use ::ui::Component as _;
 
 impl Shell {
     /// Lebar viewport < 1100: drawer sidebar otomatis ciut
@@ -95,7 +96,7 @@ impl Shell {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let section = self.nav.section;
+        let section = self.nav.current();
         let panel = section.panel();
         let collapsed = self.sidebar_collapsed();
         // Rail: sempit + bisa di-scroll vertikal, jadi 13 item
@@ -155,23 +156,19 @@ impl Shell {
         for info in MODE_TABLE {
             let candidate = info.mode;
             rail = rail.child(
-                components::navigation_rail_item(
-                    &theme,
-                    format!("rail-{}", info.id),
-                    info.icon,
-                    info.label,
-                    section == candidate,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.navigate(candidate, cx);
-                        if this.sidebar_collapsed() {
-                            this.nav.sidebar_pref = Some(false);
-                            cx.notify();
-                        }
-                    }),
-                ),
+                ::ui::NavRailItem::new(format!("rail-{}", info.id), info.icon, info.label)
+                    .active(section == candidate)
+                    .render(&theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.navigate(candidate, cx);
+                            if this.sidebar_collapsed() {
+                                this.nav.sidebar_pref = Some(false);
+                                cx.notify();
+                            }
+                        }),
+                    ),
             );
         }
         rail = rail.child(components::divider(&theme)).child(

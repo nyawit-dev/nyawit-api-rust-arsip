@@ -114,7 +114,7 @@ impl Shell {
         let _ = storage.save_mocks(&mocks);
         let view = self.panels.mock.clone();
         view.update(cx, |view, cx| view.set_mocks(mocks, cx));
-        self.nav.section = SidebarSection::Mock;
+        self.nav.go(SidebarSection::Mock);
         self.status_left = format!("mock {name} dibuat ({routes} route)").into();
         cx.notify();
     }

@@ -47,11 +47,11 @@ impl Render for Shell {
         if self.services.runner_running {
             content = content.child(components::loading_state(&theme, "Runner berjalan..."));
         }
-        let surface = self.nav.section.surface();
+        let surface = self.nav.current().surface();
         if let Surface::Page(route) = surface {
             if let Some(gate) = self
                 .nav
-                .section
+                .current()
                 .info()
                 .gate
                 .filter(|gate| !self.gate_enabled(*gate))
@@ -59,16 +59,10 @@ impl Render for Shell {
                 let _ = gate;
                 content = content.child(self.render_beta_disabled(route, cx));
             } else {
-                content = content.child(match route {
-                    Route::Home => self.render_home(cx),
-                    Route::Git => div().child(self.panels.git.clone()),
-                    Route::Specs => self.render_specs(cx),
-                    Route::Ai => self.render_ai(cx),
-                    Route::Devtools => self.render_devtools(cx),
-                    Route::Mock => div().child(self.panels.mock.clone()),
-                });
+                // Render lewat struct Screen terdaftar (Voyager).
+                content = content.child(page_screen(route).render(self, cx));
             }
-        } else if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+        } else if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             content = content
                 .child(div().w_full().min_w_0().child(tab.editor.clone()))
                 .child(

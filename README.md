@@ -128,6 +128,28 @@ sebenarnya adalah layout di atas.
 | `pkg/cli/` | Kirim request / jalankan collection dari terminal, cocok untuk CI; `src/di.rs` composition root-nya | parsing argumen, `ExitCode`, `#[tokio::main]`, DI manual |
 | `app/` | Shell: merakit fitur, menghubungkan event, status bar (`src/ui.rs`); `src/di.rs` composition root-nya | composition root, background executor, DI manual |
 
+### UI ala Voyager (Compose Multiplatform) -> Rust/GPUI
+
+Komponen dan layar dibungkus "class" seperti Voyager; di Rust
+padanannya struct + trait impl + Entity GPUI:
+
+| Voyager (Kotlin) | Rust di sini | Di mana |
+|---|---|---|
+| `class HomeScreen : Screen` | `struct HomeScreen` + `impl Screen` | `app/src/screen.rs` |
+| `ScreenModel` | associated type `Model` (state per layar, mis. `AiState`) | `app/src/state.rs` |
+| intent/event UI | associated type `Intent` + dispatch satu pintu (mis. `AiIntent`) | `app/src/screen.rs`, `app/src/ai.rs` |
+| `Navigator` (push/pop) | `Navigator<T>` stack; Alt+Kiri = pop | `app/src/screen.rs` |
+| `TabNavigator` | `TabNavigator<Tab>` workbench dokumen | `app/src/screen.rs` |
+| dialog host | `OverlayHost<T>` tumpukan overlay, Esc tutup teratas | `app/src/screen.rs` |
+| lifecycle `onDispose` dll | `on_enter/on_exit/on_dispose` pada trait `Screen` | `app/src/screen.rs` |
+| `@Composable fun Content()` | `fn render(&self, shell, cx) -> Div` | trait `Screen` |
+| komponen class + props | struct builder `Button::new(..).icon(..).disabled(..).render(&theme)` | `pkg/ui/src/component.rs` |
+| registry screen | `MODE_TABLE` mode->(surface,panel) + `page_screen(route)` | `app/src/route.rs` |
+
+Setiap halaman (Home/Mock/Git/Specs/AI/Devtools + seksi Settings)
+adalah satu struct `Screen` terdaftar; menambah halaman = satu
+baris registry + satu struct Screen + satu render fn.
+
 ### Aturan UI
 
 **UI tinggal di feature; `pkg/ui` hanya yang dipakai bersama.**

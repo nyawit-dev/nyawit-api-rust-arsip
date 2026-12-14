@@ -19,7 +19,7 @@ impl Shell {
             .min_w_0()
             .overflow_x_scroll()
             .pb_1();
-        for (index, tab) in self.workbench.tabs.iter().enumerate() {
+        for (index, tab) in self.workbench.tabs.items.iter().enumerate() {
             let (title, dirty) = {
                 let editor = tab.editor.read(cx);
                 (editor.title(), editor.is_dirty())
@@ -35,13 +35,13 @@ impl Shell {
                             &theme,
                             ("tab", index),
                             &title,
-                            index == self.workbench.active_tab,
+                            index == self.workbench.tabs.active,
                             dirty,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.workbench.active_tab = index;
+                                this.workbench.tabs.active = index;
                                 cx.notify();
                             }),
                         ),
@@ -66,7 +66,7 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.add_tab(cx);
-                        this.workbench.active_tab = this.workbench.tabs.len() - 1;
+                        this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
                         cx.notify();
                     }),
                 ),

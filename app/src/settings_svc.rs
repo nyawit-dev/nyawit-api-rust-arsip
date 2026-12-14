@@ -188,7 +188,7 @@ impl Shell {
         self.panels
             .cookies
             .update(cx, |view, cx| view.set_theme(theme, cx));
-        for tab in &self.workbench.tabs {
+        for tab in &self.workbench.tabs.items {
             tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
             tab.response
                 .update(cx, |view, cx| view.set_theme(theme, cx));
@@ -260,7 +260,7 @@ impl Shell {
     }
     pub(crate) fn pick_body_file(index: usize, cx: &mut Context<Self>) {
         Self::pick_path(false, "Pilih file upload", cx, move |this, path, cx| {
-            if let Some(tab) = this.workbench.tabs.get(index) {
+            if let Some(tab) = this.workbench.tabs.items.get(index) {
                 let editor = tab.editor.clone();
                 editor.update(cx, |view, cx| view.set_body_file_path(path, cx));
             }
@@ -269,7 +269,7 @@ impl Shell {
     }
     pub(crate) fn pick_proto_file(index: usize, cx: &mut Context<Self>) {
         Self::pick_path(false, "Pilih file .proto", cx, move |this, path, cx| {
-            if let Some(tab) = this.workbench.tabs.get(index) {
+            if let Some(tab) = this.workbench.tabs.items.get(index) {
                 let grpc = tab.grpc.clone();
                 grpc.update(cx, |view, cx| view.set_proto_path(path, cx));
             }
@@ -343,7 +343,7 @@ impl Shell {
         self.panels
             .cookies
             .update(cx, |view, cx| view.set_theme(theme, cx));
-        for tab in &self.workbench.tabs {
+        for tab in &self.workbench.tabs.items {
             tab.editor.update(cx, |view, cx| view.set_theme(theme, cx));
             tab.response
                 .update(cx, |view, cx| view.set_theme(theme, cx));

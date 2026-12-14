@@ -2,14 +2,55 @@
 
 #[allow(clippy::wildcard_imports)] // modul internal satu crate, pecahan mekanis
 use crate::*;
+use ::ui::Component as _;
 
 impl Shell {
     /// Pindah mode rail lewat registry (satu pintu navigasi).
     pub(crate) fn navigate(&mut self, mode: SidebarSection, cx: &mut Context<Self>) {
-        self.nav.section = mode;
-        self.status_left = format!("{} · Ctrl+Shift+1..9 pindah halaman", mode.info().label).into();
+        // Lifecycle Screen ala Voyager: on_exit layar lama,
+        // on_enter layar baru (bila keduanya halaman).
+        if let Surface::Page(old) = self.nav.current().surface() {
+            page_screen(old).on_exit(self, cx);
+        }
+        self.nav.go(mode);
+        if let Surface::Page(new) = mode.surface() {
+            page_screen(new).on_enter(self, cx);
+        }
+        self.status_left = match mode.surface() {
+            Surface::Page(route) => {
+                let identity = page_screen(route).identity();
+                format!(
+                    "{} ({}) · Ctrl+Shift+{} · gate {:?}",
+                    identity.title,
+                    identity.id,
+                    identity.shortcut.unwrap_or('-'),
+                    identity.gate.map_or("tidak ada", |_| "beta")
+                )
+                .into()
+            }
+            Surface::Workbench => {
+                format!("{} · Ctrl+Shift+1..9 pindah halaman", mode.info().label).into()
+            }
+        };
         cx.notify();
     }
+    /// Kembali ke layar sebelumnya (Navigator pop, Alt+Kiri).
+    pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if !self.nav.navigator.can_pop() {
+            return;
+        }
+        if let Surface::Page(old) = self.nav.current().surface() {
+            page_screen(old).on_exit(self, cx);
+        }
+        self.nav.navigator.pop();
+        let mode = self.nav.current();
+        if let Surface::Page(new) = mode.surface() {
+            page_screen(new).on_enter(self, cx);
+        }
+        self.status_left = format!("{} · kembali", mode.info().label).into();
+        cx.notify();
+    }
+
     pub(crate) fn gate_enabled(&self, gate: BetaGate) -> bool {
         match gate {
             BetaGate::AiAssistant => self.settings.beta_ai_assistant,
@@ -43,34 +84,28 @@ impl Shell {
                 gate.setting_label()
             )))
             .child(
-                components::button(
-                    &theme,
-                    "beta-open-settings",
-                    ButtonVariant::Tonal,
-                    Some(Icon::Settings),
-                    "Buka Preferences > Beta",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings_ui.pref_section = PrefSection::Beta;
-                        this.overlays.settings_open = true;
-                        cx.notify();
-                    }),
-                ),
+                ::ui::Button::new("beta-open-settings", "Buka Preferences > Beta")
+                    .variant(ButtonVariant::Tonal)
+                    .icon(Icon::Settings)
+                    .render(&theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_ui.pref_section = PrefSection::Beta;
+                            this.overlays.settings_open = true;
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
-                components::button(
-                    &theme,
-                    "beta-back-workbench",
-                    ButtonVariant::Text,
-                    Some(Icon::Folder),
-                    "Kembali ke workbench",
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.navigate(SidebarSection::All, cx)),
-                ),
+                ::ui::Button::new("beta-back-workbench", "Kembali ke workbench")
+                    .variant(ButtonVariant::Text)
+                    .icon(Icon::Folder)
+                    .render(&theme)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.navigate(SidebarSection::All, cx)),
+                    ),
             )
     }
     #[allow(clippy::too_many_lines)]

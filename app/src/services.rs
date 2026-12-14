@@ -8,8 +8,8 @@ impl Shell {
     pub(crate) fn send_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         match request.kind {
             RequestKind::WebSocket => {
-                let index = self.workbench.active_tab;
-                if let Some(tab) = self.workbench.tabs.get(index) {
+                let index = self.workbench.tabs.active;
+                if let Some(tab) = self.workbench.tabs.items.get(index) {
                     let websocket = tab.websocket.clone();
                     websocket.update(cx, |view, cx| view.load_request(request, cx));
                 }
@@ -18,8 +18,8 @@ impl Shell {
                 return;
             }
             RequestKind::Grpc => {
-                let index = self.workbench.active_tab;
-                if let Some(tab) = self.workbench.tabs.get(index) {
+                let index = self.workbench.tabs.active;
+                if let Some(tab) = self.workbench.tabs.items.get(index) {
                     let grpc = tab.grpc.clone();
                     grpc.update(cx, |view, cx| view.load_request(request, cx));
                     let mut config = grpc.read(cx).config();
@@ -66,7 +66,7 @@ impl Shell {
             .map(|var| (var.name.clone(), var.value.clone()))
             .collect();
         self.status_left = "mengirim...".into();
-        if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             let view = tab.response.clone();
             view.update(cx, |view, cx| view.set_loading(true, cx));
             let entry = TimelineEntry {
@@ -140,7 +140,12 @@ impl Shell {
                             response,
                         );
                     }
-                    if let Some(tab) = this.workbench.tabs.get_mut(this.workbench.active_tab) {
+                    if let Some(tab) = this
+                        .workbench
+                        .tabs
+                        .items
+                        .get_mut(this.workbench.tabs.active)
+                    {
                         tab.last_response = Some(response.clone());
                         let view = tab.response.clone();
                         let entry = TimelineEntry {
@@ -170,7 +175,7 @@ impl Shell {
                     } else {
                         format!("gagal: {}", result.error.clone().unwrap_or_default()).into()
                     };
-                    if let Some(tab) = this.workbench.tabs.get(this.workbench.active_tab) {
+                    if let Some(tab) = this.workbench.tabs.items.get(this.workbench.tabs.active) {
                         let view = tab.response.clone();
                         let error = result.error.clone().unwrap_or_default();
                         let entry = TimelineEntry {
@@ -201,7 +206,7 @@ impl Shell {
     pub(crate) fn save_request(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
         // Gabungkan konfigurasi panel WebSocket/gRPC ke request.
         let mut merged = request.clone();
-        if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             match tab.kind {
                 RequestKind::WebSocket => {
                     let config = tab.websocket.read(cx).config();
@@ -249,7 +254,7 @@ impl Shell {
                 },
             );
         let _ = uc.execute_save(&target);
-        if let Some(tab) = self.workbench.tabs.get(self.workbench.active_tab) {
+        if let Some(tab) = self.workbench.tabs.items.get(self.workbench.tabs.active) {
             let editor = tab.editor.clone();
             editor.update(cx, feature_editor::EditorView::mark_saved);
         }
@@ -353,10 +358,11 @@ impl Shell {
         self.session.tabs = self
             .workbench
             .tabs
+            .items
             .iter()
             .map(|tab| tab.editor.read(cx).build_request())
             .collect();
-        self.session.active_tab = self.workbench.active_tab;
+        self.session.active_tab = self.workbench.tabs.active;
         if let Some(storage) = &self.container.storage {
             let _ = storage.save_session(&self.session);
         }
@@ -438,6 +444,7 @@ impl Shell {
                     let dirty = this
                         .workbench
                         .tabs
+                        .items
                         .iter()
                         .any(|tab| tab.editor.read(cx).is_dirty());
                     if dirty {

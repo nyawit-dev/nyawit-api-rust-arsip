@@ -16,11 +16,11 @@ impl Shell {
             EditorEvent::Save(request) => this.save_request(request, cx),
             EditorEvent::NewTab => {
                 this.add_tab(cx);
-                this.workbench.active_tab = this.workbench.tabs.len() - 1;
+                this.workbench.tabs.active = this.workbench.tabs.items.len() - 1;
                 this.persist_session(cx);
                 cx.notify();
             }
-            EditorEvent::CloseTab => this.close_tab(this.workbench.active_tab, cx),
+            EditorEvent::CloseTab => this.close_tab(this.workbench.tabs.active, cx),
             EditorEvent::Changed => cx.notify(),
             EditorEvent::KindChanged(kind) => {
                 if let Some(index) = this.tab_index_of_editor(&editor) {
@@ -41,6 +41,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
@@ -51,6 +52,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
@@ -61,6 +63,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
@@ -71,6 +74,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
@@ -81,11 +85,15 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
-                    this.workbench.active_tab = index;
-                    let request = this.workbench.tabs[index].editor.read(cx).build_request();
+                    this.workbench.tabs.active = index;
+                    let request = this.workbench.tabs.items[index]
+                        .editor
+                        .read(cx)
+                        .build_request();
                     this.send_request(&request, cx);
                 }
             }
@@ -93,6 +101,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.response.entity_id() == response.entity_id())
                 {
@@ -105,6 +114,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.websocket.entity_id() == websocket.entity_id())
                 {
@@ -116,6 +126,7 @@ impl Shell {
                 if let Some(tab) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
                 {
@@ -133,6 +144,7 @@ impl Shell {
                 if let Some(tab) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
                 {
@@ -145,6 +157,7 @@ impl Shell {
                 if let Some(tab) = this
                     .workbench
                     .tabs
+                    .items
                     .iter_mut()
                     .find(|tab| tab.websocket.entity_id() == websocket.entity_id())
                 {
@@ -160,6 +173,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
                 {
@@ -170,6 +184,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
                 {
@@ -180,6 +195,7 @@ impl Shell {
                 if let Some(index) = this
                     .workbench
                     .tabs
+                    .items
                     .iter()
                     .position(|tab| tab.grpc.entity_id() == grpc.entity_id())
                 {
@@ -187,7 +203,7 @@ impl Shell {
                 }
             }
         });
-        self.workbench.tabs.push(Tab {
+        self.workbench.tabs.items.push(Tab {
             editor,
             response,
             websocket,
@@ -202,13 +218,14 @@ impl Shell {
     pub(crate) fn tab_index_of_editor(&self, editor: &Entity<EditorView>) -> Option<usize> {
         self.workbench
             .tabs
+            .items
             .iter()
             .position(|tab| tab.editor.entity_id() == editor.entity_id())
     }
     /// Ganti jenis request tab: panel bawah mengikuti, panel
     /// WebSocket/gRPC dimuat dari request editor.
     pub(crate) fn set_tab_kind(&mut self, index: usize, kind: RequestKind, cx: &mut Context<Self>) {
-        let Some(tab) = self.workbench.tabs.get_mut(index) else {
+        let Some(tab) = self.workbench.tabs.items.get_mut(index) else {
             return;
         };
         tab.kind = kind;
@@ -237,26 +254,34 @@ impl Shell {
         }
     }
     pub(crate) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.workbench.tabs.len() <= 1 || index >= self.workbench.tabs.len() {
+        if self.workbench.tabs.items.len() <= 1 || index >= self.workbench.tabs.items.len() {
             return;
         }
-        let closed_request = self.workbench.tabs[index].editor.read(cx).build_request();
+        let closed_request = self.workbench.tabs.items[index]
+            .editor
+            .read(cx)
+            .build_request();
         self.session.record_closed(closed_request);
-        let tab = self.workbench.tabs.remove(index);
+        let tab = self.workbench.tabs.items.remove(index);
         if let Some(handle) = &tab.ws_handle {
             handle.close();
         }
         if let Some(stop) = &tab.sse_stop {
             stop.store(true, Ordering::Relaxed);
         }
-        if self.workbench.active_tab >= self.workbench.tabs.len() {
-            self.workbench.active_tab = self.workbench.tabs.len() - 1;
+        if self.workbench.tabs.active >= self.workbench.tabs.items.len() {
+            self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
         }
         self.persist_session(cx);
         cx.notify();
     }
     pub(crate) fn load_into_active_tab(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
-        if let Some(tab) = self.workbench.tabs.get_mut(self.workbench.active_tab) {
+        if let Some(tab) = self
+            .workbench
+            .tabs
+            .items
+            .get_mut(self.workbench.tabs.active)
+        {
             tab.kind = request.kind;
             let editor = tab.editor.clone();
             let websocket = tab.websocket.clone();
@@ -284,7 +309,7 @@ impl Shell {
             .unwrap_or_else(|| Environment::new("default"))
     }
     pub(crate) fn save_example(&mut self, index: usize, name: String, cx: &mut Context<Self>) {
-        let Some(tab) = self.workbench.tabs.get(index) else {
+        let Some(tab) = self.workbench.tabs.items.get(index) else {
             return;
         };
         let Some(response) = tab.last_response.clone() else {
@@ -332,7 +357,7 @@ impl Shell {
         false
     }
     pub(crate) fn download_response(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.workbench.tabs.get(index) else {
+        let Some(tab) = self.workbench.tabs.items.get(index) else {
             return;
         };
         let Some(response) = tab.last_response.clone() else {
@@ -364,6 +389,7 @@ impl Shell {
         let requests: Vec<ApiRequest> = self
             .workbench
             .tabs
+            .items
             .iter()
             .map(|tab| tab.editor.read(cx).build_request())
             .collect();
@@ -379,7 +405,7 @@ impl Shell {
         match self.session.reopen_closed() {
             Some(request) => {
                 self.add_tab(cx);
-                self.workbench.active_tab = self.workbench.tabs.len() - 1;
+                self.workbench.tabs.active = self.workbench.tabs.items.len() - 1;
                 self.load_into_active_tab(&request, cx);
                 self.persist_session(cx);
                 self.status_left = format!("tab {} dibuka lagi", request.name).into();

@@ -245,15 +245,14 @@ impl Shell {
             theme,
             container,
             nav: NavState {
-                section: SidebarSection::All,
+                navigator: Navigator::new(SidebarSection::All),
                 sidebar_pref: None,
                 viewport: (1280., 820.),
                 focus_cycle: 0,
                 split_drag: None,
             },
             workbench: WorkbenchState {
-                tabs: Vec::new(),
-                active_tab: 0,
+                tabs: TabNavigator::new(),
             },
             panels: PanelViews {
                 collections,
@@ -363,11 +362,11 @@ impl Shell {
         } else {
             for request in &restored {
                 shell.add_tab(cx);
-                let index = shell.workbench.tabs.len() - 1;
-                shell.workbench.active_tab = index;
+                let index = shell.workbench.tabs.items.len() - 1;
+                shell.workbench.tabs.active = index;
                 shell.load_into_active_tab(request, cx);
             }
-            shell.workbench.active_tab = restored_active.min(shell.workbench.tabs.len() - 1);
+            shell.workbench.tabs.active = restored_active.min(shell.workbench.tabs.items.len() - 1);
         }
         shell.sync_workspace_texts();
         shell.apply_dotenv(cx);
