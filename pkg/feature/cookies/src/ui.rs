@@ -22,13 +22,19 @@ pub fn cookie_row(theme: &Theme, label: String, flags: &str) -> gpui::Div {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .truncate()
                 .font_family(font::MONO)
                 .text_size(theme.text(typography::BODY_SMALL))
                 .text_color(theme.on_surface)
                 .child(SharedString::from(label)),
         );
     if !flags.trim().is_empty() {
-        row = row.child(components::badge(theme, flags.trim().to_string()));
+        row = row.child(
+            div()
+                .flex_shrink_0()
+                .child(components::badge(theme, flags.trim().to_string())),
+        );
     }
     row
 }

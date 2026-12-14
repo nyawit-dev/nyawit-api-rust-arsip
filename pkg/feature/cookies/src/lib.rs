@@ -93,19 +93,24 @@ impl CookiesView {
 impl EventEmitter<CookiesEvent> for CookiesView {}
 
 impl Render for CookiesView {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let mut column = div()
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(ui::section_title(&theme, "Cookies"))
                     .child(
                         components::button(
@@ -133,6 +138,7 @@ impl Render for CookiesView {
                 "Cookie dari response tersimpan otomatis per domain.",
             ));
         }
+        let mut list = div().flex().flex_col().gap_2().w_full().min_w_0();
         for (index, cookie) in self.jar.cookies.iter().enumerate() {
             let label = format!(
                 "{} {} {}={}",
@@ -146,12 +152,19 @@ impl Render for CookiesView {
                 if cookie.secure { "Secure " } else { "" },
                 if cookie.http_only { "HttpOnly" } else { "" }
             );
-            column = column.child(
+            list = list.child(
                 div()
                     .flex()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().child(ui::cookie_row(&theme, label, &flags)))
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ui::cookie_row(&theme, label, &flags)),
+                    )
                     .child(
                         components::icon_button_tooltip(
                             &theme,
@@ -172,21 +185,23 @@ impl Render for CookiesView {
                     ),
             );
         }
-        column.child(
-            components::filled_text_field(&theme, "cookie-add", &{
-                let mut spec = TextField::new("Tambah cookie", &self.add_text, self.add_active);
-                spec.leading = Some(Icon::Cookie);
-                spec.supporting = Some("domain nama=nilai [/path] lalu Enter");
-                spec
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.add_active = true;
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }),
-            ),
-        )
+        column
+            .child(components::scroll_area("cookies-scroll", 420., list))
+            .child(
+                components::filled_text_field(&theme, "cookie-add", &{
+                    let mut spec = TextField::new("Tambah cookie", &self.add_text, self.add_active);
+                    spec.leading = Some(Icon::Cookie);
+                    spec.supporting = Some("domain nama=nilai [/path] lalu Enter");
+                    spec
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.add_active = true;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
+            )
     }
 }

@@ -29,6 +29,8 @@ pub fn method_row(
         .flex()
         .items_center()
         .gap_2()
+        .w_full()
+        .min_w_0()
         .min_h(gpui::px(40.))
         .px_3()
         .py_1()
@@ -44,7 +46,13 @@ pub fn method_row(
             icon_size::MEDIUM,
             if selected { fg } else { theme.primary },
         ))
-        .child(div().flex_1().child(SharedString::from(spec.to_string())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(spec.to_string())),
+        )
         .child(icon(
             Icon::ChevronRight,
             icon_size::SMALL,
@@ -52,12 +60,19 @@ pub fn method_row(
         ))
 }
 
-/// Panel hasil panggilan: kartu outlined mono mengisi ruang.
+/// Panel hasil panggilan: kartu outlined mono mengisi ruang;
+/// hasil panjang scroll di dalam kartu, bukan meluber.
 pub fn result_panel(theme: &Theme, text: &str) -> gpui::Div {
-    components::card(theme, CardVariant::Outlined)
-        .flex_1()
-        .font_family(font::MONO)
-        .text_sm()
-        .text_color(theme.on_surface)
-        .child(SharedString::from(text.to_string()))
+    div().flex_1().min_w_0().w_full().child(
+        components::card(theme, CardVariant::Outlined)
+            .id("grpc-result")
+            .w_full()
+            .max_h(gpui::px(360.))
+            .overflow_scroll()
+            .whitespace_nowrap()
+            .font_family(font::MONO)
+            .text_sm()
+            .text_color(theme.on_surface)
+            .child(SharedString::from(text.to_string())),
+    )
 }

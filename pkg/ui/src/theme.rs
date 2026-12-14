@@ -177,6 +177,22 @@ impl Theme {
     pub fn state_layer(&self, base: Rgba, content: Rgba, opacity: f32) -> Rgba {
         mix(base, content, opacity)
     }
+
+    /// Latar hover baku dari pasangan (latar, konten).
+    pub fn hover_bg(&self, base: Rgba, content: Rgba) -> Rgba {
+        mix(base, content, state_layer::HOVER)
+    }
+
+    /// Latar pressed baku (sedikit lebih kuat dari opasitas M3
+    /// karena GPUI tidak punya ripple sebagai umpan balik).
+    pub fn pressed_bg(&self, base: Rgba, content: Rgba) -> Rgba {
+        mix(base, content, state_layer::PRESSED + 0.04)
+    }
+
+    /// Latar focus baku dari pasangan (latar, konten).
+    pub fn focus_bg(&self, base: Rgba, content: Rgba) -> Rgba {
+        mix(base, content, state_layer::FOCUS)
+    }
 }
 
 impl Default for Theme {
@@ -212,6 +228,22 @@ pub mod space {
     pub const MD: Pixels = px(12.);
     pub const LG: Pixels = px(16.);
     pub const XL: Pixels = px(24.);
+    pub const XXL: Pixels = px(32.);
+}
+
+/// Token gerak: durasi transisi baku (ms). Komponen memakai
+/// nilai ini agar ritme animasi konsisten di semua style;
+/// easing baku adalah ease-out (cepat di awal, melambat di
+/// akhir) seperti pelepah yang berhenti bergoyang.
+pub mod motion {
+    /// Umpan balik tekan/hover yang terasa seketika.
+    pub const INSTANT_MS: u64 = 80;
+    /// Masuknya menu/popover dan pergantian tab.
+    pub const ENTER_MS: u64 = 160;
+    /// Perpindahan panel/dialog yang lebih besar.
+    pub const PANEL_MS: u64 = 240;
+    /// Denyut indikator memuat (satu siklus penuh).
+    pub const PULSE_MS: u64 = 900;
 }
 
 /// Skala bentuk Material 3 (extra-small s/d extra-large + full).

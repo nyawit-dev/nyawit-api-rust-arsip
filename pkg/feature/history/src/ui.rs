@@ -17,6 +17,7 @@ pub fn history_row(
     method: &str,
     label: String,
     status: u16,
+    selected: bool,
 ) -> Stateful<gpui::Div> {
     let status_color = if (200..300).contains(&status) {
         theme.success
@@ -26,13 +27,19 @@ pub fn history_row(
         theme.warning
     };
     let method_color = theme.method_color(method);
-    let bg = theme.surface_container_low;
+    let bg = if selected {
+        theme.secondary_container
+    } else {
+        theme.surface_container_low
+    };
     let hover = mix(bg, theme.on_surface, state_layer::HOVER);
     div()
         .id(id)
         .flex()
         .items_center()
         .gap_2()
+        .w_full()
+        .min_w_0()
         .min_h(gpui::px(40.))
         .px_3()
         .py_1()
@@ -47,6 +54,7 @@ pub fn history_row(
         ))
         .child(
             div()
+                .flex_shrink_0()
                 .px_2()
                 .py_1()
                 .rounded(gpui::px(theme.tokens().radius_chip))
@@ -59,6 +67,8 @@ pub fn history_row(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
+                .truncate()
                 .font_family(theme.tokens().label_font())
                 .text_size(theme.text(typography::BODY_MEDIUM))
                 .text_color(theme.on_surface)
@@ -66,6 +76,7 @@ pub fn history_row(
         )
         .child(
             div()
+                .flex_shrink_0()
                 .px_2()
                 .py_1()
                 .rounded(gpui::px(theme.tokens().radius_nav))

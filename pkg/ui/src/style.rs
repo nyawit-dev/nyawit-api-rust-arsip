@@ -790,6 +790,8 @@ fn transparent() -> Rgba {
 
 fn label_div(scale: f32, tokens: &StyleTokens, text: &str, style: TypeStyle, color: Rgba) -> Div {
     div()
+        .min_w(px(0.))
+        .truncate()
         .text_size(px(f32::from(style.size) * scale))
         .line_height(px(f32::from(style.line_height) * scale))
         .font_weight(tokens.label_weight)
@@ -979,6 +981,7 @@ fn render_button(
         .items_center()
         .justify_center()
         .gap_2()
+        .min_w(px(0.))
         .h(px(40.))
         .px_4()
         .rounded(px(tokens.radius_button))
@@ -1054,12 +1057,14 @@ fn render_icon_button(
         .flex()
         .items_center()
         .justify_center()
+        .flex_none()
         .size(px(40.))
         .rounded(px(tokens.radius_button))
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed));
+        .active(move |s| s.bg(pressed))
+        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
     if let Some(border) = border.or_else(|| frame_color(tokens, theme)) {
         element = bordered(element, tokens.border_width.max(1.), border);
     }
@@ -1092,7 +1097,8 @@ fn render_fab(
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed));
+        .active(move |s| s.bg(pressed))
+        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
     if let Some(border) = frame_color(tokens, theme) {
         element = bordered(element, tokens.border_width.max(1.), border);
     }
@@ -1129,14 +1135,16 @@ fn render_chip(
         .id(id)
         .flex()
         .items_center()
-        .gap_1()
+        .gap_2()
+        .flex_none()
         .h(px(32.))
         .px_3()
         .rounded(px(tokens.radius_chip))
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed));
+        .active(move |s| s.bg(pressed))
+        .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
     if !selected || tokens.border_width >= 3. {
         let border = if tokens.border_width >= 3. || tokens.field == FieldKind::TerminalBox {
             theme.outline
@@ -1300,7 +1308,13 @@ fn render_text_field(
     } else {
         spec.value.to_string()
     };
-    field = field.child(div().flex_1().child(SharedString::from(value)));
+    field = field.child(
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .truncate()
+            .child(SharedString::from(value)),
+    );
     if spec.error {
         field = field.child(icon(Icon::Close, icon_size::MEDIUM, theme.error));
     }
@@ -1374,14 +1388,17 @@ fn render_tab(
             } else {
                 3.
             };
+            let pressed_bg = mix(theme.bg, fg, state_layer::PRESSED);
             div()
                 .id(id)
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_1()
+                .rounded_t(px(tokens.radius_chip))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(pressed_bg))
                 .child(row)
                 .child(
                     div()
@@ -1414,7 +1431,11 @@ fn render_tab(
                 .rounded(px(tokens.radius_nav))
                 .bg(bg)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover));
+                .hover(move |s| s.bg(hover))
+                .active({
+                    let pressed = mix(theme.surface_container_low, fg, state_layer::PRESSED);
+                    move |s| s.bg(pressed)
+                });
             if tokens.tab == TabKind::Block {
                 element = bordered(
                     element.bg(if selected { bg } else { theme.surface }),
@@ -1462,6 +1483,10 @@ fn render_tab(
                 .hover({
                     let hover = mix(theme.bg, fg, state_layer::HOVER);
                     move |s| s.bg(hover)
+                })
+                .active({
+                    let pressed = mix(theme.bg, fg, state_layer::PRESSED);
+                    move |s| s.bg(pressed)
                 });
             if let Some(icon_kind) = icon_kind {
                 element = element.child(icon(icon_kind, icon_size::MEDIUM, fg));
@@ -1539,8 +1564,10 @@ fn render_nav_item(
                 .items_center()
                 .gap_1()
                 .py_1()
+                .rounded(px(tokens.radius_nav))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
                 .child(indicator.child(icon(icon_kind, icon_size::LARGE, fg)))
                 .child(label_div(
                     theme.scale,
@@ -1562,7 +1589,8 @@ fn render_nav_item(
                 .bg(bg)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed));
+                .active(move |s| s.bg(pressed))
+                .focus(move |s| s.bg(mix(bg, fg, state_layer::FOCUS)));
             element = match tokens.nav {
                 NavKind::BlockBar => {
                     let blocked = bordered(

@@ -358,3 +358,29 @@ FreeBSD/Android GUI menunggu platform GPUI.
   (empty/loading/error/tooltip/splitter/fokus/keyboard).
 - v1.0.0 poles B final: performa terukur + 2 optimasi, panduan
   pengguna + PERFORMANCE.md, audit paritas final 47✅/4🟡/1⛔.
+
+## Putaran 14 — Perombakan UI v1.1.0 (isu tes pengguna 2026-12-14)
+Diubah: (1) Responsif — breakpoint dari viewport, sidebar drawer
+auto-ciut <1100px + toggle manual, lebar drawer maks 38% viewport,
+rail scroll, konten utama region scroll, tab strip scroll-horizontal,
+panel response maks 60% tinggi, status bar truncate, min window
+880x540; semua feature flex/min_w_0/wrap/truncate/scroll (editor URL
+bar wrap, tabel params/headers, response scroll-x + layout horizontal
+menumpuk sempit, pohon collections indent maks 6 level, runner/mock/
+git/websocket/grpc/cookies/history/environments). (2) Dropdown
+overlay — primitif overlay_menu/menu_panel/menu_item/select_trigger +
+Breakpoint di pkg/ui (deferred+anchored snap_to_window, flip otomatis);
+editor 6 menu (method/jenis/auth/body/data/GraphQL) + mock method +
+selector Env/Style tab bar + palette/settings/notifikasi/changelog/
+about/onboarding semua melayang, nol reflow, Esc/klik-luar menutup.
+(3) Ikon digambar ulang khas Nyawit (takik pelepah, tulang daun,
+buah sawit; settings jadi slider berknob buah) 33 -> 47 ikon.
+(4) Poles state hover/pressed/focus, transisi fade-slide overlay,
+tooltip icon-only, screenshot mockup diperbarui (menu overlay terbuka).
+Packaging installer native (.deb/.dmg/setup .exe) ikut masuk commit.
+Verifikasi: fmt bersih, clippy workspace pedantic bersih, 163 test
+lulus, cargo check -p app lulus. Visual belum terverifikasi (headless)
+— perlu tes Tuan: menu di tepi jendela, klik-luar/Esc, jendela
+1024px, nested scroll.
+Berikutnya: push + rilis v1.1.0 agar Tuan tes ulang; poles dari
+temuan visual Tuan.

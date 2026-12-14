@@ -403,8 +403,19 @@ Catatan jujur per platform:
   memakai ulang `domain` + `core` yang sama, tanpa mengubah mesin.
 
 Binary siap pakai untuk ketiganya diterbitkan di GitHub Releases
-pada setiap tag `v*` (tar.gz untuk Linux/macOS, zip untuk Windows,
-lengkap dengan checksum SHA-256).
+pada setiap tag `v*`, lengkap dengan checksum SHA-256:
+
+| Platform | Installer | Arsip portabel |
+|---|---|---|
+| Linux x86_64 | `nyawit-api_<versi>_amd64.deb` | `.tar.gz` |
+| macOS Apple Silicon | `nyawit-api-<versi>-macos-arm64.dmg` (bundel `.app`) | `.tar.gz` |
+| Windows x86_64 | `nyawit-api-<versi>-windows-x86_64-setup.exe` | `.zip` (berisi `.exe`) |
+
+Installer dibuat workflow rilis dari skrip di `packaging/`
+(`linux/make-deb.sh`, `macos/make-dmg.sh`, `windows/nyawit-api.iss`).
+Catatan jujur: `.dmg` dan installer Windows belum ditandatangani
+(notarization/Authenticode), jadi macOS/Windows mungkin menampilkan
+peringatan pengembang tidak dikenal pada pembukaan pertama.
 
 ### Build dari sumber
 

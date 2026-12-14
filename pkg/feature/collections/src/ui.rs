@@ -13,6 +13,7 @@ pub fn method_badge(theme: &Theme, method: &str) -> gpui::Div {
     let color = theme.method_color(method);
     div()
         .flex()
+        .flex_shrink_0()
         .items_center()
         .h(gpui::px(24.))
         .px_2()
@@ -67,11 +68,12 @@ pub fn tree_item(
     if let Some(method) = method {
         row = row.child(method_badge(theme, method));
     }
-    row.child(div().flex_1().child(label.into())).child(icon(
-        Icon::ChevronRight,
-        icon_size::SMALL,
-        theme.on_surface_variant,
-    ))
+    row.child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .child(icon(
+            Icon::ChevronRight,
+            icon_size::SMALL,
+            theme.on_surface_variant,
+        ))
 }
 
 /// Judul seksi sidebar berikon folder.

@@ -25,4 +25,7 @@ pub fn environment_row(
         active,
     )
     .h(gpui::px(44.))
+    .w_full()
+    .min_w_0()
+    .overflow_hidden()
 }

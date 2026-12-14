@@ -226,7 +226,7 @@ impl GrpcView {
             "grpc-metadata" => Icon::Key,
             _ => Icon::Terminal,
         });
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -243,7 +243,15 @@ impl GrpcView {
     fn render_methods(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let method = self.method.clone();
-        let mut methods_column = div().flex().flex_col().gap_1();
+        let mut methods_column = div().flex().flex_col().gap_1().w_full().min_w_0();
+        if self.methods.is_empty() {
+            methods_column = methods_column.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Belum ada daftar method — tekan Daftar method (reflection/.proto)."),
+            );
+        }
         for (index, spec) in self.methods.iter().enumerate() {
             let spec_clone = spec.clone();
             methods_column = methods_column.child(
@@ -266,6 +274,7 @@ impl GrpcView {
         let theme = self.theme;
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(
                 components::extended_fab(&theme, "grpc-call", Icon::Bolt, "Panggil").on_mouse_down(
@@ -311,16 +320,23 @@ impl Render for GrpcView {
             .flex_col()
             .gap_3()
             .flex_1()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(ui::section_title(&theme, "gRPC"))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
                             .text_color(theme.text_muted)
                             .child(gpui::SharedString::from(self.status.clone())),
@@ -336,9 +352,12 @@ impl Render for GrpcView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .items_start()
-                    .child(div().flex_1().child(self.text_area(
+                    .w_full()
+                    .min_w_0()
+                    .child(div().flex_1().min_w(gpui::px(220.)).child(self.text_area(
                         cx,
                         "grpc-proto",
                         "File .proto (kosongkan bila reflection)",
@@ -385,7 +404,11 @@ impl Render for GrpcView {
                 &self.method.clone(),
                 Field::Method,
             ))
-            .child(methods_column)
+            .child(components::scroll_area(
+                "grpc-methods-scroll",
+                240.,
+                methods_column,
+            ))
             .child(self.text_area(
                 cx,
                 "grpc-metadata",

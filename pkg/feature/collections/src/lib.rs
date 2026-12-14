@@ -734,7 +734,7 @@ impl CollectionsView {
     fn render_actions(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let theme = self.theme;
         let selected = self.selected.clone()?;
-        let mut row = div().flex().flex_wrap().gap_1();
+        let mut row = div().flex().flex_wrap().gap_1().w_full().min_w_0();
         match selected {
             Node::Collection(index) => {
                 row = row
@@ -1142,7 +1142,7 @@ impl CollectionsView {
                     );
                 // Menu pindah folder: chip akar + semua folder.
                 if let Some(collection) = self.collections.get(index) {
-                    let mut move_row = div().flex().flex_wrap().gap_1().child(
+                    let mut move_row = div().flex().flex_wrap().gap_1().w_full().min_w_0().child(
                         div()
                             .text_sm()
                             .text_color(theme.text_muted)
@@ -1210,9 +1210,12 @@ impl CollectionsView {
             )
         };
         div()
-            .pl(px(
-                16.0 * f32::from(u16::try_from(depth).unwrap_or(u16::MAX))
-            ))
+            .w_full()
+            .min_w_0()
+            .pl(px(16.0
+                * f32::from(
+                    u16::try_from(depth.min(6)).unwrap_or(u16::MAX),
+                )))
             .child(
                 ui::tree_item(
                     &theme,
@@ -1264,9 +1267,12 @@ impl CollectionsView {
             let select_path = path.clone();
             column = column.child(
                 div()
-                    .pl(px(
-                        16.0 * f32::from(u16::try_from(depth).unwrap_or(u16::MAX))
-                    ))
+                    .w_full()
+                    .min_w_0()
+                    .pl(px(16.0
+                        * f32::from(
+                            u16::try_from(depth.min(6)).unwrap_or(u16::MAX),
+                        )))
                     .flex()
                     .gap_1()
                     .items_center()
@@ -1293,7 +1299,7 @@ impl CollectionsView {
                         ),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().min_w_0().child(
                             ui::tree_item(
                                 &theme,
                                 format!("folder-{index}-{path}"),
@@ -1340,7 +1346,7 @@ impl CollectionsView {
         let mut spec = TextField::new(label, value, self.active == field);
         spec.leading = Some(Icon::Settings);
         spec.supporting = Some(supporting);
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -1364,6 +1370,8 @@ impl CollectionsView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .child(ui::section_title(&theme, &title));
         let mut tabs = div().flex().flex_wrap().gap_1();
         for (id, label, tab) in [
@@ -1600,6 +1608,7 @@ impl CollectionsView {
         panel = panel.child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     components::button(
@@ -1655,11 +1664,16 @@ pub fn render_md_block(theme: &Theme, block: &MdBlock) -> gpui::Div {
             .text_sm()
             .text_color(theme.text)
             .child(SharedString::from(format!("• {text}"))),
-        MdBlock::Code(text) => components::panel(theme)
-            .font_family(::ui::theme::font::MONO)
-            .text_sm()
-            .text_color(theme.success)
-            .child(SharedString::from(text.clone())),
+        MdBlock::Code(text) => div().w_full().min_w_0().child(
+            components::panel(theme)
+                .id("collections-docs-code")
+                .overflow_x_scroll()
+                .whitespace_nowrap()
+                .font_family(::ui::theme::font::MONO)
+                .text_sm()
+                .text_color(theme.success)
+                .child(SharedString::from(text.clone())),
+        ),
         MdBlock::Quote(text) => div()
             .text_sm()
             .text_color(theme.text_muted)
@@ -1675,13 +1689,17 @@ impl Render for CollectionsView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(ui::section_title(&theme, "Collections"))
                     .child(
                         components::button(
@@ -1774,6 +1792,8 @@ impl Render for CollectionsView {
         if !self.status.is_empty() {
             sidebar = sidebar.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_sm()
                     .text_color(theme.text_muted)
                     .child(SharedString::from(self.status.clone())),
@@ -1843,7 +1863,7 @@ impl Render for CollectionsView {
                         ),
                     )
                     .child(
-                        div().flex_1().child(
+                        div().flex_1().min_w_0().child(
                             ui::tree_item(
                                 &theme,
                                 format!("collection-{index}"),

@@ -170,7 +170,7 @@ impl WebSocketView {
             "ws-headers" => Icon::Key,
             _ => Icon::Send,
         });
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -190,7 +190,7 @@ impl Render for WebSocketView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let state = self.state.clone();
-        let mut log_column = div().flex().flex_col().gap_1().flex_1();
+        let mut log_column = div().flex().flex_col().gap_1().flex_1().w_full().min_w_0();
         if self.log.entries.is_empty() {
             log_column = log_column.child(components::empty_state(
                 &theme,
@@ -208,13 +208,17 @@ impl Render for WebSocketView {
             .flex_col()
             .gap_3()
             .flex_1()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(ui::section_title(&theme, "WebSocket"))
                     .child(ui::state_badge(&theme, &state)),
             )
@@ -235,6 +239,7 @@ impl Render for WebSocketView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         components::button(
@@ -297,9 +302,12 @@ impl Render for WebSocketView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .items_start()
-                    .child(div().flex_1().child(self.text_area(
+                    .w_full()
+                    .min_w_0()
+                    .child(div().flex_1().min_w(gpui::px(220.)).child(self.text_area(
                         cx,
                         "ws-message",
                         "Pesan teks (Enter untuk kirim)",

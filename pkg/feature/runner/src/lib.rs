@@ -264,7 +264,7 @@ impl RunnerView {
         let theme = self.theme;
         let mut spec = TextField::new(label, value, self.active == field);
         spec.leading = Some(Icon::Play);
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -287,6 +287,8 @@ impl Render for RunnerView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(components::section_title(&theme, Icon::Play, "Runner"));
@@ -325,7 +327,7 @@ impl Render for RunnerView {
         column = column.child(collection_row);
         // Konfigurasi tersimpan.
         if !self.saved_configs.is_empty() {
-            let mut config_row = div().flex().flex_wrap().gap_1().child(
+            let mut config_row = div().flex().flex_wrap().items_center().gap_1().child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -365,6 +367,12 @@ impl Render for RunnerView {
                         .flex()
                         .gap_1()
                         .items_center()
+                        .w_full()
+                        .min_w_0()
+                        .px_2()
+                        .py_1()
+                        .rounded(gpui::px(theme.tokens().radius_chip))
+                        .hover(|style| style.bg(theme.surface_container_low))
                         .child(
                             components::checkbox(
                                 &theme,
@@ -381,19 +389,25 @@ impl Render for RunnerView {
                                 }),
                             ),
                         )
-                        .child(div().flex_1().text_sm().text_color(theme.text).child(
-                            SharedString::from(format!(
-                                "{}. {} {}{}",
-                                position + 1,
-                                request.method,
-                                request.name,
-                                if request.tags.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" [{}]", request.tags.join(", "))
-                                }
-                            )),
-                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(theme.text)
+                                .child(SharedString::from(format!(
+                                    "{}. {} {}{}",
+                                    position + 1,
+                                    request.method,
+                                    request.name,
+                                    if request.tags.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" [{}]", request.tags.join(", "))
+                                    }
+                                ))),
+                        )
                         .child(
                             components::icon_button_tooltip(
                                 &theme,
@@ -478,6 +492,7 @@ impl Render for RunnerView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         components::filter_chip(
@@ -513,6 +528,7 @@ impl Render for RunnerView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         components::button(
@@ -576,15 +592,24 @@ impl Render for RunnerView {
                     ),
             );
         if !self.results.is_empty() {
-            let mut panel = components::panel(&theme).flex().flex_col().gap_1().child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Hasil live"),
-            );
+            let mut panel = components::panel(&theme)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child("Hasil live"),
+                );
             for line in self.results.iter().rev().take(50).rev() {
                 panel = panel.child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
                         .text_sm()
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.text)
@@ -594,15 +619,24 @@ impl Render for RunnerView {
             column = column.child(panel);
         }
         if !self.timeline.is_empty() {
-            let mut panel = components::panel(&theme).flex().flex_col().gap_1().child(
-                div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("Timeline"),
-            );
+            let mut panel = components::panel(&theme)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child("Timeline"),
+                );
             for entry in self.timeline.iter().rev().take(50).rev() {
                 panel = panel.child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
                         .text_sm()
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.text_muted)

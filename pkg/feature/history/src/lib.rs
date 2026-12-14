@@ -75,13 +75,17 @@ impl Render for HistoryView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap_2()
                     .child(ui::section_title(&theme, "History"))
                     .child(
                         components::button(
@@ -106,23 +110,29 @@ impl Render for HistoryView {
             ));
         }
         for (index, entry) in self.entries.iter().rev().take(15).enumerate() {
+            // Label penuh; pemotongan visual (truncate) di
+            // baris + tooltip URL utuh.
             let label = entry
                 .request
                 .url
                 .split("://")
                 .nth(1)
                 .unwrap_or(&entry.request.url)
-                .chars()
-                .take(28)
-                .collect::<String>();
+                .to_string();
+            let full_url = entry.request.url.clone();
             let request = entry.request.clone();
             column = column.child(
-                ui::history_row(
+                components::with_tooltip(
+                    ui::history_row(
+                        &theme,
+                        ("history", index),
+                        &entry.request.method.to_string(),
+                        label,
+                        entry.status,
+                        index == self.selected,
+                    ),
                     &theme,
-                    ("history", index),
-                    &entry.request.method.to_string(),
-                    label,
-                    entry.status,
+                    full_url,
                 )
                 .on_mouse_down(
                     MouseButton::Left,

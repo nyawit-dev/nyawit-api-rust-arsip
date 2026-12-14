@@ -19,8 +19,8 @@ use domain::response_tools::{
 };
 use domain::scripting::TestResult;
 use gpui::{
-    div, prelude::*, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    SharedString, Window,
+    div, prelude::*, px, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, SharedString, Window,
 };
 
 mod ui;
@@ -276,7 +276,12 @@ impl ResponseView {
 
 impl ResponseView {
     fn stream_panel(&self, theme: &Theme) -> gpui::Div {
-        let mut log_panel = components::panel(theme).flex().flex_col().gap_1();
+        let mut log_panel = components::panel(theme)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .min_w_0();
         log_panel = log_panel.child(ui::section_title(
             theme,
             if self.streaming {
@@ -288,6 +293,9 @@ impl ResponseView {
         for line in self.stream_log.iter().rev().take(50).rev() {
             log_panel = log_panel.child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
                     .text_sm()
                     .font_family(::ui::theme::font::MONO)
                     .text_color(theme.success)
@@ -310,23 +318,26 @@ impl ResponseView {
         for header in &response.headers {
             let _ = writeln!(headers, "{}: {}", header.name, header.value);
         }
-        let headers_panel =
-            ui::response_viewer(theme, SharedString::from(headers.trim_end().to_string()));
+        let headers_panel = ui::response_viewer(
+            theme,
+            "response-headers-viewer",
+            SharedString::from(headers.trim_end().to_string()),
+        );
         let lines = self.body_lines();
         let total_lines = lines.len();
-        let mut body = components::panel(theme).flex_1().flex().flex_col();
+        let mut body_lines_column = div().flex().flex_col().min_w_0();
         for line in lines.into_iter().take(RENDER_LINE_CAP) {
-            let mut row = div().flex().flex_row();
+            let mut row = div().flex().flex_row().flex_shrink_0().whitespace_nowrap();
             if line.is_empty() {
                 row = row.child(SharedString::from(" "));
             }
             for (text, kind) in line {
                 row = row.child(ui::token_span(theme, text, kind));
             }
-            body = body.child(row);
+            body_lines_column = body_lines_column.child(row);
         }
         if total_lines > RENDER_LINE_CAP {
-            body = body.child(
+            body_lines_column = body_lines_column.child(
                 div()
                     .text_sm()
                     .text_color(theme.error)
@@ -351,28 +362,44 @@ impl ResponseView {
             for (line_number, line) in matches.into_iter().take(20) {
                 search_panel = search_panel.child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
                         .text_sm()
                         .font_family(::ui::theme::font::MONO)
                         .text_color(theme.success)
                         .child(SharedString::from(format!("{line_number}: {line}"))),
                 );
             }
-            body = body.child(search_panel);
+            body_lines_column = body_lines_column.child(search_panel);
         }
+        let body = components::panel(theme)
+            .id("response-body-lines")
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
+            .child(body_lines_column);
         if self.horizontal {
+            // Sampingan bila muat; menumpuk (wrap) di panel
+            // sempit alih-alih saling menekan.
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap_3()
                 .flex_1()
-                .child(div().flex_1().child(headers_panel))
-                .child(div().flex_1().child(body))
+                .w_full()
+                .min_w_0()
+                .child(div().flex_1().min_w(px(280.)).child(headers_panel))
+                .child(div().flex_1().min_w(px(280.)).child(body))
         } else {
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .flex_1()
+                .w_full()
+                .min_w_0()
                 .child(headers_panel)
                 .child(body)
         }
@@ -554,6 +581,8 @@ impl Render for ResponseView {
             .flex_col()
             .gap_3()
             .flex_1()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(ui::section_title(&theme, "Response"));
@@ -562,6 +591,7 @@ impl Render for ResponseView {
             column = column.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(components::badge(
                         &theme,
@@ -620,7 +650,12 @@ impl Render for ResponseView {
 
         let passed = self.tests.iter().filter(|test| test.passed).count();
         let tab = self.tab;
-        let mut tab_row = div().flex().flex_wrap().gap_2();
+        let mut tab_row = div()
+            .id("response-tabs")
+            .flex()
+            .gap_2()
+            .pb_1()
+            .overflow_x_scroll();
         for (id, label, candidate) in [
             ("response-tab-body", "Body".to_string(), ResponseTab::Body),
             (
@@ -654,13 +689,19 @@ impl Render for ResponseView {
                 ),
             );
         }
-        column = column.child(tab_row);
+        column = column.child(div().w_full().min_w_0().child(tab_row));
         column = match tab {
             ResponseTab::Tests => {
-                let mut panel = components::panel(&theme).flex().flex_col().gap_1();
+                let mut panel = components::panel(&theme)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .min_w_0();
                 if self.tests.is_empty() && self.script_logs.is_empty() {
                     panel = panel.child(ui::response_viewer(
                         &theme,
+                        "response-tests-empty",
                         SharedString::from(
                             "(belum ada test — isi tab Tests/Assertions lalu Kirim)",
                         ),
@@ -706,16 +747,23 @@ impl Render for ResponseView {
             }
             ResponseTab::Preview => column.child(ui::response_viewer(
                 &theme,
+                "response-preview-viewer",
                 SharedString::from(match &self.visualize_html {
                     Some(html) => html_to_text(html),
                     None => "(belum ada bru.visualize(html))".to_string(),
                 }),
             )),
             ResponseTab::Examples => {
-                let mut panel = components::panel(&theme).flex().flex_col().gap_2();
+                let mut panel = components::panel(&theme)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .w_full()
+                    .min_w_0();
                 if self.examples.is_empty() {
                     panel = panel.child(ui::response_viewer(
                         &theme,
+                        "response-examples-empty",
                         SharedString::from(
                             "(belum ada example — Kirim lalu Simpan example/Bookmark)",
                         ),
@@ -747,10 +795,16 @@ impl Render for ResponseView {
                 column.child(panel)
             }
             ResponseTab::Timeline => {
-                let mut panel = components::panel(&theme).flex().flex_col().gap_1();
+                let mut panel = components::panel(&theme)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .min_w_0();
                 if self.timeline.is_empty() {
                     panel = panel.child(ui::response_viewer(
                         &theme,
+                        "response-timeline-empty",
                         SharedString::from("(timeline kosong — Kirim request)"),
                     ));
                 }

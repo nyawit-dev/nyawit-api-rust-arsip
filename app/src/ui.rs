@@ -1,6 +1,10 @@
 //! UI khas shell app: status bar, tab request, baris switch
 //! settings, panel settings. Bentuk/font mengikuti token style
 //! aktif (kontrak `ThemeStyle` pkg/ui), bukan M3 langsung.
+//!
+//! Semua elemen di sini responsif: lebar fleksibel (`flex_1` +
+//! `min_w_0`), teks panjang terpotong ellipsis, dan tidak ada
+//! lebar tetap yang bisa meluber di jendela sempit (1024px).
 
 use ::ui::components::{self, CardVariant};
 use ::ui::icons::{icon, icon_size, Icon};
@@ -9,6 +13,8 @@ use ::ui::theme::{mix, state_layer, typography};
 use ::ui::Theme;
 use gpui::{div, prelude::*, Div, SharedString, Stateful};
 
+/// Status bar bawah: kiri fleksibel terpotong ellipsis, kanan
+/// menyusut lebih dulu; tidak pernah mendorong layout jendela.
 pub fn status_bar(
     theme: &Theme,
     left: impl Into<SharedString>,
@@ -19,6 +25,10 @@ pub fn status_bar(
             .flex()
             .justify_between()
             .items_center()
+            .gap_3()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .px_4()
             .py_1()
             .bg(theme.surface_container_low),
@@ -33,13 +43,30 @@ pub fn status_bar(
             .flex()
             .items_center()
             .gap_2()
-            .child(icon(Icon::Bolt, icon_size::SMALL, theme.primary))
-            .child(left.into()),
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex_none()
+                    .child(icon(Icon::Bolt, icon_size::SMALL, theme.primary)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(left.into())),
     )
-    .child(right.into())
+    .child(
+        div()
+            .flex_shrink(1.)
+            .min_w_0()
+            .max_w(gpui::px(360.))
+            .truncate()
+            .text_right()
+            .child(right.into()),
+    )
 }
 
-/// Satu tab request style aktif: ikon, judul, titik dirty.
+/// Satu tab request style aktif: ikon, judul terpotong ellipsis
+/// (maks 220px), titik dirty. Tab tidak menyusut di bar tab yang
+/// bisa di-scroll horizontal, jadi judul panjang tidak meremas
+/// tab lain.
 pub fn request_tab(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
@@ -53,13 +80,17 @@ pub fn request_tab(
         (theme.surface_container_low, theme.on_surface_variant)
     };
     let hover = mix(bg, fg, state_layer::HOVER);
+    let pressed = mix(bg, fg, state_layer::PRESSED);
     let mut row = div()
         .id(id)
         .flex()
         .items_center()
         .gap_2()
+        .flex_none()
+        .min_w_0()
+        .max_w(gpui::px(220.))
         .h(gpui::px(40.))
-        .px_4()
+        .px_3()
         .rounded(gpui::px(theme.tokens().radius_nav))
         .bg(bg)
         .text_color(fg)
@@ -68,12 +99,19 @@ pub fn request_tab(
         .font_weight(theme.tokens().label_weight)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(icon(
+        .active(move |s| s.bg(pressed))
+        .child(div().flex_none().child(icon(
             Icon::Code,
             icon_size::MEDIUM,
             if active { fg } else { theme.primary },
-        ))
-        .child(SharedString::from(theme.tokens().transform_label(title)));
+        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(theme.tokens().transform_label(title))),
+        );
     if theme.tokens().border_width >= 3. {
         row = bordered(row, 3., theme.outline);
         if active {
@@ -84,12 +122,17 @@ pub fn request_tab(
         row = apply_shadow(row, &theme.tokens(), theme, 1);
     }
     if dirty {
-        row = row.child(components::dot_badge(theme.warning));
+        row = row.child(
+            div()
+                .flex_none()
+                .child(components::dot_badge(theme.warning)),
+        );
     }
     row
 }
 
-/// Baris settings: label + switch style aktif (baris bisa diklik;
+/// Baris settings: label fleksibel (boleh membungkus) + switch
+/// style aktif yang tidak ikut menyusut (baris bisa diklik;
 /// switch di dalam hanya penunjuk visual state).
 pub fn toggle_row(
     theme: &Theme,
@@ -98,49 +141,68 @@ pub fn toggle_row(
     on: bool,
 ) -> Stateful<Div> {
     let label = label.into();
+    let hover = mix(
+        theme.surface_container,
+        theme.on_surface,
+        state_layer::HOVER,
+    );
+    let pressed = mix(
+        theme.surface_container,
+        theme.on_surface,
+        state_layer::PRESSED,
+    );
     div()
         .id(id)
         .flex()
         .justify_between()
         .items_center()
+        .gap_3()
+        .w_full()
+        .min_w_0()
         .px_4()
         .py_2()
         .rounded(gpui::px(theme.tokens().radius_card))
         .bg(theme.surface_container)
         .cursor_pointer()
-        .hover({
-            let hover = mix(
-                theme.surface_container,
-                theme.on_surface,
-                state_layer::HOVER,
-            );
-            move |s| s.bg(hover)
-        })
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .font_family(theme.tokens().label_font())
                 .text_size(theme.text(typography::BODY_LARGE))
                 .text_color(theme.on_surface)
                 .child(SharedString::from(theme.tokens().transform_label(&label))),
         )
-        .child(components::switch(theme, "toggle-switch-visual", on))
+        .child(
+            div()
+                .flex_none()
+                .child(components::switch(theme, "toggle-switch-visual", on)),
+        )
 }
 
-/// Panel settings: kartu elevated style aktif berikon settings.
+/// Panel settings: kartu elevated style aktif berikon settings,
+/// selebar kontainer overlay-nya.
 pub fn settings_panel(theme: &Theme, timeout_secs: u64) -> Div {
     components::card(theme, CardVariant::Elevated)
         .flex()
         .flex_col()
         .gap_3()
+        .w_full()
+        .min_w_0()
         .child(components::section_title(theme, Icon::Settings, "Settings"))
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(icon(Icon::Clock, icon_size::MEDIUM, theme.primary))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .font_family(theme.tokens().label_font())
                         .text_size(theme.text(typography::BODY_MEDIUM))
                         .text_color(theme.on_surface_variant)

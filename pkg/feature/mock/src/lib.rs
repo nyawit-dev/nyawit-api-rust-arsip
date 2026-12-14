@@ -7,7 +7,9 @@
 //! atau file `OpenAPI`. Server HTTP dijalankan shell (core);
 //! feature ini hanya state UI + event.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
@@ -15,8 +17,8 @@ use ::ui::Theme;
 use domain::mock::{MockLogEntry, MockMatcher, MockResponseSpec, MockRoute, MockServerConfig};
 use domain::models::{Collection, Header, KeyValue, Method};
 use gpui::{
-    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString,
-    Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, Bounds, Context, EventEmitter,
+    FocusHandle, KeyDownEvent, MouseButton, Pixels, SharedString, Window,
 };
 
 pub enum MockEvent {
@@ -70,6 +72,8 @@ pub struct MockView {
     response_headers_text: String,
     response_body_text: String,
     status: String,
+    method_menu_open: bool,
+    method_menu_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     focus: FocusHandle,
 }
 
@@ -108,6 +112,8 @@ impl MockView {
             response_headers_text: String::new(),
             response_body_text: "{}".to_string(),
             status: String::new(),
+            method_menu_open: false,
+            method_menu_anchor: Rc::new(Cell::new(None)),
             focus: cx.focus_handle(),
         };
         view.load_selected();
@@ -378,7 +384,10 @@ impl MockView {
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" => self.active = Field::None,
+            "escape" => {
+                self.active = Field::None;
+                self.method_menu_open = false;
+            }
             "backspace" => {
                 if let Some(text) = self.active_text_mut() {
                     text.pop();
@@ -412,6 +421,139 @@ impl MockView {
         cx.notify();
     }
 
+    /// Pemilih method route sebagai dropdown overlay
+    /// deferred+anchored (SEMUA + semua method), menempel di
+    /// bawah trigger, tanpa menggeser layout; tutup saat
+    /// memilih, Escape, atau klik di luar.
+    #[allow(clippy::too_many_lines)]
+    fn render_method_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let cell = self.method_menu_anchor.clone();
+        let trigger = div()
+            .relative()
+            .flex_shrink_0()
+            .child(
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "mock-route-method",
+                    ButtonVariant::Outlined,
+                    Some(Icon::ChevronDown),
+                    format!(
+                        "Method: {}",
+                        self.route_method
+                            .map_or_else(|| "SEMUA".to_string(), |m| m.to_string())
+                    ),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.method_menu_open = !this.method_menu_open;
+                        cx.notify();
+                    }),
+                ),
+            );
+        let mut wrapper = div().flex_shrink_0().child(trigger);
+        if self.method_menu_open {
+            let mut options: Vec<Option<Method>> = vec![None];
+            options.extend(Method::all().into_iter().map(Some));
+            let mut menu = div()
+                .id("mock-route-method-menu")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .min_w(px(180.))
+                .max_w(px(320.))
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .occlude()
+                .rounded(px(theme.tokens().radius_card))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.outline_variant)
+                .shadow_lg();
+            for (index, option) in options.into_iter().enumerate() {
+                let selected = option == self.route_method;
+                let label = option.map_or_else(|| "SEMUA".to_string(), |m| m.to_string());
+                let bg = if selected {
+                    theme.secondary_container
+                } else {
+                    theme.surface_container
+                };
+                let fg = if selected {
+                    theme.on_secondary_container
+                } else {
+                    theme.on_surface
+                };
+                let hover = ::ui::theme::mix(bg, fg, ::ui::theme::state_layer::HOVER);
+                menu = menu.child(
+                    div()
+                        .id(("mock-route-method-option", index))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .min_h(px(36.))
+                        .px_3()
+                        .py_1()
+                        .rounded(px(theme.tokens().radius_chip))
+                        .bg(bg)
+                        .text_color(fg)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(SharedString::from(label)),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.route_method = option;
+                                this.method_menu_open = false;
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            let trigger_cell = self.method_menu_anchor.clone();
+            let menu = menu.on_mouse_down_out(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    let on_trigger = trigger_cell
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position));
+                    if !on_trigger && this.method_menu_open {
+                        this.method_menu_open = false;
+                        cx.notify();
+                    }
+                },
+            ));
+            let anchored = match self.method_menu_anchor.get() {
+                Some(bounds) => anchored()
+                    .attach(bounds, Anchor::BottomLeft)
+                    .anchor(Anchor::TopLeft),
+                None => anchored().position(point(px(16.), px(16.))),
+            };
+            wrapper = wrapper.child(
+                deferred(
+                    anchored
+                        .offset(point(px(0.), px(4.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu),
+                )
+                .with_priority(10),
+            );
+        }
+        wrapper
+    }
+
     fn field(
         &self,
         cx: &mut Context<Self>,
@@ -423,7 +565,7 @@ impl MockView {
         let theme = self.theme;
         let mut spec = TextField::new(label, value, self.active == field);
         spec.leading = Some(Icon::Plug);
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -446,6 +588,8 @@ impl Render for MockView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(components::section_title(
@@ -591,6 +735,8 @@ impl Render for MockView {
         column = column
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_sm()
                     .text_color(theme.text)
                     .child(SharedString::from(match running_port {
@@ -614,6 +760,7 @@ impl Render for MockView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         components::button(
@@ -695,6 +842,8 @@ impl Render for MockView {
                     ),
                     index == self.route_index,
                 )
+                .max_w(px(340.))
+                .overflow_hidden()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -708,6 +857,7 @@ impl Render for MockView {
         column = column.child(route_row).child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap_1()
                 .child(
                     components::button(
@@ -735,37 +885,7 @@ impl Render for MockView {
                         cx.listener(|this, _, _, cx| this.delete_route(cx)),
                     ),
                 )
-                .child(
-                    components::button(
-                        &theme,
-                        "mock-route-method",
-                        ButtonVariant::Outlined,
-                        Some(Icon::Refresh),
-                        format!(
-                            "Method: {}",
-                            self.route_method
-                                .map_or_else(|| "SEMUA".to_string(), |m| m.to_string())
-                        ),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.route_method = match this.route_method {
-                                None => Some(Method::Get),
-                                Some(method) => {
-                                    let all = Method::all();
-                                    let index = all.iter().position(|m| *m == method).unwrap_or(0);
-                                    if index + 1 >= all.len() {
-                                        None
-                                    } else {
-                                        Some(all[index + 1])
-                                    }
-                                }
-                            };
-                            cx.notify();
-                        }),
-                    ),
-                ),
+                .child(self.render_method_picker(cx)),
         );
         // Editor route terpilih.
         column = column
@@ -861,20 +981,27 @@ impl Render for MockView {
                 "Log request",
             ));
             for entry in log.iter().rev().take(12) {
-                column = column.child(div().text_sm().text_color(theme.text).child(
-                    SharedString::from(format!(
-                        "{} {} {} -> {}{}",
-                        entry.at,
-                        entry.method,
-                        entry.path,
-                        entry.status,
-                        if entry.matched_route.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", entry.matched_route)
-                        }
-                    )),
-                ));
+                column = column.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(::ui::theme::font::MONO)
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(SharedString::from(format!(
+                            "{} {} {} -> {}{}",
+                            entry.at,
+                            entry.method,
+                            entry.path,
+                            entry.status,
+                            if entry.matched_route.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", entry.matched_route)
+                            }
+                        ))),
+                );
             }
         }
         components::scroll_area("mock-scroll", 640., column)

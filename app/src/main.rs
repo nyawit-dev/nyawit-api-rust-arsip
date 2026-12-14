@@ -49,8 +49,9 @@ use feature_response::{ResponseEvent, ResponseView};
 use feature_runner::{RunnerEvent, RunnerView};
 use feature_websocket::{WebSocketEvent, WebSocketView};
 use gpui::{
-    div, prelude::*, px, size, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, SharedString, Subscription, Window, WindowBounds, WindowOptions,
+    anchored, deferred, div, point, prelude::*, px, size, Anchor, Animation, AnimationExt, App,
+    Bounds, Context, Deferred, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString,
+    Subscription, Window, WindowBounds, WindowOptions,
 };
 use nyawit_core::WsSessionHandle;
 
@@ -205,6 +206,16 @@ fn theme_style_of(id: StyleId) -> ThemeStyle {
     }
 }
 
+/// Potong label panjang dengan ellipsis untuk chip/tombol
+/// selector agar tidak mendorong layout.
+fn short_label(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{cut}…")
+}
+
 /// Splitter yang sedang di-drag (sidebar / panel response).
 #[derive(Clone, Copy, PartialEq)]
 enum SplitDrag {
@@ -284,6 +295,14 @@ struct Shell {
     settings: Settings,
     settings_open: bool,
     sidebar_section: SidebarSection,
+    /// Pilihan ciut/expand drawer sidebar oleh pengguna;
+    /// `None` = otomatis mengikuti lebar jendela.
+    sidebar_pref: Option<bool>,
+    /// Menu overlay pemilih environment / style tema (tab bar).
+    env_menu_open: bool,
+    style_menu_open: bool,
+    /// Ukuran viewport terakhir (breakpoint responsif shell).
+    viewport: (f32, f32),
     status_left: SharedString,
     status_right: SharedString,
     _subscriptions: Vec<Subscription>,
@@ -602,6 +621,10 @@ impl Shell {
             settings,
             settings_open: false,
             sidebar_section: SidebarSection::All,
+            sidebar_pref: None,
+            env_menu_open: false,
+            style_menu_open: false,
+            viewport: (1280., 820.),
             status_left: "siap".into(),
             status_right: "local-first".into(),
             _subscriptions: vec![
@@ -2539,6 +2562,7 @@ impl Shell {
 
     /// Handler keyboard akar jendela: palette terbuka =
     /// navigasi palette; selain itu chord -> aksi keybinding.
+    #[allow(clippy::too_many_lines)]
     fn on_root_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         if self.palette_open {
@@ -2607,7 +2631,11 @@ impl Shell {
         }
         // Esc menutup dialog/panel teratas (putaran poles A).
         if event.keystroke.key == "escape" && !modifiers.control && !modifiers.platform {
-            if self.about_open {
+            if self.env_menu_open {
+                self.env_menu_open = false;
+            } else if self.style_menu_open {
+                self.style_menu_open = false;
+            } else if self.about_open {
                 self.about_open = false;
             } else if self.changelog_open {
                 self.changelog_open = false;
@@ -3751,6 +3779,97 @@ impl Shell {
         .detach();
     }
 
+    /// Lebar viewport < 1100: drawer sidebar otomatis ciut
+    /// (rail saja) supaya panel utama tetap lega di 1024px.
+    fn sidebar_collapsed(&self) -> bool {
+        self.sidebar_pref.unwrap_or(self.viewport.0 < 1100.)
+    }
+
+    /// Jendela sempit: aksi tab bar jadi icon-only + tooltip,
+    /// padding konten lebih rapat.
+    fn compact(&self) -> bool {
+        self.viewport.0 < 1280.
+    }
+
+    /// Lebar drawer efektif: pilihan pengguna dibatasi proporsi
+    /// viewport (maks 38%, 220..420) agar tak menelan layar kecil.
+    fn drawer_width(&self) -> f32 {
+        let cap = (self.viewport.0 * 0.38).clamp(220., 420.);
+        f32::from(self.settings.sidebar_width).clamp(220., cap)
+    }
+
+    /// Tinggi panel response efektif dibatasi 60% viewport.
+    fn response_height(&self) -> f32 {
+        let cap = (self.viewport.1 * 0.6).clamp(160., 720.);
+        f32::from(self.settings.response_height).clamp(140., cap)
+    }
+
+    /// Bungkus panel overlay: `deferred` + `anchored` (absolute,
+    /// snap ke tepi jendela) di atas scrim selebar viewport.
+    /// Membuka overlay tidak pernah menggeser layout di bawahnya;
+    /// klik di scrim (luar panel) menutup lewat `on_close`,
+    /// klik di panel berhenti propagasinya. Panel masuk dengan
+    /// fade+geser halus (menghormati reduce-motion GPUI).
+    #[allow(clippy::too_many_arguments)] // spesifikasi overlay shell
+    fn overlay(
+        &self,
+        id: &'static str,
+        modal: bool,
+        align_end: bool,
+        top: f32,
+        panel: gpui::Div,
+        on_close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Deferred {
+        let theme = self.theme;
+        let (vw, vh) = self.viewport;
+        let scrim = if modal {
+            theme.scrim.opacity(0.45)
+        } else {
+            theme.scrim.opacity(0.)
+        };
+        let panel = panel
+            .id((id, 1usize))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.stop_propagation()),
+            )
+            .with_animation(
+                (id, 2usize),
+                Animation::new(Duration::from_millis(140)).with_easing(gpui::ease_out_quint()),
+                |el, delta| el.opacity(0.3 + 0.7 * delta).mt(px((1. - delta) * 8.)),
+            );
+        let mut layer = div()
+            .id((id, 3usize))
+            .w(px(vw))
+            .h(px(vh))
+            .flex()
+            .items_start()
+            .pt(px(top))
+            .px_4()
+            .pb_4()
+            .bg(scrim)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| on_close(this, cx)),
+            )
+            .child(panel);
+        layer = if align_end {
+            layer.justify_end()
+        } else {
+            layer.justify_center()
+        };
+        deferred(
+            anchored()
+                .anchor(Anchor::TopLeft)
+                .position(point(px(0.), px(0.)))
+                .snap_to_window()
+                .child(layer),
+        )
+        .with_priority(10)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn render_home(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
@@ -3771,6 +3890,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_settings_key))
             .child(components::section_title(
@@ -3880,6 +4001,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_settings_key))
             .child(components::section_title(
@@ -4003,6 +4126,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_settings_key))
             .child(components::section_title(
@@ -4189,6 +4314,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .child(components::section_title(
                 &theme,
                 Icon::Terminal,
@@ -4270,6 +4397,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
+            .w(px(540f32.min(self.viewport.0 - 32.).max(280.)))
+            .min_w_0()
             .child(components::section_title(
                 &theme,
                 Icon::Star,
@@ -4288,6 +4417,7 @@ impl Shell {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         components::button(
@@ -4343,21 +4473,29 @@ impl Shell {
     fn render_sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let section = self.sidebar_section;
+        let collapsed = self.sidebar_collapsed();
+        // Rail: sempit + bisa di-scroll vertikal, jadi 13 item
+        // tetap terjangkau di jendela 600px tingginya.
         let mut rail = div()
-            .w(px(80.))
+            .id("nav-rail")
+            .w(px(if self.compact() { 64. } else { 76. }))
+            .flex_none()
             .h_full()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
-            .gap_3()
-            .py_4()
+            .gap_2()
+            .py_3()
             .bg(theme.surface_container_low)
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(48.))
+                    .size(px(44.))
                     .rounded(px(theme.tokens().radius_card))
                     .bg(theme.primary_container)
                     .child(icon(
@@ -4365,6 +4503,25 @@ impl Shell {
                         icon_size::LARGE,
                         theme.on_primary_container,
                     )),
+            )
+            .child(
+                components::icon_button_tooltip(
+                    &theme,
+                    "sidebar-toggle",
+                    Icon::ChevronRight,
+                    if collapsed {
+                        "Tampilkan sidebar"
+                    } else {
+                        "Ciutkan sidebar"
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.sidebar_pref = Some(!collapsed);
+                        cx.notify();
+                    }),
+                ),
             );
         rail = bordered_right(
             rail,
@@ -4422,6 +4579,10 @@ impl Shell {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.sidebar_section = candidate;
+                        // Klik rail saat ciut = buka drawer lagi.
+                        if this.sidebar_collapsed() {
+                            this.sidebar_pref = Some(false);
+                        }
                         cx.notify();
                     }),
                 ),
@@ -4443,41 +4604,24 @@ impl Shell {
                 }),
             ),
         );
-        let drawer_width = f32::from(self.settings.sidebar_width).clamp(220., 560.);
-        let mut drawer = div()
-            .w(px(drawer_width))
-            .h_full()
+        if collapsed {
+            return div().flex().flex_none().h_full().child(rail);
+        }
+        // Drawer: header tetap, isi di-scroll; lebar dibatasi
+        // proporsi viewport (lihat `drawer_width`).
+        let mut body = div()
+            .id("sidebar-drawer-scroll")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_4()
-            .p_4()
-            .bg(theme.surface_container_low)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(Icon::Bolt, icon_size::LARGE, theme.primary))
-                    .child(
-                        div()
-                            .font_family(theme.tokens().label_font())
-                            .text_size(theme.text(typography::TITLE_LARGE))
-                            .font_weight(theme.tokens().label_weight)
-                            .text_color(theme.on_surface)
-                            .child(SharedString::from(
-                                theme.tokens().transform_label("Nyawit API"),
-                            )),
-                    ),
-            )
-            .child(components::divider(&theme));
-        drawer = bordered_right(
-            drawer,
-            theme.tokens().border_width.max(1.),
-            theme.outline_variant,
-        );
+            .pr_1();
         // Switcher multi-workspace + buat workspace baru.
         {
-            let mut switcher = div().flex().flex_col().gap_1().child(
+            let mut switcher = div().flex().flex_col().gap_1().min_w_0().child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -4490,7 +4634,7 @@ impl Shell {
                     components::filter_chip(
                         &theme,
                         format!("workspace-{index}"),
-                        workspace.name.clone(),
+                        short_label(&workspace.name, 24),
                         workspace.name == self.registry.active,
                     )
                     .on_mouse_down(
@@ -4508,10 +4652,10 @@ impl Shell {
                 &self.workspace_name_text.clone(),
                 SettingField::WorkspaceName,
             ));
-            drawer = drawer.child(switcher).child(components::divider(&theme));
+            body = body.child(switcher).child(components::divider(&theme));
         }
         if matches!(section, SidebarSection::Git) {
-            drawer = drawer.child(
+            body = body.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -4519,7 +4663,7 @@ impl Shell {
             );
         }
         if matches!(section, SidebarSection::Specs) {
-            drawer = drawer.child(
+            body = body.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -4527,7 +4671,7 @@ impl Shell {
             );
         }
         if matches!(section, SidebarSection::Ai) {
-            drawer = drawer.child(
+            body = body.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -4535,11 +4679,12 @@ impl Shell {
             );
         }
         if matches!(section, SidebarSection::All | SidebarSection::Environments) {
-            drawer = drawer.child(self.environments.clone()).child(
+            body = body.child(self.environments.clone()).child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .min_w_0()
                     .child(components::section_title(&theme, Icon::Code, "File .env"))
                     .child(self.setting_field(
                         cx,
@@ -4564,13 +4709,13 @@ impl Shell {
             );
         }
         if matches!(section, SidebarSection::All | SidebarSection::Collections) {
-            drawer = drawer.child(self.collections.clone());
+            body = body.child(self.collections.clone());
         }
         if matches!(section, SidebarSection::Runner) {
-            drawer = drawer.child(self.runner.clone());
+            body = body.child(self.runner.clone());
         }
         if matches!(section, SidebarSection::Mock) {
-            drawer = drawer.child(
+            body = body.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -4580,173 +4725,399 @@ impl Shell {
         if !self.session.recent_collections.is_empty()
             && matches!(section, SidebarSection::All | SidebarSection::Collections)
         {
-            drawer = drawer.child(div().text_sm().text_color(theme.text_muted).child(format!(
-                "Terakhir dibuka: {}",
-                self.session.recent_collections.join(", ")
-            )));
+            body = body.child(div().text_sm().text_color(theme.text_muted).child(
+                SharedString::from(format!(
+                    "Terakhir dibuka: {}",
+                    short_label(&self.session.recent_collections.join(", "), 90)
+                )),
+            ));
         }
         if matches!(section, SidebarSection::All | SidebarSection::Cookies) {
-            drawer = drawer.child(self.cookies.clone());
+            body = body.child(self.cookies.clone());
         }
         if matches!(section, SidebarSection::All | SidebarSection::History) {
-            drawer = drawer.child(self.history.clone());
+            body = body.child(self.history.clone());
         }
-        div().flex().h_full().child(rail).child(drawer).child(
-            components::splitter(&theme, "sidebar-splitter", true).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.split_drag = Some((
-                        SplitDrag::Sidebar,
-                        f32::from(event.position.x),
-                        this.settings.sidebar_width,
-                    ));
-                    cx.notify();
-                }),
-            ),
-        )
+        let drawer = bordered_right(
+            div()
+                .w(px(self.drawer_width()))
+                .flex_none()
+                .h_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .bg(theme.surface_container_low)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(div().flex_none().child(icon(
+                            Icon::Bolt,
+                            icon_size::LARGE,
+                            theme.primary,
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(theme.tokens().label_font())
+                                .text_size(theme.text(typography::TITLE_LARGE))
+                                .font_weight(theme.tokens().label_weight)
+                                .text_color(theme.on_surface)
+                                .child(SharedString::from(
+                                    theme.tokens().transform_label("Nyawit API"),
+                                )),
+                        )
+                        .child(
+                            components::icon_button_tooltip(
+                                &theme,
+                                "sidebar-collapse",
+                                Icon::ChevronRight,
+                                "Ciutkan sidebar",
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.sidebar_pref = Some(true);
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+                .child(components::divider(&theme))
+                .child(body),
+            theme.tokens().border_width.max(1.),
+            theme.outline_variant,
+        );
+        div()
+            .flex()
+            .flex_none()
+            .h_full()
+            .child(rail)
+            .child(drawer)
+            .child(
+                components::splitter(&theme, "sidebar-splitter", true).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.split_drag = Some((
+                            SplitDrag::Sidebar,
+                            f32::from(event.position.x),
+                            this.settings.sidebar_width,
+                        ));
+                        cx.notify();
+                    }),
+                ),
+            )
     }
 
     #[allow(clippy::too_many_lines)]
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let mut bar = div().flex().gap_2().items_center();
+        let compact = self.compact();
+        // Strip tab: scroll horizontal, tab tidak menyusut;
+        // tombol aksi di kanan selalu terlihat (flex_none).
+        let mut tabs = div()
+            .id("tab-strip")
+            .flex()
+            .gap_1()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
+            .pb_1();
         for (index, tab) in self.tabs.iter().enumerate() {
             let (title, dirty) = {
                 let editor = tab.editor.read(cx);
                 (editor.title(), editor.is_dirty())
             };
-            bar = bar.child(
-                ui::request_tab(
+            tabs = tabs.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        ui::request_tab(
+                            &theme,
+                            ("tab", index),
+                            &title,
+                            index == self.active_tab,
+                            dirty,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.active_tab = index;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        components::icon_button_tooltip(
+                            &theme,
+                            ("tab-close", index),
+                            Icon::Close,
+                            "Tutup tab (Ctrl+W)",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| this.close_tab(index, cx)),
+                        ),
+                    ),
+            );
+        }
+        tabs = tabs.child(
+            components::icon_button_tooltip(&theme, "tab-new", Icon::Plus, "Tab baru (Ctrl+T)")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.add_tab(cx);
+                        this.active_tab = this.tabs.len() - 1;
+                        cx.notify();
+                    }),
+                ),
+        );
+        let env_label = match &self.settings.active_environment {
+            Some(name) => format!("Env: {} ▾", short_label(name, 16)),
+            None => "Env: — ▾".to_string(),
+        };
+        let mut actions = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .child(
+                components::button(
                     &theme,
-                    ("tab", index),
-                    &title,
-                    index == self.active_tab,
-                    dirty,
+                    "env-selector",
+                    if self.env_menu_open {
+                        ButtonVariant::Tonal
+                    } else {
+                        ButtonVariant::Outlined
+                    },
+                    Some(Icon::Globe),
+                    env_label,
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.active_tab = index;
+                    cx.listener(|this, _, _, cx| {
+                        this.env_menu_open = !this.env_menu_open;
+                        this.style_menu_open = false;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                components::button(
+                    &theme,
+                    "style-selector",
+                    if self.style_menu_open {
+                        ButtonVariant::Tonal
+                    } else {
+                        ButtonVariant::Outlined
+                    },
+                    Some(Icon::Palette),
+                    if compact {
+                        "▾".to_string()
+                    } else {
+                        format!("{} ▾", theme.style_id.label())
+                    },
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.style_menu_open = !this.style_menu_open;
+                        this.env_menu_open = false;
                         cx.notify();
                     }),
                 ),
             );
-            bar = bar.child(
-                components::icon_button_tooltip(
-                    &theme,
-                    ("tab-close", index),
-                    Icon::Close,
-                    "Tutup tab (Ctrl+W)",
+        if compact {
+            // Sempit: aksi sekunder icon-only + tooltip.
+            actions = actions
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "save-all",
+                        Icon::Save,
+                        "Simpan semua tab",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.save_all_tabs(cx)),
+                    ),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| this.close_tab(index, cx)),
-                ),
-            );
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "reopen-closed",
+                        Icon::History,
+                        "Buka tab tertutup",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.reopen_closed_tab(cx)),
+                    ),
+                )
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "palette-open",
+                        Icon::Search,
+                        "Command palette (Ctrl+K)",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+                    ),
+                )
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "terminal-toggle",
+                        Icon::Terminal,
+                        "Terminal",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.execute_action(AppAction::Terminal, window, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "notifications-toggle",
+                        Icon::Star,
+                        format!("Notifikasi ({})", self.notifications.len()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.notifications_open = !this.notifications_open;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    components::icon_button_tooltip(
+                        &theme,
+                        "settings-toggle",
+                        Icon::Settings,
+                        "Settings (Ctrl+,)",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_open = !this.settings_open;
+                            cx.notify();
+                        }),
+                    ),
+                );
+        } else {
+            actions = actions
+                .child(
+                    components::button(
+                        &theme,
+                        "save-all",
+                        ButtonVariant::Tonal,
+                        Some(Icon::Save),
+                        "Save all",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.save_all_tabs(cx)),
+                    ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "reopen-closed",
+                        ButtonVariant::Text,
+                        Some(Icon::History),
+                        "Buka tab tertutup",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.reopen_closed_tab(cx)),
+                    ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "palette-open",
+                        ButtonVariant::Outlined,
+                        Some(Icon::Search),
+                        "Ctrl+K",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
+                    ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "terminal-toggle",
+                        ButtonVariant::Text,
+                        Some(Icon::Terminal),
+                        "Terminal",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.execute_action(AppAction::Terminal, window, cx);
+                        }),
+                    ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "notifications-toggle",
+                        ButtonVariant::Text,
+                        Some(Icon::Star),
+                        format!("Notifikasi ({})", self.notifications.len()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.notifications_open = !this.notifications_open;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    components::button(
+                        &theme,
+                        "settings-toggle",
+                        ButtonVariant::Outlined,
+                        Some(Icon::Settings),
+                        "Settings",
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings_open = !this.settings_open;
+                            cx.notify();
+                        }),
+                    ),
+                );
         }
-        bar.child(
-            components::button(
-                &theme,
-                "tab-new",
-                ButtonVariant::Tonal,
-                Some(Icon::Plus),
-                "Tab",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.add_tab(cx);
-                    this.active_tab = this.tabs.len() - 1;
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "save-all",
-                ButtonVariant::Tonal,
-                Some(Icon::Save),
-                "Save all",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.save_all_tabs(cx)),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "reopen-closed",
-                ButtonVariant::Text,
-                Some(Icon::History),
-                "Buka tab tertutup",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.reopen_closed_tab(cx)),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "palette-open",
-                ButtonVariant::Outlined,
-                Some(Icon::Search),
-                "Ctrl+K",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.open_palette(window, cx)),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "terminal-toggle",
-                ButtonVariant::Text,
-                Some(Icon::Terminal),
-                "Terminal",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.execute_action(AppAction::Terminal, window, cx);
-                }),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "notifications-toggle",
-                ButtonVariant::Text,
-                Some(Icon::Star),
-                format!("Notifikasi ({})", self.notifications.len()),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.notifications_open = !this.notifications_open;
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(
-            components::button(
-                &theme,
-                "settings-toggle",
-                ButtonVariant::Outlined,
-                Some(Icon::Settings),
-                "Settings",
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.settings_open = !this.settings_open;
-                    cx.notify();
-                }),
-            ),
-        )
+        div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .child(tabs)
+            .child(actions)
     }
 
     fn setting_field(
@@ -4778,7 +5149,7 @@ impl Shell {
             | SettingField::WorkspaceVars => Icon::Layers,
             SettingField::TerminalInput => Icon::Terminal,
         });
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -4824,6 +5195,7 @@ impl Shell {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(
                                 components::button(
@@ -4932,6 +5304,7 @@ impl Shell {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(
                                 components::button(
@@ -5098,6 +5471,7 @@ impl Shell {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(div().text_sm().text_color(theme.text_muted).child(
@@ -5431,6 +5805,7 @@ impl Shell {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_1()
                             .child(
                                 components::button(
@@ -5606,15 +5981,174 @@ impl Shell {
         )
     }
 
+    /// Menu dropdown pemilih environment (overlay, lihat
+    /// `overlay`): tidak menggeser layout, klik luar/Esc tutup.
+    #[allow(clippy::too_many_lines)]
+    fn render_env_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let envs = self
+            .container
+            .manage_environments
+            .as_ref()
+            .and_then(|uc| uc.execute_list().ok())
+            .unwrap_or_default();
+        let mut list = div()
+            .id("env-menu-list")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 220.).clamp(120., 400.)))
+            .overflow_y_scroll()
+            .pr_1()
+            .child(
+                components::navigation_drawer_item(
+                    &theme,
+                    "env-none",
+                    Icon::Close,
+                    "Tanpa environment",
+                    self.settings.active_environment.is_none(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.active_environment = None;
+                        this.env_menu_open = false;
+                        this.persist_settings();
+                        this.refresh_environments(cx);
+                        this.status_left = "tanpa environment".into();
+                        cx.notify();
+                    }),
+                ),
+            );
+        if envs.is_empty() {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .px_2()
+                    .py_1()
+                    .child("(belum ada environment)"),
+            );
+        }
+        for (index, env) in envs.iter().enumerate() {
+            let name = env.name.clone();
+            let active = self.settings.active_environment.as_deref() == Some(env.name.as_str());
+            list = list.child(
+                components::navigation_drawer_item(
+                    &theme,
+                    format!("env-menu-{index}"),
+                    if active { Icon::Check } else { Icon::Globe },
+                    format!(
+                        "{}  ·  {} variabel",
+                        short_label(&env.name, 28),
+                        env.variables.len()
+                    ),
+                    active,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.settings.active_environment = Some(name.clone());
+                        this.env_menu_open = false;
+                        this.persist_settings();
+                        this.refresh_environments(cx);
+                        this.status_left = format!("environment aktif: {name}").into();
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(320f32.min(self.viewport.0 - 32.).max(240.)))
+            .min_w_0()
+            .child(components::section_title(
+                &theme,
+                Icon::Globe,
+                "Environment aktif",
+            ))
+            .child(list)
+            .child(
+                components::button(
+                    &theme,
+                    "env-manage",
+                    ButtonVariant::Text,
+                    Some(Icon::Settings),
+                    "Kelola environment…",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.env_menu_open = false;
+                        this.sidebar_section = SidebarSection::Environments;
+                        if this.sidebar_collapsed() {
+                            this.sidebar_pref = Some(false);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+    }
+
+    /// Menu dropdown pemilih style tema (overlay).
+    fn render_style_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let mut list = div().id("style-menu-list").flex().flex_col().gap_1();
+        for (index, id) in StyleId::ALL.into_iter().enumerate() {
+            let active = theme.style_id == id;
+            list = list.child(
+                components::navigation_drawer_item(
+                    &theme,
+                    format!("style-menu-{index}"),
+                    if active { Icon::Check } else { Icon::Palette },
+                    format!("{}  ·  {}", id.label(), short_label(id.description(), 44)),
+                    active,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.style_menu_open = false;
+                        this.apply_style(id, cx);
+                    }),
+                ),
+            );
+        }
+        components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(360f32.min(self.viewport.0 - 32.).max(260.)))
+            .min_w_0()
+            .child(components::section_title(
+                &theme,
+                Icon::Palette,
+                "Style tema",
+            ))
+            .child(list)
+    }
+
     fn render_palette(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let items = search_palette(&self.palette_items(cx), &self.palette_query, 12);
         let selected = self.palette_selected.min(items.len().saturating_sub(1));
-        let mut column = components::panel(&theme)
+        let mut list = div()
+            .id("palette-list")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 220.).clamp(160., 520.)))
+            .overflow_y_scroll()
+            .pr_1();
+        let column = components::panel(&theme)
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(560.))
+            .w(px(560f32.min(self.viewport.0 - 32.).max(280.)))
+            .min_w_0()
             .child(components::section_title(
                 &theme,
                 Icon::Search,
@@ -5624,10 +6158,11 @@ impl Shell {
                 div()
                     .text_size(px(f32::from(self.settings.font_size)))
                     .text_color(theme.on_surface)
+                    .truncate()
                     .child(SharedString::from(format!("> {}▌", self.palette_query))),
             );
         if items.is_empty() {
-            column = column.child(
+            list = list.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
@@ -5636,7 +6171,7 @@ impl Shell {
         }
         for (index, item) in items.into_iter().enumerate() {
             let item_clone = item.clone();
-            column = column.child(
+            list = list.child(
                 components::navigation_drawer_item(
                     &theme,
                     format!("palette-{index}"),
@@ -5652,69 +6187,61 @@ impl Shell {
                 ),
             );
         }
-        div()
-            .flex()
-            .items_start()
-            .justify_center()
-            .pt_4()
-            .child(column)
+        column.child(list)
     }
 
     fn render_onboarding(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        div().flex().items_start().justify_center().pt_4().child(
-            components::panel(&theme)
-                .flex()
-                .flex_col()
-                .gap_2()
-                .w(px(520.))
-                .child(components::section_title(
-                    &theme,
-                    Icon::Bolt,
-                    "Selamat datang di Nyawit API",
-                ))
-                .child(div().text_sm().text_color(theme.text).child(
-                    "1. Buat/import collection di sidebar (Ctrl+O import, Ctrl+F cari).\n\
+        components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(520f32.min(self.viewport.0 - 32.).max(280.)))
+            .min_w_0()
+            .child(components::section_title(
+                &theme,
+                Icon::Bolt,
+                "Selamat datang di Nyawit API",
+            ))
+            .child(div().text_sm().text_color(theme.text).child(
+                "1. Buat/import collection di sidebar (Ctrl+O import, Ctrl+F cari).\n\
                          2. Ctrl+Enter kirim request, Ctrl+S simpan, Ctrl+T tab baru.\n\
                          3. Ctrl+K command palette: aksi, request, collection, settings.\n\
                          4. Mock server dari examples collection/OpenAPI di rail Mock.\n\
                          5. Preferences Ctrl+, : style tema, keybinding, proxy, certs, beta.",
-                ))
-                .child(
-                    components::button(
-                        &theme,
-                        "onboarding-done",
-                        ButtonVariant::Filled,
-                        Some(Icon::Check),
-                        "Mulai",
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.settings.onboarding_done = true;
-                            this.persist_settings();
-                            cx.notify();
-                        }),
-                    ),
+            ))
+            .child(
+                components::button(
+                    &theme,
+                    "onboarding-done",
+                    ButtonVariant::Filled,
+                    Some(Icon::Check),
+                    "Mulai",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.settings.onboarding_done = true;
+                        this.persist_settings();
+                        cx.notify();
+                    }),
                 ),
-        )
+            )
     }
 
     fn render_terminal(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let mut column = components::panel(&theme)
+        let mut output = div()
+            .id("terminal-output")
             .flex()
             .flex_col()
-            .gap_2()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_settings_key))
-            .child(components::section_title(
-                &theme,
-                Icon::Terminal,
-                "Terminal",
-            ));
-        for line in self.terminal_output.iter().rev().take(14).rev() {
-            column = column.child(
+            .gap_1()
+            .min_h_0()
+            .max_h(px((self.viewport.1 * 0.32).clamp(80., 260.)))
+            .overflow_y_scroll()
+            .pr_1();
+        for line in self.terminal_output.iter().rev().take(60).rev() {
+            output = output.child(
                 div()
                     .font_family(theme.tokens().label_font())
                     .text_sm()
@@ -5722,6 +6249,20 @@ impl Shell {
                     .child(SharedString::from(line.clone())),
             );
         }
+        let column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_settings_key))
+            .child(components::section_title(
+                &theme,
+                Icon::Terminal,
+                "Terminal",
+            ))
+            .child(output);
         column
             .child(self.setting_field(
                 cx,
@@ -5747,28 +6288,39 @@ impl Shell {
 
     fn render_notifications(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
-        let mut column = components::panel(&theme)
+        let mut list = div()
+            .id("notifications-list")
             .flex()
             .flex_col()
             .gap_1()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 240.).clamp(120., 420.)))
+            .overflow_y_scroll()
+            .pr_1();
+        let column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(380f32.min(self.viewport.0 - 32.).max(260.)))
+            .min_w_0()
             .child(components::section_title(&theme, Icon::Star, "Notifikasi"));
         if self.notifications.is_empty() {
-            column = column.child(
+            list = list.child(
                 div()
                     .text_sm()
                     .text_color(theme.text_muted)
                     .child("(belum ada notifikasi)"),
             );
         }
-        for note in self.notifications.iter().rev().take(12) {
-            column = column.child(
+        for note in self.notifications.iter().rev().take(30) {
+            list = list.child(
                 div()
                     .text_sm()
                     .text_color(theme.text)
                     .child(SharedString::from(note.clone())),
             );
         }
-        column.child(
+        column.child(list).child(
             components::button(
                 &theme,
                 "notifications-clear",
@@ -5789,73 +6341,71 @@ impl Shell {
     fn render_changelog(&self, _cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let changelog = include_str!("../../CHANGELOG.md");
-        let mut column =
-            components::panel(&theme)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(components::section_title(
-                    &theme,
-                    Icon::History,
-                    "Changelog",
-                ));
-        for line in changelog.lines().take(60) {
+        let mut list = div()
+            .id("changelog-list")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_h_0()
+            .max_h(px((self.viewport.1 - 200.).clamp(160., 560.)))
+            .overflow_y_scroll()
+            .pr_1();
+        let column = components::panel(&theme)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(640f32.min(self.viewport.0 - 32.).max(280.)))
+            .min_w_0()
+            .child(components::section_title(
+                &theme,
+                Icon::History,
+                "Changelog",
+            ));
+        for line in changelog.lines().take(120) {
             if line.trim().is_empty() {
                 continue;
             }
-            column = column.child(
+            list = list.child(
                 div()
                     .text_sm()
                     .text_color(theme.text)
                     .child(SharedString::from(line.to_string())),
             );
         }
-        column
+        column.child(list)
     }
 }
 
 impl Render for Shell {
     #[allow(clippy::too_many_lines)] // rakitan shell: rail+drawer+main+overlay
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame_started = std::time::Instant::now();
         let theme = self.theme;
-        let mut main_column = div()
+        // Breakpoint responsif dari ukuran jendela aktual.
+        let viewport = window.viewport_size();
+        self.viewport = (f32::from(viewport.width), f32::from(viewport.height));
+        let compact = self.compact();
+        // Konten utama di-scroll vertikal: panel panjang tidak
+        // lagi terpotong/terdorong keluar jendela pendek.
+        let mut content = div()
+            .id("main-scroll")
             .flex_1()
-            .h_full()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
-            .child(self.render_tab_bar(cx));
-        if !self.settings.onboarding_done {
-            main_column = main_column.child(self.render_onboarding(cx));
-        }
-        if self.palette_open {
-            main_column = main_column.child(self.render_palette(cx));
-        }
-        if self.settings_open {
-            main_column = main_column.child(self.render_settings(cx));
-        }
-        if self.notifications_open {
-            main_column = main_column.child(self.render_notifications(cx));
-        }
-        if self.changelog_open {
-            main_column = main_column.child(self.render_changelog(cx));
-        }
-        if self.terminal_open {
-            main_column = main_column.child(self.render_terminal(cx));
-        }
-        if self.about_open {
-            main_column = main_column.child(self.render_about(cx));
-        }
+            .pr_1();
         if self.import_loading {
-            main_column = main_column.child(components::loading_state(
+            content = content.child(components::loading_state(
                 &theme,
                 "Mengimport collection...",
             ));
         }
         if let Some(error) = &self.import_error {
-            main_column = main_column.child(
+            content = content.child(
                 components::error_banner(&theme, "import-error-retry", error, true).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -5868,43 +6418,191 @@ impl Render for Shell {
             );
         }
         if self.runner_running {
-            main_column =
-                main_column.child(components::loading_state(&theme, "Runner berjalan..."));
+            content = content.child(components::loading_state(&theme, "Runner berjalan..."));
         }
         if self.sidebar_section == SidebarSection::Home {
-            main_column = main_column.child(self.render_home(cx));
+            content = content.child(self.render_home(cx));
         } else if self.sidebar_section == SidebarSection::Git {
-            main_column = main_column.child(self.git.clone());
+            content = content.child(self.git.clone());
         } else if self.sidebar_section == SidebarSection::Specs {
-            main_column = main_column.child(self.render_specs(cx));
+            content = content.child(self.render_specs(cx));
         } else if self.sidebar_section == SidebarSection::Ai && self.settings.beta_ai_assistant {
-            main_column = main_column.child(self.render_ai(cx));
+            content = content.child(self.render_ai(cx));
         } else if self.sidebar_section == SidebarSection::Devtools {
-            main_column = main_column.child(self.render_devtools(cx));
+            content = content.child(self.render_devtools(cx));
         } else if self.sidebar_section == SidebarSection::Mock && self.settings.beta_mock_server {
-            main_column = main_column.child(self.mock.clone());
+            content = content.child(self.mock.clone());
         } else if let Some(tab) = self.tabs.get(self.active_tab) {
-            main_column = main_column.child(tab.editor.clone()).child(
-                components::splitter(&theme, "response-splitter", false).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                        this.split_drag = Some((
-                            SplitDrag::Response,
-                            f32::from(event.position.y),
-                            this.settings.response_height,
-                        ));
-                        cx.notify();
-                    }),
-                ),
-            );
+            content = content
+                .child(div().w_full().min_w_0().child(tab.editor.clone()))
+                .child(
+                    components::splitter(&theme, "response-splitter", false).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.split_drag = Some((
+                                SplitDrag::Response,
+                                f32::from(event.position.y),
+                                this.settings.response_height,
+                            ));
+                            cx.notify();
+                        }),
+                    ),
+                );
             let panel = match tab.kind {
                 RequestKind::WebSocket => div().child(tab.websocket.clone()),
                 RequestKind::Grpc => div().child(tab.grpc.clone()),
                 RequestKind::Http | RequestKind::GraphQl => div().child(tab.response.clone()),
             };
-            main_column = main_column.child(panel.h(px(
-                f32::from(self.settings.response_height).clamp(160., 720.),
-            )));
+            content = content.child(
+                panel
+                    .w_full()
+                    .min_w_0()
+                    .flex_none()
+                    .h(px(self.response_height())),
+            );
+        }
+        let mut main_column = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p(if compact { px(12.) } else { px(16.) })
+            .child(self.render_tab_bar(cx))
+            .child(content);
+        if self.terminal_open {
+            // Terminal = dock bawah berukuran terbatas, bukan
+            // panel yang mendorong editor keluar layar.
+            main_column = main_column.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_terminal(cx)),
+            );
+        }
+        // Overlay (deferred+anchored): palette, menu env/style,
+        // settings, notifikasi, changelog, about, onboarding.
+        // Semuanya melayang di atas layout, tidak menggesernya.
+        let mut overlays: Vec<Deferred> = Vec::new();
+        if self.env_menu_open {
+            overlays.push(self.overlay(
+                "env-menu-overlay",
+                false,
+                true,
+                60.,
+                self.render_env_menu(cx),
+                |this, cx| {
+                    this.env_menu_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.style_menu_open {
+            overlays.push(self.overlay(
+                "style-menu-overlay",
+                false,
+                true,
+                60.,
+                self.render_style_menu(cx),
+                |this, cx| {
+                    this.style_menu_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.settings_open {
+            let sheet = div()
+                .id("settings-scroll")
+                .w(px(680f32.min(self.viewport.0 - 32.).max(300.)))
+                .max_h(px((self.viewport.1 - 84.).max(240.)))
+                .overflow_y_scroll()
+                .pr_1()
+                .child(self.render_settings(cx));
+            let sheet = div().child(sheet);
+            overlays.push(self.overlay(
+                "settings-overlay",
+                false,
+                true,
+                60.,
+                sheet,
+                |this, cx| {
+                    this.settings_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.notifications_open {
+            overlays.push(self.overlay(
+                "notifications-overlay",
+                false,
+                true,
+                60.,
+                self.render_notifications(cx),
+                |this, cx| {
+                    this.notifications_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.changelog_open {
+            overlays.push(self.overlay(
+                "changelog-overlay",
+                true,
+                false,
+                64.,
+                self.render_changelog(cx),
+                |this, cx| {
+                    this.changelog_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if self.about_open {
+            overlays.push(self.overlay(
+                "about-overlay",
+                true,
+                false,
+                80.,
+                self.render_about(cx),
+                |this, cx| {
+                    this.about_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if !self.settings.onboarding_done {
+            overlays.push(self.overlay(
+                "onboarding-overlay",
+                true,
+                false,
+                (self.viewport.1 * 0.16).clamp(48., 140.),
+                self.render_onboarding(cx),
+                |_, _| {},
+                cx,
+            ));
+        }
+        if self.palette_open {
+            overlays.push(self.overlay(
+                "palette-overlay",
+                true,
+                false,
+                (self.viewport.1 * 0.1).clamp(48., 96.),
+                self.render_palette(cx),
+                |this, cx| {
+                    this.palette_open = false;
+                    cx.notify();
+                },
+                cx,
+            ));
         }
 
         let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
@@ -5915,7 +6613,7 @@ impl Render for Shell {
         self.last_frame = frame_started;
         // Akar jendela = backdrop style aktif (aurora/scanline/
         // kertas/wash/polos), isi ditambahkan sesudahnya.
-        theme
+        let mut root = theme
             .style()
             .backdrop(&theme)
             .text_size(px(f32::from(self.settings.font_size)
@@ -5936,13 +6634,13 @@ impl Render for Shell {
                         SplitDrag::Sidebar => {
                             #[allow(clippy::cast_sign_loss)]
                             {
-                                this.settings.sidebar_width = value.clamp(220., 560.) as u16;
+                                this.settings.sidebar_width = value.clamp(220., 420.) as u16;
                             }
                         }
                         SplitDrag::Response => {
                             #[allow(clippy::cast_sign_loss)]
                             {
-                                this.settings.response_height = value.clamp(160., 720.) as u16;
+                                this.settings.response_height = value.clamp(140., 720.) as u16;
                             }
                         }
                     }
@@ -5962,14 +6660,26 @@ impl Render for Shell {
                 div()
                     .flex()
                     .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .w_full()
                     .child(self.render_sidebar(cx))
                     .child(main_column),
             )
             .child(ui::status_bar(
                 &theme,
                 self.status_left.clone(),
-                self.status_right.clone(),
-            ))
+                SharedString::from(format!(
+                    "{} · env {} · {}",
+                    self.status_right,
+                    self.settings.active_environment.as_deref().unwrap_or("—"),
+                    theme.style_id.label()
+                )),
+            ));
+        for overlay in overlays {
+            root = root.child(overlay);
+        }
+        root
     }
 }
 
@@ -5980,6 +6690,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(880.), px(540.))),
                 ..Default::default()
             },
             |window, cx| {

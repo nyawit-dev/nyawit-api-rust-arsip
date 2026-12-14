@@ -157,7 +157,7 @@ impl GitView {
         let theme = self.theme;
         let mut spec = TextField::new(label, value, self.active == field);
         spec.leading = Some(Icon::Code);
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -195,6 +195,8 @@ impl Render for GitView {
             .flex()
             .flex_col()
             .gap_2()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(components::section_title(&theme, Icon::Code, "Git Studio"))
@@ -276,6 +278,8 @@ impl Render for GitView {
         if let Some(status) = &self.status {
             column = column.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_sm()
                     .text_color(theme.text)
                     .child(SharedString::from(status.summary())),
@@ -301,8 +305,17 @@ impl Render for GitView {
                         .flex()
                         .items_center()
                         .gap_1()
+                        .w_full()
+                        .min_w_0()
+                        .px_2()
+                        .py_1()
+                        .rounded(gpui::px(theme.tokens().radius_chip))
+                        .hover(|style| style.bg(theme.surface_container_low))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .text_sm()
                                 .text_color(if file.conflicted {
                                     theme.error
@@ -375,9 +388,10 @@ impl Render for GitView {
         if !self.branches.is_empty() {
             let mut row = div().flex().flex_wrap().gap_1().child(
                 div()
+                    .flex_shrink_0()
                     .text_sm()
                     .text_color(theme.text_muted)
-                    .child("Branch (klik untuk switch):"),
+                    .child("Branch:"),
             );
             for (index, branch) in self.branches.iter().enumerate() {
                 let name = branch.name.clone();
@@ -455,13 +469,34 @@ impl Render for GitView {
                 Icon::Terminal,
                 "Keluaran",
             ));
-        for line in self.output.iter().take(40) {
+        if self.output.is_empty() {
             column = column.child(
                 div()
-                    .font_family(theme.tokens().label_font())
                     .text_sm()
-                    .text_color(theme.text)
-                    .child(SharedString::from(line.clone())),
+                    .text_color(theme.text_muted)
+                    .child("(belum ada keluaran)"),
+            );
+        } else {
+            let mut output_column = div().flex().flex_col().gap_1().min_w_0();
+            for line in self.output.iter().take(40) {
+                output_column = output_column.child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .font_family(::ui::theme::font::MONO)
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(SharedString::from(line.clone())),
+                );
+            }
+            column = column.child(
+                components::panel(&theme)
+                    .id("git-output")
+                    .w_full()
+                    .min_w_0()
+                    .max_h(gpui::px(320.))
+                    .overflow_scroll()
+                    .child(output_column),
             );
         }
         components::scroll_area("git-scroll", 640., column)

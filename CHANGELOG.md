@@ -2,6 +2,30 @@
 
 Format mengikuti Keep a Changelog, versi mengikuti Semantic Versioning.
 
+## [1.1.0] - 2026-12-14
+
+Perombakan UI dari hasil tes pengguna: responsif, dropdown overlay,
+ikon khas Nyawit, installer native per platform.
+
+### Fixed
+- Dropdown/menu tidak lagi mendorong layout: semua menu (method,
+  jenis request, auth, body, data, GraphQL, method mock, selector
+  Env/Style, command palette, settings, notifikasi) dirender sebagai
+  overlay melayang (GPUI deferred+anchored, snap/flip ke jendela),
+  ditutup Esc/klik-luar.
+- Responsivitas: breakpoint viewport, sidebar auto-ciut + toggle,
+  konten/tab/tabel scroll, teks truncate, panel dibatasi viewport;
+  nyaman 1024x600 sampai layar besar.
+
+### Changed
+- Set ikon digambar ulang dengan bahasa khas Nyawit (pelepah sawit),
+  33 -> 47 ikon; state hover/pressed/focus + transisi overlay.
+
+### Added
+- Packaging installer native: .deb Linux, .dmg macOS (.app),
+  setup .exe Windows (Inno Setup) di workflow rilis, di samping
+  arsip portabel + checksum. Belum ditandatangani.
+
 ## [1.0.0] - 2026-12-14
 
 Milestone paritas lengkap: audit final 52 baris paritas =

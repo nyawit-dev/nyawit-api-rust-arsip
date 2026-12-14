@@ -12,7 +12,9 @@ use ::ui::components::{self, ButtonVariant, TextField};
 use ::ui::Icon;
 use ::ui::{TextCursor, Theme};
 use domain::auth::{auth_from_lines, auth_kind_hint, auth_to_lines, oauth2_authorize_url};
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use domain::encoding::{join_query, parse_key_value_lines, split_query};
 use domain::graphql::{GqlOperation, GqlSchema};
@@ -23,7 +25,8 @@ use domain::models::{
 use domain::response_tools::{infer_data_type, markdown_blocks, prettify_xml, DATA_TYPES};
 use domain::tree::normalize_tags;
 use gpui::{
-    div, prelude::*, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, Bounds, Context,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window,
 };
 
 mod ui;
@@ -161,12 +164,6 @@ impl AuthKind {
         }
     }
 
-    fn next(self) -> Self {
-        let all = AuthKind::all();
-        let index = all.iter().position(|kind| *kind == self).unwrap_or(0);
-        all[(index + 1) % all.len()]
-    }
-
     fn hint(self) -> &'static str {
         auth_kind_hint(self.kind_name())
     }
@@ -202,19 +199,34 @@ impl BodyKind {
         }
     }
 
-    fn next(self) -> Self {
+    fn short_label(self) -> &'static str {
         match self {
-            BodyKind::None => BodyKind::Json,
-            BodyKind::Json => BodyKind::Raw,
-            BodyKind::Raw => BodyKind::Form,
-            BodyKind::Form => BodyKind::Multipart,
-            BodyKind::Multipart => BodyKind::GraphQl,
-            BodyKind::GraphQl => BodyKind::Xml,
-            BodyKind::Xml => BodyKind::Soap,
-            BodyKind::Soap => BodyKind::Sparql,
-            BodyKind::Sparql => BodyKind::Binary,
-            BodyKind::Binary => BodyKind::None,
+            BodyKind::None => "Tanpa body",
+            BodyKind::Json => "JSON",
+            BodyKind::Raw => "Raw",
+            BodyKind::Form => "Form",
+            BodyKind::Multipart => "Multipart",
+            BodyKind::GraphQl => "GraphQL",
+            BodyKind::Xml => "XML",
+            BodyKind::Soap => "SOAP",
+            BodyKind::Sparql => "SPARQL",
+            BodyKind::Binary => "Binary",
         }
+    }
+
+    fn all() -> [BodyKind; 10] {
+        [
+            BodyKind::None,
+            BodyKind::Json,
+            BodyKind::Raw,
+            BodyKind::Form,
+            BodyKind::Multipart,
+            BodyKind::GraphQl,
+            BodyKind::Xml,
+            BodyKind::Soap,
+            BodyKind::Sparql,
+            BodyKind::Binary,
+        ]
     }
 }
 
@@ -256,13 +268,43 @@ fn settings_from_text(text: &str) -> RequestSettings {
     settings
 }
 
+/// Menu dropdown overlay editor; hanya satu yang terbuka.
+/// Semua menu dirender deferred+anchored di atas layout
+/// (tidak menggeser konten), tutup saat memilih, Escape,
+/// atau klik di luar menu/trigger.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorMenu {
+    Method,
+    Kind,
+    Auth,
+    Body,
+    DataType,
+    GqlOperation,
+}
+
+impl EditorMenu {
+    fn index(self) -> usize {
+        match self {
+            EditorMenu::Method => 0,
+            EditorMenu::Kind => 1,
+            EditorMenu::Auth => 2,
+            EditorMenu::Body => 3,
+            EditorMenu::DataType => 4,
+            EditorMenu::GqlOperation => 5,
+        }
+    }
+}
+
 pub struct EditorView {
     theme: Theme,
     name: String,
     kind: RequestKind,
     grpc: Option<GrpcConfig>,
     method: Method,
-    method_menu_open: bool,
+    open_menu: Option<EditorMenu>,
+    /// Bounds trigger tiap menu (diisi canvas tiap frame)
+    /// untuk menempelkan overlay anchored tepat di bawahnya.
+    menu_anchors: [Rc<Cell<Option<Bounds<Pixels>>>>; 6],
     tab: RequestTab,
     url: String,
     params_text: String,
@@ -311,7 +353,8 @@ impl EditorView {
             kind: RequestKind::Http,
             grpc: None,
             method: Method::Get,
-            method_menu_open: false,
+            open_menu: None,
+            menu_anchors: std::array::from_fn(|_| Rc::new(Cell::new(None))),
             tab: RequestTab::Params,
             url: "https://httpbin.org/get".to_string(),
             params_text: String::new(),
@@ -692,7 +735,7 @@ impl EditorView {
                 self.cursor = TextCursor::at_end(&text);
             }
             "escape" => {
-                self.method_menu_open = false;
+                self.open_menu = None;
                 self.cursor.anchor = None;
             }
             _ => {
@@ -815,54 +858,279 @@ impl EditorView {
 }
 
 impl EditorView {
+    /// Bungkus tombol trigger menu: canvas tak terlihat
+    /// mencatat bounds trigger tiap frame; klik men-toggle
+    /// menu overlay-nya. Wrapper tidak mengubah layout.
+    fn menu_trigger(
+        &self,
+        cx: &mut Context<Self>,
+        menu: EditorMenu,
+        trigger: Stateful<gpui::Div>,
+    ) -> gpui::Div {
+        let cell = self.menu_anchors[menu.index()].clone();
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(trigger.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.open_menu = if this.open_menu == Some(menu) {
+                        None
+                    } else {
+                        Some(menu)
+                    };
+                    cx.notify();
+                }),
+            ))
+    }
+
+    /// Overlay menu terbuka: deferred+anchored menempel di
+    /// bawah trigger (flip ke atas/samping bila tak muat),
+    /// di atas semua konten tanpa reflow. Klik di luar menu
+    /// (dan di luar trigger, agar toggle tetap bekerja)
+    /// menutupnya.
+    fn menu_overlay(
+        &self,
+        cx: &mut Context<Self>,
+        menu: EditorMenu,
+        content: Stateful<gpui::Div>,
+    ) -> Option<AnyElement> {
+        if self.open_menu != Some(menu) {
+            return None;
+        }
+        let cell = self.menu_anchors[menu.index()].clone();
+        let trigger_cell = cell.clone();
+        let content = content.on_mouse_down_out(cx.listener(
+            move |this, event: &gpui::MouseDownEvent, _, cx| {
+                let on_trigger = trigger_cell
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&event.position));
+                if !on_trigger && this.open_menu == Some(menu) {
+                    this.open_menu = None;
+                    cx.notify();
+                }
+            },
+        ));
+        let anchored = match cell.get() {
+            Some(bounds) => anchored()
+                .attach(bounds, Anchor::BottomLeft)
+                .anchor(Anchor::TopLeft),
+            None => anchored().position(point(px(16.), px(16.))),
+        };
+        Some(
+            deferred(
+                anchored
+                    .offset(point(px(0.), px(4.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(content),
+            )
+            .with_priority(10)
+            .into_any_element(),
+        )
+    }
+
     fn render_method_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let method = self.method;
-        let mut picker = div().flex().flex_col().gap_1().child(
-            components::button(
-                &theme,
-                "method-button",
-                ButtonVariant::Tonal,
-                Some(Icon::ChevronDown),
-                method.to_string(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.method_menu_open = !this.method_menu_open;
-                    cx.notify();
-                }),
-            ),
-        );
-        if self.method_menu_open {
-            for candidate in Method::all() {
-                picker = picker.child(
-                    ui::method_option(
-                        &theme,
-                        ("method", candidate as usize),
-                        &candidate.to_string(),
-                        candidate == method,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.method = candidate;
-                            this.method_menu_open = false;
-                            this.dirty = true;
-                            cx.emit(EditorEvent::Changed);
-                            cx.notify();
-                        }),
-                    ),
-                );
-            }
+        let mut menu = ui::menu_surface(&theme, "method-menu");
+        for candidate in Method::all() {
+            menu = menu.child(
+                ui::method_option(
+                    &theme,
+                    ("method", candidate as usize),
+                    &candidate.to_string(),
+                    candidate == method,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.method = candidate;
+                        this.open_menu = None;
+                        this.dirty = true;
+                        cx.emit(EditorEvent::Changed);
+                        cx.notify();
+                    }),
+                ),
+            );
         }
-        picker
+        div()
+            .flex_shrink_0()
+            .child(self.menu_trigger(
+                cx,
+                EditorMenu::Method,
+                components::button(
+                    &theme,
+                    "method-button",
+                    ButtonVariant::Tonal,
+                    Some(Icon::ChevronDown),
+                    method.to_string(),
+                ),
+            ))
+            .children(self.menu_overlay(cx, EditorMenu::Method, menu))
+    }
+
+    /// Trigger + overlay satu menu pilihan generik: label
+    /// trigger, opsi (label, terpilih), aksi saat memilih
+    /// (indeks opsi). Menu menutup otomatis setelah memilih.
+    fn render_select_picker(
+        &self,
+        cx: &mut Context<Self>,
+        menu: EditorMenu,
+        trigger_id: &'static str,
+        trigger_label: String,
+        options: Vec<(String, bool)>,
+        on_select: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let on_select = Rc::new(on_select);
+        let mut surface = ui::menu_surface(&theme, format!("{trigger_id}-menu"));
+        for (index, (label, selected)) in options.into_iter().enumerate() {
+            let on_select = on_select.clone();
+            surface = surface.child(
+                ui::menu_item(&theme, (trigger_id, index), &label, selected).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_menu = None;
+                        on_select(this, index, cx);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        div()
+            .flex_shrink_0()
+            .child(self.menu_trigger(
+                cx,
+                menu,
+                components::button(
+                    &theme,
+                    trigger_id,
+                    ButtonVariant::Outlined,
+                    Some(Icon::ChevronDown),
+                    trigger_label,
+                ),
+            ))
+            .children(self.menu_overlay(cx, menu, surface))
+    }
+
+    fn render_kind_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        self.render_select_picker(
+            cx,
+            EditorMenu::Kind,
+            "request-kind",
+            format!("Jenis: {}", self.kind.label()),
+            RequestKind::all()
+                .iter()
+                .map(|kind| (kind.label().to_string(), *kind == self.kind))
+                .collect(),
+            |this, index, cx| {
+                this.kind = RequestKind::all()[index];
+                if this.kind == RequestKind::GraphQl && this.body_kind == BodyKind::None {
+                    this.body_kind = BodyKind::GraphQl;
+                    this.method = Method::Post;
+                }
+                this.dirty = true;
+                cx.emit(EditorEvent::KindChanged(this.kind));
+                cx.emit(EditorEvent::Changed);
+            },
+        )
+    }
+
+    fn render_auth_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        self.render_select_picker(
+            cx,
+            EditorMenu::Auth,
+            "auth-kind",
+            format!("Auth: {}", self.auth_kind.label()),
+            AuthKind::all()
+                .iter()
+                .map(|kind| (kind.label().to_string(), *kind == self.auth_kind))
+                .collect(),
+            |this, index, _cx| {
+                this.auth_kind = AuthKind::all()[index];
+                if this.auth_text.trim().is_empty() {
+                    this.auth_text =
+                        auth_to_lines(&auth_from_lines(this.auth_kind.kind_name(), ""));
+                }
+                this.dirty = true;
+            },
+        )
+    }
+
+    fn render_body_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        self.render_select_picker(
+            cx,
+            EditorMenu::Body,
+            "body-kind",
+            format!("Body: {}", self.body_kind.short_label()),
+            BodyKind::all()
+                .iter()
+                .map(|kind| (kind.label().to_string(), *kind == self.body_kind))
+                .collect(),
+            |this, index, _cx| {
+                this.body_kind = BodyKind::all()[index];
+                this.dirty = true;
+            },
+        )
+    }
+
+    fn render_data_type_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        self.render_select_picker(
+            cx,
+            EditorMenu::DataType,
+            "body-data-type",
+            format!("Data type: {}", self.raw_content_type),
+            DATA_TYPES
+                .iter()
+                .map(|kind| (kind.to_string(), *kind == self.raw_content_type))
+                .collect(),
+            |this, index, _cx| {
+                this.raw_content_type = DATA_TYPES[index].to_string();
+                this.dirty = true;
+            },
+        )
+    }
+
+    fn render_gql_operation_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let operations = [
+            GqlOperation::Query,
+            GqlOperation::Mutation,
+            GqlOperation::Subscription,
+        ];
+        self.render_select_picker(
+            cx,
+            EditorMenu::GqlOperation,
+            "gql-operation",
+            format!("Operasi: {}", self.gql_operation.label()),
+            operations
+                .iter()
+                .map(|op| (op.label().to_string(), *op == self.gql_operation))
+                .collect(),
+            |this, index, _cx| {
+                this.gql_operation = [
+                    GqlOperation::Query,
+                    GqlOperation::Mutation,
+                    GqlOperation::Subscription,
+                ][index];
+                this.gql_selected.clear();
+            },
+        )
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = self.theme;
         let tab = self.tab;
-        let mut row = div().flex().flex_wrap().gap_2();
+        let mut row = div()
+            .id("editor-tabs")
+            .flex()
+            .gap_2()
+            .pb_1()
+            .overflow_x_scroll();
         for (id, label, candidate, field) in [
             ("tab-params", "Params", RequestTab::Params, Field::Params),
             (
@@ -906,7 +1174,7 @@ impl EditorView {
                 ),
             );
         }
-        row
+        div().w_full().min_w_0().child(row)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -919,27 +1187,7 @@ impl EditorView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    components::button(
-                        &theme,
-                        "auth-kind",
-                        ButtonVariant::Outlined,
-                        Some(Icon::Key),
-                        format!("Auth: {} (klik ganti)", self.auth_kind.label()),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.auth_kind = this.auth_kind.next();
-                            if this.auth_text.trim().is_empty() {
-                                this.auth_text =
-                                    auth_to_lines(&auth_from_lines(this.auth_kind.kind_name(), ""));
-                            }
-                            this.dirty = true;
-                            cx.notify();
-                        }),
-                    ),
-                )
+                .child(self.render_auth_picker(cx))
                 .child(self.text_area(
                     cx,
                     "auth-field",
@@ -953,52 +1201,13 @@ impl EditorView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        components::button(
-                            &theme,
-                            "body-kind",
-                            ButtonVariant::Outlined,
-                            Some(Icon::Layers),
-                            format!("Body: {} (klik ganti)", self.body_kind.label()),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.body_kind = this.body_kind.next();
-                                this.dirty = true;
-                                cx.notify();
-                            }),
-                        ),
-                    )
+                    .child(self.render_body_picker(cx))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap_2()
-                            .child(
-                                components::button(
-                                    &theme,
-                                    "body-data-type",
-                                    ButtonVariant::Outlined,
-                                    Some(Icon::Layers),
-                                    format!("Data type: {} (klik ganti)", self.raw_content_type),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        let index = DATA_TYPES
-                                            .iter()
-                                            .position(|candidate| {
-                                                *candidate == this.raw_content_type
-                                            })
-                                            .unwrap_or(0);
-                                        this.raw_content_type =
-                                            DATA_TYPES[(index + 1) % DATA_TYPES.len()].to_string();
-                                        this.dirty = true;
-                                        cx.notify();
-                                    }),
-                                ),
-                            )
+                            .child(self.render_data_type_picker(cx))
                             .child(
                                 components::button(
                                     &theme,
@@ -1093,7 +1302,9 @@ impl EditorView {
                         "script-hint",
                         Icon::Code,
                         "bru.* — mode safe/developer di Settings",
-                    ),
+                    )
+                    .max_w_full()
+                    .overflow_hidden(),
                 )
                 .child(self.text_area(
                     cx,
@@ -1119,7 +1330,9 @@ impl EditorView {
                         "tests-hint",
                         Icon::Check,
                         "test('nama', () => expect(res.status).to.equal(200))",
-                    ),
+                    )
+                    .max_w_full()
+                    .overflow_hidden(),
                 )
                 .child(self.text_area(
                     cx,
@@ -1208,9 +1421,10 @@ impl EditorView {
         } else {
             self.headers_text.clone()
         };
-        let mut column = div().flex().flex_col().gap_2().child(
+        let mut column = div().flex().flex_col().gap_2().w_full().min_w_0().child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     components::filter_chip(&theme, "kv-table-mode", "Tabel", self.table_mode)
@@ -1285,11 +1499,38 @@ impl EditorView {
         }
         let lines: Vec<String> = text.lines().map(str::to_string).collect();
         if lines.is_empty() {
+            column = column.child(components::empty_state(
+                &theme,
+                Icon::Layers,
+                if params {
+                    "Belum ada param"
+                } else {
+                    "Belum ada header"
+                },
+                "Tambah baris di atas atau pakai bulk edit.",
+            ));
+        } else {
+            // Kepala kolom tabel: toggle | isi baris | hapus.
             column = column.child(
                 div()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child("(kosong — tambah baris atau bulk edit)"),
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .child(div().w(px(40.)).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(if params {
+                                "kunci=nilai (klik baris untuk edit)"
+                            } else {
+                                "Nama: nilai (klik baris untuk edit)"
+                            }),
+                    )
+                    .child(div().w(px(40.)).flex_shrink_0()),
             );
         }
         for (index, line) in lines.iter().enumerate() {
@@ -1300,6 +1541,12 @@ impl EditorView {
                     .flex()
                     .gap_1()
                     .items_center()
+                    .w_full()
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(theme.tokens().radius_chip))
+                    .hover(|style| style.bg(theme.surface_container_low))
                     .child(
                         components::checkbox(&theme, format!("kv-check-{params}-{index}"), enabled)
                             .on_mouse_down(
@@ -1313,6 +1560,9 @@ impl EditorView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
                             .text_sm()
                             .font_family(::ui::theme::font::MONO)
                             .text_color(if enabled {
@@ -1454,6 +1704,7 @@ impl EditorView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         components::button(
@@ -1472,27 +1723,7 @@ impl EditorView {
                             }),
                         ),
                     )
-                    .child(
-                        components::button(
-                            &theme,
-                            "gql-operation",
-                            ButtonVariant::Outlined,
-                            Some(Icon::Refresh),
-                            format!("Operasi: {} (klik ganti)", self.gql_operation.label()),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.gql_operation = match this.gql_operation {
-                                    GqlOperation::Query => GqlOperation::Mutation,
-                                    GqlOperation::Mutation => GqlOperation::Subscription,
-                                    GqlOperation::Subscription => GqlOperation::Query,
-                                };
-                                this.gql_selected.clear();
-                                cx.notify();
-                            }),
-                        ),
-                    )
+                    .child(self.render_gql_operation_picker(cx))
                     .child(
                         components::button(
                             &theme,
@@ -1613,6 +1844,9 @@ impl EditorView {
                 let docs = type_def.docs_lines().join("\n");
                 column = column.child(
                     components::panel(&theme)
+                        .id("gql-type-docs")
+                        .max_h(px(260.))
+                        .overflow_scroll()
                         .font_family(::ui::theme::font::MONO)
                         .text_sm()
                         .text_color(theme.text)
@@ -1630,12 +1864,19 @@ impl EditorView {
         let auth = self.build_auth();
         let url = oauth2_authorize_url(&auth, "nyawit")?;
         Some(
-            div()
-                .text_sm()
-                .text_color(self.theme.text_muted)
-                .child(format!(
-                    "URL otorisasi (buka di browser, tempel code/token di atas): {url}"
-                )),
+            div().w_full().min_w_0().child(
+                div()
+                    .id("oauth2-authorize-url")
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .whitespace_nowrap()
+                    .text_sm()
+                    .text_color(self.theme.text_muted)
+                    .child(format!(
+                        "URL otorisasi (buka di browser, tempel code/token di atas): {url}"
+                    )),
+            ),
         )
     }
 
@@ -1660,7 +1901,7 @@ impl EditorView {
             "assertions-field" => Icon::Check,
             _ => Icon::Layers,
         });
-        div().child(
+        div().w_full().min_w_0().child(
             components::outlined_text_field(&theme, id, &spec).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -1693,11 +1934,16 @@ fn feature_collections_docs_block(
             .text_sm()
             .text_color(theme.text)
             .child(gpui::SharedString::from(format!("• {text}"))),
-        MdBlock::Code(text) => components::panel(theme)
-            .font_family(::ui::theme::font::MONO)
-            .text_sm()
-            .text_color(theme.success)
-            .child(gpui::SharedString::from(text.clone())),
+        MdBlock::Code(text) => div().w_full().min_w_0().child(
+            components::panel(theme)
+                .id("editor-docs-code")
+                .overflow_x_scroll()
+                .whitespace_nowrap()
+                .font_family(::ui::theme::font::MONO)
+                .text_sm()
+                .text_color(theme.success)
+                .child(gpui::SharedString::from(text.clone())),
+        ),
     }
 }
 
@@ -1720,40 +1966,21 @@ impl Render for EditorView {
             .flex()
             .flex_col()
             .gap_3()
+            .w_full()
+            .min_w_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .items_start()
-                    .child(
-                        components::button(
-                            &theme,
-                            "request-kind",
-                            ButtonVariant::Outlined,
-                            Some(Icon::Globe),
-                            format!("Jenis: {} (klik ganti)", kind.label()),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.kind = this.kind.next();
-                                if this.kind == RequestKind::GraphQl
-                                    && this.body_kind == BodyKind::None
-                                {
-                                    this.body_kind = BodyKind::GraphQl;
-                                    this.method = Method::Post;
-                                }
-                                this.dirty = true;
-                                cx.emit(EditorEvent::KindChanged(this.kind));
-                                cx.emit(EditorEvent::Changed);
-                                cx.notify();
-                            }),
-                        ),
-                    )
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_kind_picker(cx))
                     .child(method_picker)
-                    .child(div().flex_1().child(
+                    .child(div().flex_1().min_w(px(220.)).child(
                         components::outlined_text_field(
                             &theme,
                             "url-field",
@@ -1781,12 +2008,13 @@ impl Render for EditorView {
                         ),
                     ))
                     .child(
+                        div().flex_shrink_0().child(
                         components::extended_fab(&theme, "send-button", send_icon, send_label).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
                                 cx.emit(EditorEvent::Send(Box::new(this.build_request())));
                             }),
-                        ),
+                        )),
                     ),
             )
             .child(self.render_tabs(cx))

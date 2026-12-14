@@ -51,11 +51,28 @@ jobs:
           else
             tar -czf "${pkg}.tar.gz" "${pkg}"
           fi
-          if command -v sha256sum >/dev/null; then
-            sha256sum "${pkg}.${{ matrix.archive }}" > "${pkg}.${{ matrix.archive }}.sha256"
-          else
-            shasum -a 256 "${pkg}.${{ matrix.archive }}" > "${pkg}.${{ matrix.archive }}.sha256"
-          fi
+          rm -rf "${pkg}"
+          ls -lh
+      - name: Buat installer sesuai platform (.deb / .dmg / setup .exe)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          case "${{ runner.os }}" in
+            Linux)   bash packaging/linux/make-deb.sh "$version" ;;
+            macOS)   bash packaging/macos/make-dmg.sh "$version" ;;
+            Windows)
+              choco install innosetup -y --no-progress
+              "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DAppVersion=$version" packaging/windows/nyawit-api.iss
+              ;;
+          esac
+          cd dist
+          for f in nyawit-api_* nyawit-api-*; do
+            [ -f "$f" ] || continue
+            case "$f" in *.sha256) continue;; esac
+            if command -v sha256sum >/dev/null; then sha256sum "$f" > "$f.sha256";
+            else shasum -a 256 "$f" > "$f.sha256"; fi
+          done
           ls -lh
       - name: Unggah ke GitHub Release
         env:
@@ -64,7 +81,4 @@ jobs:
         run: |
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
             gh release create "${GITHUB_REF_NAME}" --title "Nyawit API ${GITHUB_REF_NAME}" --generate-notes
-          gh release upload "${GITHUB_REF_NAME}" \
-            dist/nyawit-api-*.${{ matrix.archive }} \
-            dist/nyawit-api-*.${{ matrix.archive }}.sha256 \
-            --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/nyawit-api* --clobber
