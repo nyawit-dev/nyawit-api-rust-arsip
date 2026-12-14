@@ -354,8 +354,11 @@ impl Shell {
         self.response_error = None;
         self.status = "Mengirim…".to_string();
         cx.notify();
+        let rx = spawn_send_request(prepared.clone(), settings);
         cx.spawn(async move |this, cx| {
-            let result = nyawit_core::send_with_settings(&prepared, &settings).await;
+            let result = rx
+                .await
+                .unwrap_or_else(|_| Err("Pengiriman request dibatalkan".to_string()));
             let _ = this.update(cx, |shell, cx| {
                 shell.sending = false;
                 match result {
@@ -374,7 +377,7 @@ impl Shell {
                         shell.response = Some(response);
                     }
                     Err(error) => {
-                        shell.response_error = Some(error.to_string());
+                        shell.response_error = Some(error.clone());
                         shell.status = format!("Gagal: {error}");
                     }
                 }
@@ -383,6 +386,39 @@ impl Shell {
         })
         .detach();
     }
+}
+
+fn spawn_send_request(
+    request: ApiRequest,
+    settings: Settings,
+) -> tokio::sync::oneshot::Receiver<Result<ApiResponse, String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    match tokio_runtime() {
+        Ok(runtime) => {
+            runtime.spawn(async move {
+                let result = nyawit_core::send_with_settings(&request, &settings)
+                    .await
+                    .map_err(|error| error.to_string());
+                let _ = tx.send(result);
+            });
+        }
+        Err(error) => {
+            let _ = tx.send(Err(error));
+        }
+    }
+    rx
+}
+
+fn tokio_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RUNTIME: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Runtime::new()
+                .map_err(|error| format!("Gagal memulai runtime Tokio: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 trait StorageClone {
@@ -413,5 +449,60 @@ pub(crate) fn click(
     let entity = entity.clone();
     move |_event, _window, cx| {
         entity.update(cx, |shell, cx| action(shell, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context as TaskContext, Poll, Wake, Waker};
+
+    struct ThreadWake(std::thread::Thread);
+
+    impl Wake for ThreadWake {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    fn block_on_non_tokio<F: Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        let mut cx = TaskContext::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match Pin::as_mut(&mut future).poll(&mut cx) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    #[test]
+    fn kirim_request_berjalan_di_executor_non_tokio_tanpa_panic() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind port uji");
+        let addr = listener.local_addr().expect("alamat lokal");
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0_u8; 512];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+
+        let request = ApiRequest::new("Uji", Method::Get, format!("http://{addr}/ping"));
+        let rx = spawn_send_request(request, Settings::default());
+        let result = block_on_non_tokio(rx).expect("channel selesai");
+        let response = result.expect("request berhasil lewat runtime Tokio");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "ok");
+
+        let _ = server.join();
     }
 }
